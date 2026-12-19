@@ -80,9 +80,14 @@ main{padding-bottom:calc(var(--composer-height) + 32px + env(safe-area-inset-bot
 .suggested-wrap::after{display:none}
 .child-mode .more-actions{display:none!important}
 @media(max-width:435px){.choices{gap:6px}.choices button{padding:10px 6px;font-size:.92rem;line-height:1.25}}
+/* Slice16 clarity: visible prompt, neutral outcomes, composer clearance */
+.outcome-prompt{font-weight:750;margin:16px 0 8px}.choices button[aria-pressed="false"]{background:#fff;color:var(--ink,#35244e)}
+html{scroll-padding-bottom:calc(var(--composer-height) + 28px + env(safe-area-inset-bottom))}
+#more-actions,.suggested-wrap,#quota-status{scroll-margin-bottom:calc(var(--composer-height) + 24px)}
+.composer button:disabled{opacity:.45;cursor:not-allowed}
 </style>
 <main>
-<header><strong class="brand">PlayAlong</strong><span class="tag">Fictional demo</span></header>
+<header><strong class="brand">PlayAlong</strong></header>
 <section class="chat" aria-label="PlayAlong conversation">
   <h1 class="sr-only">PlayAlong conversation</h1>
   <ol id="intake-log" class="intake-log" aria-label="Conversation"></ol>
@@ -95,12 +100,12 @@ main{padding-bottom:calc(var(--composer-height) + 32px + env(safe-area-inset-bot
       <div id="interest-hero" class="interest-hero" aria-live="polite"></div><section class="box game" aria-labelledby="activity"><p class="eyebrow" id="step"></p><h2 id="activity"></h2><p id="prompt" class="reason"></p>
       <p class="script"><strong>Say this:</strong> <span id="script"></span></p><p id="child-story" class="child-story" aria-live="polite" hidden></p><p class="tip"><strong>Watch for:</strong> <span id="watch"></span></p><p class="muted" id="return-cue"></p>
       <p class="evidence muted" id="evidence"></p><p id="progress" role="status" aria-live="polite"></p><div class="progress-track" aria-hidden="true"><div id="progress-bar"></div></div><p class="reason" id="top" hidden>You’ve practiced the highest game level in this trail.</p>
-      <div class="choices" aria-label="What happened?">
-        <button class="primary" data-result="alone">Did it alone</button><button data-result="help">With help</button><button data-result="unknown">Not yet / not into it</button>
+      <p class="outcome-prompt" id="outcome-prompt">What happened?</p><div class="choices" role="group" aria-labelledby="outcome-prompt">
+        <button type="button" aria-pressed="false" data-result="alone">Did it alone</button><button type="button" aria-pressed="false" data-result="help">With help</button><button type="button" aria-pressed="false" data-result="unknown">Not yet / not into it</button>
       </div><div class="child-taps" id="child-taps" hidden><button type="button" data-child-tap="Again again please!">↻ Again!</button><button type="button" data-child-tap="Tell me a story please!">📖 Story please</button><button type="button" data-child-tap="All done. Stop please.">✋ All done</button><button type="button" id="child-mode-off">Grown-up view</button></div><details class="more-actions" id="more-actions"><summary>More</summary><div class="coach-quick" aria-label="More options"><button type="button" data-coach-quick="Give me a different game">Different game</button><button type="button" data-coach-quick="Try something quieter">Quieter</button><button type="button" id="share-play">Share</button><button type="button" id="child-mode-on">Child mode</button><button type="button" data-coach-quick="Tell me a story please">Story</button></div></details></section>
     </div></div>
-    <p id="share-status" class="muted" role="status" hidden></p><p id="quota-banner" role="status" hidden></p><div id="toast" role="status" aria-live="polite" hidden><span id="toast-text"></span><button type="button" id="toast-close" aria-label="Dismiss message">×</button></div><p id="quota-status" class="muted" role="status">Live coach turns left today for this browser: checking… Suggested games always work.</p><p id="coach-typing" class="muted" role="status" hidden><span class="typing-dots" aria-hidden="true"><i></i><i></i><i></i></span><span id="coach-typing-text">PlayAlong is thinking…</span></p><div class="suggested-wrap"><div id="suggested-replies" class="suggested" aria-label="Suggested replies"></div></div><form id="note-form" class="composer"><label for="note" class="sr-only" id="composer-label">Reply to PlayAlong</label>
-      <div class="composer-row"><textarea id="note" rows="1" maxlength="240" placeholder="They lifted the cloth without a hint…"></textarea><button type="submit" id="add-note">Send</button></div><p id="composer-hint" class="muted"></p>
+    <p id="share-status" class="muted" role="status" hidden></p><p id="quota-banner" role="status" hidden></p><div id="toast" role="status" aria-live="polite" hidden><span id="toast-text"></span><button type="button" id="toast-close" aria-label="Dismiss message">×</button></div><p id="quota-status" class="muted" role="status">Checking live replies…</p><p id="coach-typing" class="muted" role="status" hidden><span class="typing-dots" aria-hidden="true"><i></i><i></i><i></i></span><span id="coach-typing-text">PlayAlong is thinking…</span></p><div class="suggested-wrap"><div id="suggested-replies" class="suggested" aria-label="Suggested replies"></div></div><form id="note-form" class="composer"><label for="note" class="sr-only" id="composer-label">Reply to PlayAlong</label>
+      <div class="composer-row"><textarea id="note" rows="1" maxlength="240" placeholder="They lifted the cloth without a hint…"></textarea><button type="submit" id="add-note" disabled>Send</button></div><p id="composer-hint" class="muted"></p>
     </form>
   </section>
 </section>
@@ -152,8 +157,9 @@ function intakeReply(s,t){
     return {...s,start:Math.max(0,cohort(m)-2),intake:{stage:'interest',months:m,turns:[...i.turns.slice(-12),{role:'assistant',text:i.error||AGE},user]}};
   }
   if(i.stage==='interest'){
+    user.text=interestItems(t).join(', ');
     if(dangerousMaterial(t)){const game=interestGame('songs and soft hands',s.start,1,0);return {...s,track:1,override:game,conversation:[...(s.conversation??[]),{role:'assistant',text:dangerousReply(dangerousMaterial(t),game)}],intake:{...i,stage:'play',interest:'songs and soft hands',turns:[...i.turns.slice(-12),{role:'assistant',text:INTEREST},user]}};}
-    const track=/\b(song|sing|word|talk|book|story|sound)s?\b/i.test(t)?1:/\b(ball|block|build|climb|move|throw|water|pour)s?\b/i.test(t)?2:/\b(pretend|doll|tea|cook|dress|people|friend)s?\b/i.test(t)?3:0;const game=interestGame(t,s.start,track);return {...s,track,override:game,conversation:[...(s.conversation??[]),{role:'assistant',text:'Lovely — let’s start with '+interestItems(t).join(', ')+'. Here’s your first game.'}],intake:{...i,stage:'play',interest:t,turns:[...i.turns.slice(-12),{role:'assistant',text:INTEREST},user]}};
+    const track=/\b(song|sing|word|talk|book|story|sound)s?\b/i.test(t)?1:/\b(ball|block|build|climb|move|throw|water|pour)s?\b/i.test(t)?2:/\b(pretend|doll|tea|cook|dress|people|friend)s?\b/i.test(t)?3:0;const game=interestGame(t,s.start,track);return {...s,track,override:game,conversation:[...(s.conversation??[]),{role:'assistant',text:'Lovely — let’s start with '+interestItems(t).join(', ')+'. Here’s your first game.'}],intake:{...i,stage:'play',interest:interestItems(t).join(', '),turns:[...i.turns.slice(-12),{role:'assistant',text:INTEREST},user]}};
   }
   return s;
 }
@@ -271,7 +277,7 @@ function memoryCallback(state){
 function suggestedReplies(state){
  if(state.intake?.stage!=='play')return [];
  const lead=interestItems(state.intake?.interest)[0];
- return ['She’s ignoring the toy','We only have 5 minutes','Calmer / quieter please'];
+ return ['They’re ignoring the toy','We only have 5 minutes','Calmer / quieter please'];
 }
 function storyText(state,variant=state.storyVariant||0){const x=interestItems(state.intake?.interest)[0].replace(/^(?:pretend|making)\s+/,'').replace(/s$/,'');const stories=['Once there was a little '+x+'. Tap, tap, tap — it was looking for a friend. “Hello!” said the friend. They played together, then snuggled down. The end. Again?','One sunny morning, the little '+x+' went pat, pat, pat to find a snack. It shared the snack with a friend, did a happy wiggle, and waved bye-bye. The end. Again?','Shhh… the little '+x+' heard a tiny sound. Peek! It was a friend hiding nearby. They laughed, played peekaboo, and snuggled down. The end. Again?'];return stories[Math.abs(variant)%stories.length];}
 function score(history,c){
@@ -378,6 +384,7 @@ refreshGuestRecovery();
 function option(select,v,label){const o=document.createElement('option');o.value=v;o.textContent=label;select.append(o);}
 bands.forEach((a,i)=>option(D('age'),i,a+' months'));catalog.forEach((a,i)=>option(D('track'),i,a[0]));
 catalog.forEach((trail)=>{const p=document.createElement('p');const b=document.createElement('strong');b.textContent=trail[0]+': ';p.append(b,trail.slice(1).map(x=>x.split(';')[0]).join(' · '));D('library').append(p);});
+function syncSend(){const empty=!D('note').value.trim();D('add-note').disabled=empty;D('add-note').setAttribute('aria-disabled',String(empty));}
 function render(){
   const i=s.intake??{stage:'age',turns:[]},playing=i.stage==='play';
   const c=next(s),trail=catalog[c.track??s.track],parts=s.override?[c.title,c.prompt,c.prompt]:trail[c.r+1].split(';');
@@ -409,7 +416,7 @@ function render(){
     thread.append(li);
   }
   if(playing&&lastAssistant&&!childMode)lastAssistant.append(currentCard);
-  D('add-note').disabled=false;D('note').disabled=false;D('coach-typing').hidden=!aiPending;
+  D('note').disabled=false;syncSend();D('coach-typing').hidden=!aiPending;
   const hero=D('interest-hero');hero.replaceChildren();
   if(playing){const em=document.createElement('span');em.className='hero-emoji';em.textContent=heroEmoji(i.interest);
    const box=document.createElement('div');const strong=document.createElement('strong');
@@ -421,10 +428,10 @@ function render(){
   const storyBox=D('child-story');storyBox.hidden=!childMode;if(childMode)storyBox.textContent=typeof s.childStory==='string'&&s.childStory?s.childStory:storyText(s);
   const sug=D('suggested-replies');sug.hidden=childMode;sug.replaceChildren();
   for(const text of childMode?[]:suggestedReplies(s)){const b=document.createElement('button');b.type='button';b.textContent=text;
-   b.onclick=()=>{D('note').value=text;D('note-form').requestSubmit?D('note-form').requestSubmit():D('note-form').onsubmit({preventDefault(){}});};sug.append(b);}
+   b.onclick=()=>{D('note').value=text;syncSend();D('note-form').requestSubmit?D('note-form').requestSubmit():D('note-form').onsubmit({preventDefault(){}});};sug.append(b);}
   D('age').value=Number.isInteger(i.months)?Math.min(5,cohort(i.months)):s.start;D('track').value=c.track??s.track;
   D('step').textContent=trail[0]+' · Rung '+(c.r+1)+' of 6 · Game '+(c.variant+1)+' of 2';
-  D('activity').textContent=parts[0];D('prompt').textContent=parts[c.variant+1]+'.';const lastParent=conversation(s).filter(row=>row.role==='user').at(-1)?.text??'';const tip=adaptation(lastParent,s);if(tip)D('prompt').textContent=tip+' '+D('prompt').textContent;
+  D('activity').textContent=parts[0];D('prompt').textContent=parts[c.variant+1].replace(/\.+$/,'')+'.';const lastParent=conversation(s).filter(row=>row.role==='user').at(-1)?.text??'';const tip=adaptation(lastParent,s);if(tip)D('prompt').textContent=tip+' '+D('prompt').textContent;
   const scaffold=caregiverScaffold(s.track,i.months);
   D('script').textContent=s.override?.script||'“Look! Your turn. … What happens next?”';D('watch').textContent=s.override?.watch||scaffold.watch;
   D('return-cue').textContent=scaffold.return;
@@ -462,7 +469,7 @@ D('reset').onclick=()=>{
  try{for(const k of [copyKey,copyKey+':pending',key,key+':pending'])localStorage.removeItem(k);}catch{}
  guestRecovery=false;guestReadFailed=false;refreshGuestRecovery();
  s=fresh();composerDraft='';D('note').value='';D('settings').open=false;
- D('quota-status').textContent='Live coach turns left today for this browser: checking… Suggested games always work.';void loadCapabilities();
+ D('quota-status').hidden=false;D('quota-status').textContent='Checking live replies…';void loadCapabilities();
  render();window.scrollTo({top:0});D('note').focus();
 };
 D('undo').onclick=()=>{s={...undo(s),awaitingSetup:false};render();};
@@ -564,12 +571,12 @@ function localCoachReply(state,message){
  if(/quieter/i.test(message))return 'Quieter game inline below: '+game.title+'. '+(state.flex?.mode==='no-toy'?'No toy needed — whisper and slow down. ':'')+game.setup+' Say: '+game.script;
  if(tip)return 'That makes sense. '+tip+' When they’re ready, try '+game.title+'.';
  if(/\b(?:harder|easier|level|rung|skip|advance)\b/i.test(message))return 'I choose the next level from what you observe. '+game.why+' Try '+game.title+'.';
- const interest=state.intake?.interest;const hook=interest&&!/^(skip|none|not sure)$/i.test(interest)?' Since they like '+interest+', let that lead:':'';
+ const interest=state.intake?.interest;const hook=interest&&!/^(skip|none|not sure)$/i.test(interest)?' Since they like '+interestItems(interest).join(', ')+', let that lead:':'';
  if(/different game/i.test(message))return 'Different game '+(Number.isSafeInteger(state.override?.cycle)?state.override.cycle+1:1)+' inline below: '+game.title+'.'+hook+' '+game.setup+' Say: '+game.script;
  if(/what next/i.test(message))return 'What next, step '+(Number.isSafeInteger(state.override?.cycle)?state.override.cycle+1:1)+' inline below: '+game.title+'.'+hook+' '+game.setup+' Say: '+game.script;
  if(/quieter/i.test(message))return 'Quieter game inline below: '+game.title+'. '+game.setup+' Say: '+game.script;
  if(/story|pretend/i.test(message)&&!/\b(?:pills?|medicine|coins?|marbles?|hot water)\b/i.test(message))return storyText(state);
- const echo=message.match(/["“]([^"”]{1,30})["”]/);return memoryCallback(state)+(echo?'“'+echo[1]+'” — yes! ':'')+'Copy what they just did, then pause and wait for their next turn. Next game inline below: '+game.title+'.'+hook+' '+game.setup+'. Variation to try: tap Different game to swap it in. Tell me what happened after playing.';
+ const echo=message.match(/["“]([^"”]{1,30})["”]/);return memoryCallback(state)+(echo?'“'+echo[1]+'” — yes! ':'')+'Copy what they just did, then pause and wait for their next turn. Next game inline below: '+game.title+'.'+hook+' '+game.setup.replace(/\.+$/,'')+'. Variation to try: tap Different game to swap it in. Tell me what happened after playing.';
 }
 function drawOutcomeButtons(choice){
  const keyForCard=[s.track,s.nextId,choice.r,choice.variant].join(':');
@@ -586,7 +593,7 @@ function drawOutcomeButtons(choice){
    prior.replaceWith(button);
   }
  }
- for(const b of document.querySelectorAll('[data-result]'))b.disabled=s.nextId>=Number.MAX_SAFE_INTEGER;
+ for(const b of document.querySelectorAll('[data-result]')){b.setAttribute('aria-pressed','false');b.classList.remove('primary');}for(const b of document.querySelectorAll('[data-result]'))b.disabled=s.nextId>=Number.MAX_SAFE_INTEGER;
 }
 let lastOutcome=null;
 function recordTurn(result,note=''){
@@ -604,7 +611,7 @@ function recordTurn(result,note=''){
  composerDraft='';s={...updated,awaitingSetup:false};
  if(disengagedSignal(note)){const pivot=flexibleGame({...s,flex:{mode:'no-toy',interest:s.intake?.interest}},'',0);s={...s,track:pivot.track,override:pivot,flex:pivot.flex};}
  lastOutcome={result,at:now,historyLength:s.history.length};
- const game=currentGame(s),utterance=labels[result]+(note&&!sensitive?'. Parent observed: '+note:'')+(before.intake?.interest?'. Child likes '+before.intake.interest:'');
+ const game=currentGame(s),utterance=labels[result]+(note&&!sensitive?'. Parent observed: '+note:'')+(before.intake?.interest?'. Child likes '+interestItems(before.intake.interest).join(', '):'');
  const reply={alone:'Nice. They found their own way.',help:'Your help gave them a way in. Give them a little more time before the next hint.',tried:'Trying is part of play. You can model it once, then wait.',unknown:'No need to push it. See what catches their attention next.'}[result];
  const receipt='✓ Recorded: '+labels[result]+'. '+reply+' '+(localOnlySignal(note)?localCoachReply(s,note):game.why+' Next: '+game.title+'.');
  coachTurn(utterance,receipt,s,true,localOnlySignal(note));
@@ -617,10 +624,10 @@ const GUEST_QUOTA_KEY='playalong-guest-quota-id';
 function guestQuotaId(){try{let id=localStorage.getItem(GUEST_QUOTA_KEY);if(!/^[A-Za-z0-9_-]{16,64}$/.test(id||'')){id=crypto.randomUUID();localStorage.setItem(GUEST_QUOTA_KEY,id);}return id;}catch{return 'shared-demo-browser';}}
 let quotaRemaining=null;
 function showQuota(quota){if(!Number.isSafeInteger(quota?.remaining)||!Number.isSafeInteger(quota?.limit))return false;quotaRemaining=quota.remaining;const scope=quota.scope==='account'?'for your account':'for this browser';
- if(quota.remaining<=0){const msg='Live coach paused today — today’s live turns are used up '+scope+'. Suggested games still work, and replies below are local.';D('quota-status').textContent=msg;const b=D('quota-banner');b.textContent='⏸ '+msg;b.hidden=false;}
- else{D('quota-status').textContent='Live coach turns left today '+scope+': '+quota.remaining+' of '+quota.limit+(quota.scope==='account'?'.':' (fair-share demo pool).')+' Suggested games always work.';D('quota-banner').hidden=true;}
- D('note').disabled=false;D('add-note').disabled=false;return true;}
-async function loadCapabilities(attempt=0){try{const r=await fetch('/api/capabilities',{headers:{'X-PlayAlong-Guest-Id':guestQuotaId()},signal:AbortSignal.timeout(3000)});const c=r.ok?await r.json():null;if(c?.service==='playalong-rust'){showQuota(c.quota);if((c.live_ai===true||c.live_ai_guest===true)&&!liveAi){liveAi=true;render();}return true;}}catch{}if(attempt<1){await new Promise(resolve=>setTimeout(resolve,800));return loadCapabilities(attempt+1);}D('quota-status').textContent='Live coach turns: could not check yet — suggested games always work.';return false;}
+ if(quota.remaining<=0){const msg='Live replies are paused for today. Games and local replies still work.';D('quota-status').hidden=true;const b=D('quota-banner');b.textContent='⏸ '+msg;b.hidden=false;}
+ else{D('quota-status').hidden=false;D('quota-status').textContent=quota.remaining+' live '+(quota.remaining===1?'reply':'replies')+' left today.';D('quota-banner').hidden=true;}
+ D('note').disabled=false;syncSend();return true;}
+async function loadCapabilities(attempt=0){try{const r=await fetch('/api/capabilities',{headers:{'X-PlayAlong-Guest-Id':guestQuotaId()},signal:AbortSignal.timeout(3000)});const c=r.ok?await r.json():null;if(c?.service==='playalong-rust'){showQuota(c.quota);if((c.live_ai===true||c.live_ai_guest===true)&&!liveAi){liveAi=true;render();}return true;}}catch{}if(attempt<1){await new Promise(resolve=>setTimeout(resolve,800));return loadCapabilities(attempt+1);}D('quota-status').hidden=false;D('quota-status').textContent='Games work offline; live replies will reconnect when available.';return false;}
 function coachTurn(message,fallback,context=s,isOutcome=false,localOnly=false,advance=false){
  const localByRule=localOnly||localOnlySignal(message)||/different game|what next|quieter/i.test(message);
  const quotaPaused=quotaRemaining!==null&&quotaRemaining<=0;
@@ -714,10 +721,10 @@ for(const button of document.querySelectorAll('[data-coach-quick]'))button.oncli
  else if(/quieter/i.test(prompt))s={...s,override:overrideGame(s,'quieter')};
  coachTurn(prompt,localCoachReply(s,prompt),s,false,true);
 };
-D('note').oninput=()=>{composerDraft=D('note').value.slice(0,240);};
+D('note').oninput=()=>{composerDraft=D('note').value.slice(0,240);syncSend();if(D('note').value.trim())D('composer-hint').textContent='Quick note, then back to play. Don’t include names or medical details.';};
 D('note-form').onsubmit=e=>{
  e.preventDefault();
- const note=D('note').value.trim().slice(0,240);if(!note)return;
+ const note=D('note').value.trim().slice(0,240);if(!note){D('composer-hint').textContent='Type a reply first — for example, what they just did.';D('note').focus();syncSend();return;}
  composerDraft='';
  if(developmentalConcern(note)||emergencySignal(note)){
    coachTurn(emergencySignal(note)?'Urgent safety question (details not saved)':'Development question (details not saved)',localCoachReply(s,note),s,false,true);
