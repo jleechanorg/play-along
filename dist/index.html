@@ -81,6 +81,13 @@ html{scroll-padding-bottom:calc(var(--composer-height) + 28px + env(safe-area-in
 /* Slice20 mock1: one decision row (3 outcomes) + free-form composer; secondary in settings */
 .choices{margin-bottom:6px}
 #settings .more-actions{margin-top:12px}
+/* Slice21 390 mobile polish: zero overflow, voice/text handoff, session progress */
+*,*::before,*::after{box-sizing:border-box}html,body{max-width:100%;overflow-x:hidden}img,svg,video{max-width:100%;height:auto}main,.chat,#game-area,.reply,.box.game{min-width:0;max-width:100%}
+.choices{display:grid;grid-template-columns:repeat(3,minmax(0,1fr))}.choices button{min-width:0;overflow-wrap:anywhere}
+.composer-row{display:flex;min-width:0}.composer textarea{min-width:0;flex:1 1 auto}.composer button{flex:none}
+#voice-note{min-width:52px;padding:10px 8px;background:#ece7f5;color:#35244e}#voice-note[aria-pressed="true"]{background:#b3261e;color:#fff}
+#session-progress{font-weight:650;color:#4b356c;margin-top:4px}
+@media(max-width:435px){main{padding-left:10px;padding-right:10px}.assistant-row{gap:6px}.avatar{width:26px;height:26px}.box.game{padding:12px}.choices{gap:6px}.choices button{font-size:.9rem;padding:10px 4px}.composer{padding:9px}.composer button{min-width:58px}#voice-note{min-width:48px}}
 </style>
 <main>
 <header><strong class="brand">PlayAlong</strong></header>
@@ -95,13 +102,13 @@ html{scroll-padding-bottom:calc(var(--composer-height) + 28px + env(safe-area-in
       <h2 id="next" aria-live="polite"></h2><p id="why" class="reason"></p>
       <div id="interest-hero" class="interest-hero" aria-live="polite"></div><section class="box game" aria-labelledby="activity"><p class="eyebrow" id="step"></p><h2 id="activity"></h2><p id="prompt" class="reason"></p>
       <p class="script"><strong>Say this:</strong> <span id="script"></span></p><p id="child-story" class="child-story" aria-live="polite" hidden></p><p class="tip"><strong>Watch for:</strong> <span id="watch"></span></p><p class="muted" id="return-cue"></p>
-      <p class="evidence muted" id="evidence"></p><p id="progress" role="status" aria-live="polite"></p><div class="progress-track" aria-hidden="true"><div id="progress-bar"></div></div><p class="reason" id="top" hidden>You’ve practiced the highest game level in this trail.</p>
+      <p class="evidence muted" id="evidence"></p><p id="progress" role="status" aria-live="polite"></p><p id="session-progress" role="status" aria-live="polite"></p><div class="progress-track" aria-hidden="true"><div id="progress-bar"></div></div><p class="reason" id="top" hidden>You’ve practiced the highest game level in this trail.</p>
       <p class="outcome-prompt" id="outcome-prompt">What happened?</p><div class="choices" role="group" aria-labelledby="outcome-prompt">
         <button type="button" aria-pressed="false" data-result="alone">Did it alone</button><button type="button" aria-pressed="false" data-result="help">With help</button><button type="button" aria-pressed="false" data-result="unknown">Not yet / not into it</button>
       </div><div class="child-taps" id="child-taps" hidden><button type="button" data-child-tap="Again again please!">↻ Again!</button><button type="button" data-child-tap="Tell me a story please!">📖 Story please</button><button type="button" data-child-tap="All done. Stop please.">✋ All done</button><button type="button" id="child-mode-off">Grown-up view</button></div></section>
     </div></div>
     <p id="share-status" class="muted" role="status" hidden></p><p id="quota-banner" role="status" hidden></p><div id="toast" role="status" aria-live="polite" hidden><span id="toast-text"></span><button type="button" id="toast-close" aria-label="Dismiss message">×</button></div><!-- Slice19: quota line hidden from main flow; only quota=0 banner shows --><p id="quota-status" class="muted" role="status" hidden></p><p id="coach-typing" class="muted" role="status" hidden><span class="typing-dots" aria-hidden="true"><i></i><i></i><i></i></span><span id="coach-typing-text">PlayAlong is thinking…</span></p><!-- Slice20: no chips row; one decision row + free-form composer --><form id="note-form" class="composer"><label for="note" class="sr-only" id="composer-label">Reply to PlayAlong</label>
-      <div class="composer-row"><textarea id="note" rows="1" maxlength="240" placeholder="Type anything — what happened, or ask for a different game, quieter, a story…"></textarea><button type="submit" id="add-note" disabled>Send</button></div><p id="composer-hint" class="muted"></p>
+      <div class="composer-row"><textarea id="note" rows="1" maxlength="240" placeholder="Type anything — what happened, or ask for a different game, quieter, a story…"></textarea><button type="button" id="voice-note" aria-pressed="false" aria-label="Dictate with your voice" hidden>🎤</button><button type="submit" id="add-note" disabled>Send</button></div><p id="composer-hint" class="muted"></p>
     </form>
   </section>
 </section>
@@ -431,7 +438,7 @@ function render(){
   D('script').textContent=s.override?.script||'“Look! Your turn. … What happens next?”';D('watch').textContent=s.override?.watch||scaffold.watch;
   D('return-cue').textContent=scaffold.return;
   D('next').textContent=s.override?'Here’s your game':s.history.length?c.title:'Here’s a game to play together';D('why').textContent=s.history.length?c.why:(i.interest&&!/^(skip|none|not sure)$/i.test(i.interest)?'Led by '+interestItems(i.interest).join(', ')+'. Start easier for around '+i.months+' months, then I’ll adapt as you play.':c.why);
-  D('progress').textContent='Progress: '+(s.history.length)+' recorded · Rung '+(c.r+1)+' of 6 · Game '+(c.variant+1)+' of 2'+(s.history.length?' · last: '+labels[s.history.at(-1).result]:'');
+  D('session-progress').textContent=s.history.length?('Session: '+s.history.length+' turn'+(s.history.length===1?'':'s')+' played · next game is ready below. Tap what happened, or type anything.'):'Session: first game ready. Play, then tap what happened — or type anything.';D('progress').textContent='Progress: '+(s.history.length)+' recorded · Rung '+(c.r+1)+' of 6 · Game '+(c.variant+1)+' of 2'+(s.history.length?' · last: '+labels[s.history.at(-1).result]:'');
   if(D('progress-bar').style)D('progress-bar').style.width=Math.round(((c.r+ (c.variant+1)/2)/6)*100)+'%';
   D('evidence').textContent=(c.mastered>=0?'Highest level practiced independently in two setups: '+(c.mastered+1)+'. ':'')+'This game level: '+c.seen+' of 2 independent setups.';
   D('undo').disabled=!s.history.length;
@@ -726,6 +733,14 @@ for(const button of document.querySelectorAll('[data-coach-quick]'))button.oncli
  else if(/quieter/i.test(prompt))s={...s,override:overrideGame(s,'quieter')};
  coachTurn(prompt,localCoachReply(s,prompt),s,false,true);
 };
+
+/* Slice21 voice/text handoff: optional dictation, text always works */
+(function(){const SR=window.SpeechRecognition||window.webkitSpeechRecognition;const btn=D('voice-note');if(!btn)return;if(!SR){btn.hidden=true;return;}btn.hidden=false;let rec=null,listening=false;
+btn.onclick=()=>{if(listening&&rec){rec.stop();return;}rec=new SR();rec.lang=navigator.language||'en-US';rec.interimResults=true;rec.maxAlternatives=1;
+rec.onstart=()=>{listening=true;btn.setAttribute('aria-pressed','true');btn.textContent='■';D('composer-hint').textContent='Listening… speak, then tap stop. You can edit the text before sending.';};
+rec.onresult=e=>{let text='';for(const r of e.results)text+=r[0].transcript;D('note').value=text.slice(0,240);composerDraft=D('note').value;syncSend();};
+rec.onerror=()=>{D('composer-hint').textContent='Voice did not work here — typing still works. Type anything in your own words.';};
+rec.onend=()=>{listening=false;btn.setAttribute('aria-pressed','false');btn.textContent='🎤';if(D('note').value.trim()){D('composer-hint').textContent='Heard you — edit if needed, then tap Send.';D('note').focus();}};rec.start();};})();
 D('note').oninput=()=>{composerDraft=D('note').value.slice(0,240);syncSend();if(D('note').value.trim())D('composer-hint').textContent='You can type anything in your own words. Don’t include names or medical details.';};
 D('note-form').onsubmit=e=>{
  e.preventDefault();
