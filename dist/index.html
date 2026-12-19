@@ -29,7 +29,7 @@ button.primary{background:#503771;color:#fff;border-color:#503771}button.primary
 .chat{width:min(760px,100%)}#game-area{min-width:0}.composer{position:sticky;bottom:10px}.composer-row{min-width:0}.composer textarea{min-width:0;flex:1}.composer button{min-width:72px}
 #ai-history .assistant .reply{max-width:100%}#game-card{max-width:100%}.coach-quick button{flex:0 1 auto}
 @media(max-width:435px){main{padding:14px 12px 28px}.choices{grid-template-columns:1fr 1fr}.composer{bottom:6px;padding:10px}.composer button{min-width:64px;padding:10px}.intake-log li{max-width:94%}.child-taps{grid-template-columns:1fr 1fr}}
-/* Slice11 remarkable: streaming typing, rich cards, hero, suggested replies, mobile polish */
+/* Slice11 remarkable: streaming typing, rich cards, hero, mobile polish */
 #coach-typing{display:flex;align-items:center;gap:8px;padding:10px 14px;background:#fff;border:1px solid var(--line);border-radius:18px 18px 18px 4px;width:max-content;max-width:92%}
 .typing-dots{display:inline-flex;gap:4px}.typing-dots i{width:7px;height:7px;border-radius:50%;background:#745399;animation:pa-bounce 1s infinite}.typing-dots i:nth-child(2){animation-delay:.15s}.typing-dots i:nth-child(3){animation-delay:.3s}
 @keyframes pa-bounce{0%,60%,100%{transform:translateY(0);opacity:.45}30%{transform:translateY(-5px);opacity:1}}
@@ -38,10 +38,9 @@ button.primary{background:#503771;color:#fff;border-color:#503771}button.primary
 .interest-hero{display:flex;align-items:center;gap:12px;background:linear-gradient(120deg,#35244e,#6b4a9e);color:#fff;border-radius:18px;padding:14px 16px;margin:10px 0}
 .interest-hero .hero-emoji{font-size:2.4rem;line-height:1}.interest-hero strong{font-size:1.15rem}.interest-hero small{display:block;opacity:.88;margin-top:2px}
 .hero-chips{display:flex;gap:6px;flex-wrap:wrap;margin-top:7px}.hero-chips span{background:#ffffff2b;border-radius:999px;padding:3px 9px;font-size:.82rem;font-weight:700}
-.suggested{display:flex;gap:7px;overflow-x:auto;padding:4px 2px 10px;scrollbar-width:none}.suggested button{flex:none;border-radius:999px;background:#f3edfb;font-size:.9rem;min-height:40px}
 .script{border-left:4px solid #745399}.tip{border-left:4px solid #4d8a63}
 .composer{bottom:calc(8px + env(safe-area-inset-bottom));border-radius:24px;box-shadow:0 12px 34px #35244e22}.composer textarea{border:0;font-size:1.05rem}.composer button{border-radius:999px;background:#503771;color:#fff}
-@media(max-width:435px){.interest-hero{padding:12px}.interest-hero .hero-emoji{font-size:1.9rem}.box.game{border-radius:18px}.choices button{min-height:52px}.suggested button{min-height:44px}main{padding-bottom:calc(24px + env(safe-area-inset-bottom))}}
+@media(max-width:435px){.interest-hero{padding:12px}.interest-hero .hero-emoji{font-size:1.9rem}.box.game{border-radius:18px}.choices button{min-height:52px}main{padding-bottom:calc(24px + env(safe-area-inset-bottom))}}
 /* Slice12 mobile adversarial: composer clearance, toast, quota banner, progress, pulse */
 :root{--composer-height:148px}
 .chat{padding-bottom:calc(var(--composer-height) + 24px + env(safe-area-inset-bottom))}
@@ -62,12 +61,7 @@ main{padding-bottom:calc(var(--composer-height) + 32px + env(safe-area-inset-bot
 /* Slice14: toast no-duplicate/no-occlusion, child chips hidden, chip overflow affordance */
 #toast{top:calc(10px + env(safe-area-inset-top));bottom:auto;pointer-events:none;max-height:38vh;overflow:auto}
 #toast-close{pointer-events:auto}
-.child-mode #suggested-replies,.child-mode #toast,.child-mode #share-status,.child-mode #quota-banner,.child-mode #coach-typing{display:none!important}
-.suggested{scroll-snap-type:x proximity;scroll-padding-left:2px;padding-right:34px;-webkit-mask-image:linear-gradient(to right,#000 86%,transparent 100%);mask-image:linear-gradient(to right,#000 86%,transparent 100%)}
-.suggested button{scroll-snap-align:start}
-.suggested-wrap{position:relative}
-.suggested-wrap::after{content:"›";position:absolute;right:2px;top:2px;pointer-events:none;font-size:1.35rem;font-weight:800;color:#745399;background:linear-gradient(to right,transparent,#fff 55%);padding:4px 4px 4px 16px}
-.child-mode .suggested-wrap{display:none!important}
+.child-mode #toast,.child-mode #share-status,.child-mode #quota-banner,.child-mode #coach-typing{display:none!important}
 /* Slice15 simplify: primary card + Say this + 3 outcomes + composer; rest under More */
 .choices{grid-template-columns:repeat(3,1fr)}
 .more-actions{margin-top:10px;background:transparent;border:0;padding:0}
@@ -76,17 +70,17 @@ main{padding-bottom:calc(var(--composer-height) + 32px + env(safe-area-inset-bot
 .more-actions>summary::after{content:"›";margin-left:7px;font-size:1.15rem;line-height:1;transition:transform .2s}
 .more-actions[open]>summary::after{transform:rotate(90deg)}
 .more-actions .coach-quick{margin-top:8px}
-.suggested{overflow:visible;flex-wrap:wrap;padding-right:2px;-webkit-mask-image:none;mask-image:none}
-.suggested-wrap::after{display:none}
 .child-mode .more-actions{display:none!important}
 @media(max-width:435px){.choices{gap:6px}.choices button{padding:10px 6px;font-size:.92rem;line-height:1.25}}
 /* Slice16 clarity: visible prompt, neutral outcomes, composer clearance */
 .outcome-prompt{font-weight:750;margin:16px 0 8px}.choices button[aria-pressed="false"]{background:#fff;color:var(--ink,#35244e)}
 html{scroll-padding-bottom:calc(var(--composer-height) + 28px + env(safe-area-inset-bottom))}
-#more-actions,.suggested-wrap,#quota-status,.choices,#outcome-prompt{scroll-margin-bottom:calc(var(--composer-height) + 24px)}
-.suggested-wrap{margin-bottom:calc(var(--composer-height) + 16px)}
+#quota-status,.choices,#outcome-prompt{scroll-margin-bottom:calc(var(--composer-height) + 24px)}
 .choices{margin-bottom:18px}
 .composer button:disabled{opacity:.45;cursor:not-allowed}
+/* Slice20 mock1: one decision row (3 outcomes) + free-form composer; secondary in settings */
+.choices{margin-bottom:6px}
+#settings .more-actions{margin-top:12px}
 </style>
 <main>
 <header><strong class="brand">PlayAlong</strong></header>
@@ -104,15 +98,16 @@ html{scroll-padding-bottom:calc(var(--composer-height) + 28px + env(safe-area-in
       <p class="evidence muted" id="evidence"></p><p id="progress" role="status" aria-live="polite"></p><div class="progress-track" aria-hidden="true"><div id="progress-bar"></div></div><p class="reason" id="top" hidden>You’ve practiced the highest game level in this trail.</p>
       <p class="outcome-prompt" id="outcome-prompt">What happened?</p><div class="choices" role="group" aria-labelledby="outcome-prompt">
         <button type="button" aria-pressed="false" data-result="alone">Did it alone</button><button type="button" aria-pressed="false" data-result="help">With help</button><button type="button" aria-pressed="false" data-result="unknown">Not yet / not into it</button>
-      </div><div class="child-taps" id="child-taps" hidden><button type="button" data-child-tap="Again again please!">↻ Again!</button><button type="button" data-child-tap="Tell me a story please!">📖 Story please</button><button type="button" data-child-tap="All done. Stop please.">✋ All done</button><button type="button" id="child-mode-off">Grown-up view</button></div><details class="more-actions" id="more-actions"><summary>More</summary><div class="coach-quick" aria-label="More options"><button type="button" data-coach-quick="Give me a different game">Different game</button><button type="button" data-coach-quick="Try something quieter">Quieter</button><button type="button" id="share-play">Share</button><button type="button" id="child-mode-on">Child mode</button><button type="button" data-coach-quick="Tell me a story please">Story</button></div></details></section>
+      </div><div class="child-taps" id="child-taps" hidden><button type="button" data-child-tap="Again again please!">↻ Again!</button><button type="button" data-child-tap="Tell me a story please!">📖 Story please</button><button type="button" data-child-tap="All done. Stop please.">✋ All done</button><button type="button" id="child-mode-off">Grown-up view</button></div></section>
     </div></div>
-    <p id="share-status" class="muted" role="status" hidden></p><p id="quota-banner" role="status" hidden></p><div id="toast" role="status" aria-live="polite" hidden><span id="toast-text"></span><button type="button" id="toast-close" aria-label="Dismiss message">×</button></div><p id="quota-status" class="muted" role="status">Checking live replies…</p><p id="coach-typing" class="muted" role="status" hidden><span class="typing-dots" aria-hidden="true"><i></i><i></i><i></i></span><span id="coach-typing-text">PlayAlong is thinking…</span></p><div class="suggested-wrap"><div id="suggested-replies" class="suggested" aria-label="Suggested replies"></div></div><form id="note-form" class="composer"><label for="note" class="sr-only" id="composer-label">Reply to PlayAlong</label>
-      <div class="composer-row"><textarea id="note" rows="1" maxlength="240" placeholder="They lifted the cloth without a hint…"></textarea><button type="submit" id="add-note" disabled>Send</button></div><p id="composer-hint" class="muted"></p>
+    <p id="share-status" class="muted" role="status" hidden></p><p id="quota-banner" role="status" hidden></p><div id="toast" role="status" aria-live="polite" hidden><span id="toast-text"></span><button type="button" id="toast-close" aria-label="Dismiss message">×</button></div><!-- Slice19: quota line hidden from main flow; only quota=0 banner shows --><p id="quota-status" class="muted" role="status" hidden></p><p id="coach-typing" class="muted" role="status" hidden><span class="typing-dots" aria-hidden="true"><i></i><i></i><i></i></span><span id="coach-typing-text">PlayAlong is thinking…</span></p><!-- Slice20: no chips row; one decision row + free-form composer --><form id="note-form" class="composer"><label for="note" class="sr-only" id="composer-label">Reply to PlayAlong</label>
+      <div class="composer-row"><textarea id="note" rows="1" maxlength="240" placeholder="Type anything — what happened, or ask for a different game, quieter, a story…"></textarea><button type="submit" id="add-note" disabled>Send</button></div><p id="composer-hint" class="muted"></p>
     </form>
   </section>
 </section>
 <details id="settings"><summary>Demo settings, journal and saved progress</summary>
   <div class="pickers"><label>Starting age <select id="age"></select></label><label>Skill trail <select id="track"></select></label><button id="reset">Reset demo</button></div>
+  <details class="more-actions" id="more-actions"><summary>More options</summary><div class="coach-quick" aria-label="More options"><button type="button" data-coach-quick="Give me a different game">Different game</button><button type="button" data-coach-quick="Try something quieter">Quieter</button><button type="button" id="share-play">Share</button><button type="button" id="child-mode-on">Child mode</button><button type="button" data-coach-quick="Tell me a story please">Story</button></div></details>
   <div class="foot"><button id="undo">Undo last observation</button><button id="seed">Replay our cat demo</button></div>
   <ol class="journal" id="journal"></ol>
   <p id="cloud-status" role="status" class="reason">This browser saves demo progress. Connect Google to back it up.</p>
@@ -276,11 +271,6 @@ function memoryCallback(state){
  if(interest&&!/^(skip|none|not sure)$/i.test(interest)&&!dangerousThing(interest))return 'Remembering they love '+interestItems(interest).join(', ')+'. ';
  return '';
 }
-function suggestedReplies(state){
- if(state.intake?.stage!=='play')return [];
- const lead=interestItems(state.intake?.interest)[0];
- return ['They’re ignoring the toy','We only have 5 minutes','Calmer / quieter please'];
-}
 function storyText(state,variant=state.storyVariant||0){const x=interestItems(state.intake?.interest)[0].replace(/^(?:pretend|making)\s+/,'').replace(/s$/,'');const stories=['Once there was a little '+x+'. Tap, tap, tap — it was looking for a friend. “Hello!” said the friend. They played together, then snuggled down. The end. Again?','One sunny morning, the little '+x+' went pat, pat, pat to find a snack. It shared the snack with a friend, did a happy wiggle, and waved bye-bye. The end. Again?','Shhh… the little '+x+' heard a tiny sound. Peek! It was a friend hiding nearby. They laughed, played peekaboo, and snuggled down. The end. Again?'];return stories[Math.abs(variant)%stories.length];}
 function score(history,c){
   const m=new Map();for(const a of history)if(a.track===c&&a.result==='alone'){
@@ -394,8 +384,8 @@ function render(){
   D('intake-prompt').textContent=i.stage==='interest'?INTEREST:i.error||AGE;
   D('game-card').hidden=!playing;D('chat-history').hidden=true;
   D('intake-log').replaceChildren();const intakeTurns=playing&&conversation(s).some(r=>r.role==='user'&&r.text===i.interest)?i.turns.filter((turn,idx)=>!(turn.role==='user'&&turn.text===i.interest&&idx===i.turns.length-1)):i.turns;for(const turn of intakeTurns){const li=document.createElement('li');li.className=turn.role==='user'?'user':'assistant';li.textContent=turn.text;D('intake-log').append(li);}
-  D('note').placeholder=i.stage==='age'?'e.g. One year':i.stage==='interest'?'e.g. Cats and peekaboo':'Tell me what happened, or ask anything…';
-  D('composer-hint').textContent=playing?'Quick note, then back to play. Don’t include names or medical details.':'Press Enter to send.';
+  D('note').placeholder=i.stage==='age'?'e.g. One year':i.stage==='interest'?'e.g. Cats and peekaboo':'Type anything — what happened, or ask for a different game, quieter, a story…';
+  D('composer-hint').textContent=playing?'You can type anything in your own words. Don’t include names or medical details.':'Press Enter to send.';
   const thread=D('ai-history'),currentCard=D('game-card');
   const childMode=document.body.classList.contains('child-mode');
   if(childMode){if(currentCard.parentNode!==D('game-area'))D('game-area').insertBefore(currentCard,D('quota-status'));}
@@ -434,9 +424,6 @@ function render(){
    for(const item of interestItems(i.interest)){const chip=document.createElement('span');chip.textContent=heroEmoji(item)+' '+item;chips.append(chip);}
    box.append(strong,small,chips);hero.append(em,box);hero.hidden=false;}else hero.hidden=true;
   const storyBox=D('child-story');storyBox.hidden=!childMode;if(childMode)storyBox.textContent=typeof s.childStory==='string'&&s.childStory?s.childStory:storyText(s);
-  const sug=D('suggested-replies');sug.hidden=childMode;sug.replaceChildren();
-  for(const text of childMode?[]:suggestedReplies(s)){const b=document.createElement('button');b.type='button';b.textContent=text;
-   b.onclick=()=>{D('note').value=text;syncSend();D('note-form').requestSubmit?D('note-form').requestSubmit():D('note-form').onsubmit({preventDefault(){}});};sug.append(b);}
   D('age').value=Number.isInteger(i.months)?Math.min(5,cohort(i.months)):s.start;D('track').value=c.track??s.track;
   D('step').textContent=trail[0]+' · Rung '+(c.r+1)+' of 6 · Game '+(c.variant+1)+' of 2';
   D('activity').textContent=parts[0];D('prompt').textContent=parts[c.variant+1].replace(/\.+$/,'')+'.';const lastParent=conversation(s).filter(row=>row.role==='user').at(-1)?.text??'';const tip=adaptation(lastParent,s);if(tip)D('prompt').textContent=tip+' '+D('prompt').textContent;
@@ -477,7 +464,7 @@ D('reset').onclick=()=>{
  try{for(const k of [copyKey,copyKey+':pending',key,key+':pending'])localStorage.removeItem(k);}catch{}
  guestRecovery=false;guestReadFailed=false;refreshGuestRecovery();
  s=fresh();composerDraft='';D('note').value='';D('settings').open=false;
- D('quota-status').hidden=false;D('quota-status').textContent='Checking live replies…';void loadCapabilities();
+ D('quota-status').hidden=true;D('quota-status').textContent='';void loadCapabilities();
  render();window.scrollTo({top:0});D('note').focus();
 };
 D('undo').onclick=()=>{s={...undo(s),awaitingSetup:false};render();};
@@ -592,7 +579,7 @@ function localCoachReply(state,message){
  if(/what next/i.test(message))return 'What next, step '+(Number.isSafeInteger(state.override?.cycle)?state.override.cycle+1:1)+' inline below: '+game.title+'.'+hook+' '+game.setup+' Say: '+game.script;
  if(/quieter/i.test(message))return 'Quieter game inline below: '+game.title+'. '+game.setup+' Say: '+game.script;
  if(/story|pretend/i.test(message)&&!/\b(?:pills?|medicine|coins?|marbles?|hot water)\b/i.test(message))return storyText(state);
- const echo=message.match(/["“]([^"”]{1,30})["”]/);return memoryCallback(state)+(echo?'“'+echo[1]+'” — yes! ':'')+'Copy what they just did, then pause and wait for their next turn. Next game inline below: '+game.title+'.'+hook+' '+game.setup.replace(/\.+$/,'')+'. Variation to try: tap Different game to swap it in. Tell me what happened after playing.';
+ const echo=message.match(/["“]([^"”]{1,30})["”]/);return memoryCallback(state)+(echo?'“'+echo[1]+'” — yes! ':'')+'Copy what they just did, then pause and wait for their next turn. Next game inline below: '+game.title+'.'+hook+' '+game.setup.replace(/\.+$/,'')+'. Variation to try: type “different game” to swap it in. Tell me what happened after playing.';
 }
 function drawOutcomeButtons(choice){
  const keyForCard=[s.track,s.nextId,choice.r,choice.variant].join(':');
@@ -640,18 +627,19 @@ function recordTurn(result,note=''){
 const GUEST_QUOTA_KEY='playalong-guest-quota-id';
 function guestQuotaId(){try{let id=localStorage.getItem(GUEST_QUOTA_KEY);if(!/^[A-Za-z0-9_-]{16,64}$/.test(id||'')){id=crypto.randomUUID();localStorage.setItem(GUEST_QUOTA_KEY,id);}return id;}catch{return 'shared-demo-browser';}}
 let quotaRemaining=null;
-function showQuota(quota){if(!Number.isSafeInteger(quota?.remaining)||!Number.isSafeInteger(quota?.limit))return false;quotaRemaining=quota.remaining;const scope=quota.scope==='account'?'for your account':'for this browser';
- if(quota.remaining<=0){const msg='Live replies are paused for today. Games and local replies still work.';D('quota-status').hidden=true;const b=D('quota-banner');b.textContent='⏸ '+msg;b.hidden=false;}
- else{D('quota-status').hidden=false;D('quota-status').textContent=quota.remaining+' live '+(quota.remaining===1?'reply':'replies')+' left today.';D('quota-banner').hidden=true;}
+function showQuota(quota){if(!Number.isSafeInteger(quota?.remaining)||!Number.isSafeInteger(quota?.limit))return false;quotaRemaining=quota.remaining;
+ D('quota-status').hidden=true;D('quota-status').textContent='';
+ if(quota.remaining<=0){const msg='Live replies are paused for today. Games and local replies still work.';const b=D('quota-banner');b.textContent='⏸ '+msg;b.hidden=false;}
+ else{D('quota-banner').hidden=true;}
  D('note').disabled=false;syncSend();return true;}
-async function loadCapabilities(attempt=0){try{const r=await fetch('/api/capabilities',{headers:{'X-PlayAlong-Guest-Id':guestQuotaId()},signal:AbortSignal.timeout(3000)});const c=r.ok?await r.json():null;if(c?.service==='playalong-rust'){showQuota(c.quota);if((c.live_ai===true||c.live_ai_guest===true)&&!liveAi){liveAi=true;render();}return true;}}catch{}if(attempt<1){await new Promise(resolve=>setTimeout(resolve,800));return loadCapabilities(attempt+1);}D('quota-status').hidden=false;D('quota-status').textContent='Games work offline; live replies will reconnect when available.';return false;}
+async function loadCapabilities(attempt=0){try{const r=await fetch('/api/capabilities',{headers:{'X-PlayAlong-Guest-Id':guestQuotaId()},signal:AbortSignal.timeout(3000)});const c=r.ok?await r.json():null;if(c?.service==='playalong-rust'){showQuota(c.quota);if((c.live_ai===true||c.live_ai_guest===true)&&!liveAi){liveAi=true;render();}return true;}}catch{}if(attempt<1){await new Promise(resolve=>setTimeout(resolve,800));return loadCapabilities(attempt+1);}D('quota-status').hidden=true;D('quota-status').textContent='';return false;}
 function coachTurn(message,fallback,context=s,isOutcome=false,localOnly=false,advance=false){
- const localByRule=localOnly||localOnlySignal(message)||/different game|what next|quieter/i.test(message);
+ const localByRule=localOnly||localOnlySignal(message)||/different game|what next|quieter|tell me a story|story please/i.test(message);
  const quotaPaused=quotaRemaining!==null&&quotaRemaining<=0;
  let text=fallback;
  const gameNow=context.intake?.stage==='play'?currentGame(context):null;
  if(gameNow&&!text.includes(gameNow.title)&&!/story|all done|urgent safety|development question/i.test(message))text+=' Next game inline below: '+gameNow.title+'.';
- if(quotaPaused&&!localByRule)text+=' (Live coach paused today, so this is a local reply — suggested games still work.)';
+ if(quotaPaused&&!localByRule)text+=' (Live coach paused today, so this is a local reply — games still work.)';
  const assistant={role:'assistant',text,...(gameNow?{gameTitle:gameNow.title,cardSnapshot:{title:gameNow.title,setup:gameNow.setup,script:gameNow.script}}:{})};
  const rows=persistConversation([...(s.conversation??[]),{role:'user',text:message},assistant]);
  if(!localByRule&&!quotaPaused&&rows.includes(assistant)){
@@ -703,7 +691,7 @@ async function drainCoach(){
     const exactTitle=currentGame(s).title;
     const replyText=data.reply.includes(exactTitle)?data.reply:data.reply+' Next game inline below: '+exactTitle+'.';
     persistConversation(s.conversation.map(row=>row===job.assistant?{...row,role:'assistant',
-     text:(prefix+replyText+(job.advance?' Variation to try: tap Different game to swap in another game.':'')).slice(0,650),gameTitle:exactTitle,...(card?{card}:{})}:row));
+     text:(prefix+replyText+(job.advance?' Variation to try: type “different game” to swap in another game.':'')).slice(0,650),gameTitle:exactTitle,...(card?{card}:{})}:row));
     render();
    }catch{failCoachJob(job);}
   }
@@ -738,7 +726,7 @@ for(const button of document.querySelectorAll('[data-coach-quick]'))button.oncli
  else if(/quieter/i.test(prompt))s={...s,override:overrideGame(s,'quieter')};
  coachTurn(prompt,localCoachReply(s,prompt),s,false,true);
 };
-D('note').oninput=()=>{composerDraft=D('note').value.slice(0,240);syncSend();if(D('note').value.trim())D('composer-hint').textContent='Quick note, then back to play. Don’t include names or medical details.';};
+D('note').oninput=()=>{composerDraft=D('note').value.slice(0,240);syncSend();if(D('note').value.trim())D('composer-hint').textContent='You can type anything in your own words. Don’t include names or medical details.';};
 D('note-form').onsubmit=e=>{
  e.preventDefault();
  const note=D('note').value.trim().slice(0,240);if(!note){D('composer-hint').textContent='Type a reply first — for example, what they just did.';D('note').focus();syncSend();return;}
@@ -758,7 +746,8 @@ D('note-form').onsubmit=e=>{
  }
  if(physicalDangerSignal(note)){coachTurn(note,localCoachReply(s,note),s,false,true);return;}
  const flex=parseFlex(note);
- if(flex.mode==='no-toy'||flex.materials||flex.minutes||flex.energy||flex.months){
+ const quieterOnly=/quieter/i.test(note)&&!flex.materials&&!flex.minutes&&!flex.months&&flex.mode!=='no-toy';
+ if(!quieterOnly&&(flex.mode==='no-toy'||flex.materials||flex.minutes||flex.energy||flex.months)){
   const interest=flex.interest||s.intake.interest;
   const game=flexibleGame({...s,flex:{...(s.flex||{}),...flex,interest}},note,0);
   s={...s,track:game.track,override:game,flex:game.flex,
