@@ -21,6 +21,7 @@ button.primary{background:#503771;color:#fff;border-color:#503771}button.primary
 #ai-history .assistant{display:flex;gap:12px;padding-left:0;max-width:100%;width:100%}
 #ai-history .assistant>.reply{min-width:0}.recorded-hint{color:#4f2c66}
 .game .coach-quick{display:flex;gap:6px;flex-wrap:wrap;margin-top:10px}.coach-quick button{font-size:.85rem;padding:7px 10px}
+.child-mode .box.game{padding:22px}.child-mode #activity{font-size:2rem}.child-mode #prompt{font-size:1.35rem;line-height:1.5}.child-taps{display:grid;grid-template-columns:1fr 1fr;gap:12px;margin-top:14px}.child-taps button{min-height:84px;font-size:1.35rem;border-radius:22px}.child-mode .choices,.child-mode .evidence,.child-mode #why{display:none}
 #ai-history #game-card{display:block;margin:8px 0 0}#ai-history #game-card>.avatar{display:none}
 #ai-history .coach-variation{color:#533b63;font-size:.92rem;margin-top:8px}
 @media(max-width:435px){#ai-history .assistant{gap:7px}#ai-history .assistant .avatar{width:27px;height:27px}.composer{position:static;bottom:auto}}
@@ -42,9 +43,9 @@ button.primary{background:#503771;color:#fff;border-color:#503771}button.primary
       <div class="choices" aria-label="What happened?">
         <button class="primary" data-result="alone">Did it alone</button><button data-result="help">Did it with help</button>
         <button data-result="tried">Tried, not yet</button><button data-result="unknown">Not interested / unsure</button>
-      </div><div class="coach-quick" aria-label="Quick chat suggestions"><button type="button" data-coach-quick="Try something quieter">Something quieter</button><button type="button" data-coach-quick="Give me a different game">Different game</button><button type="button" data-coach-quick="What next?">What next?</button></div></section>
+      </div><div class="child-taps" id="child-taps" hidden><button type="button" data-child-tap="Again again please!">↻ Again!</button><button type="button" data-child-tap="Tell me a story please!">📖 Story please</button><button type="button" data-child-tap="All done. Stop please.">✋ All done</button><button type="button" id="child-mode-off">Grown-up view</button></div><div class="coach-quick" aria-label="Quick chat suggestions"><button type="button" id="child-mode-on">Child mode</button><button type="button" data-coach-quick="Try something quieter">Something quieter</button><button type="button" data-coach-quick="Give me a different game">Different game</button><button type="button" data-coach-quick="What next?">What next?</button></div></section>
     </div></div>
-    <p id="coach-typing" class="muted" role="status" hidden>PlayAlong is thinking…</p><form id="note-form" class="composer"><label for="note" class="sr-only" id="composer-label">Reply to PlayAlong</label>
+    <p id="quota-status" class="muted" role="status"></p><p id="coach-typing" class="muted" role="status" hidden>PlayAlong is thinking…</p><form id="note-form" class="composer"><label for="note" class="sr-only" id="composer-label">Reply to PlayAlong</label>
       <div class="composer-row"><textarea id="note" rows="1" maxlength="240" placeholder="They lifted the cloth without a hint…"></textarea><button type="submit" id="add-note">Send</button></div><p id="composer-hint" class="muted"></p>
     </form>
   </section>
@@ -135,7 +136,7 @@ function add(s,result,note='',attemptId=s.nextId){
     ||!Number.isSafeInteger(attemptId)||attemptId<1||attemptId>=Number.MAX_SAFE_INTEGER)return s;
   const c=next(s);
   return {...s,probe:s.probe!=null&&result==='alone'&&c.seen===1?null:s.probe,
-    nextId:attemptId+1,draftNote:'',history:[...s.history,{id:attemptId,track:s.track,rung:c.r,variant:c.variant,result,note:String(note).slice(0,240)}]};
+    nextId:attemptId+1,draftNote:'',history:[...s.history.slice(-299),{id:attemptId,track:s.track,rung:c.r,variant:c.variant,result,note:String(note).slice(0,240)}]};
 }
 function undo(s){return {...s,probe:null,history:s.history.slice(0,-1)};}
 const D=id=>document.getElementById(id);
@@ -146,7 +147,7 @@ function resetCoachScope(){scopeEpoch++;aiPending=false;coachRunning=false;coach
 function validGuestCopy(state){
   const inside=(n,min,max)=>Number.isSafeInteger(n)&&n>=min&&n<=max;
   if(!state||!inside(state.nextId,1,Number.MAX_SAFE_INTEGER)||!inside(state.start,0,5)
-    ||!inside(state.track,0,3)||!Array.isArray(state.history))return false;
+    ||!inside(state.track,0,3)||!Array.isArray(state.history)||state.history.length>500)return false;
   const ids=new Set();
   for(const row of state.history){
     if(!row||!inside(row.id,1,state.nextId-1)||ids.has(row.id)
@@ -155,6 +156,11 @@ function validGuestCopy(state){
       ||typeof row.note!=='string'||row.note.length>240)return false;
     ids.add(row.id);
   }
+  if(state.intake!=null&&(!['age','interest','play'].includes(state.intake.stage)
+      ||!Array.isArray(state.intake.turns)||state.intake.turns.length>14
+      ||(state.intake.interest!=null&&typeof state.intake.interest!=='string')
+      ||(typeof state.intake.interest==='string'&&state.intake.interest.length>240)))return false;
+  if(state.conversation!=null&&(!Array.isArray(state.conversation)||state.conversation.length>MAX_CHAT_ROWS))return false;
   return true;
 }
 let guestRecovery=false,guestReadFailed=false;
@@ -350,8 +356,11 @@ function coachTurn(message,fallback,context=s,isOutcome=false,localOnly=false){
  const rows=persistConversation([...(s.conversation??[]),{role:'user',text:message},assistant]);
  if(liveAi&&!localOnly&&!developmentalConcern(message)&&rows.includes(assistant)){
   const game=currentGame(context);
+  const history=rows.filter(row=>row!==assistant).slice(-7,-1).map(row=>({role:row.role,text:String(row.text).slice(0,280)}));
   coachQueue.push({generation:scopeEpoch,guest:copyKey===key,age:context.intake.months,
-   track:COACH_TRACKS[context.track],rung:game.rung,message,assistant,isOutcome});
+   track:COACH_TRACKS[context.track],rung:game.rung,message,assistant,isOutcome,
+   interest:(context.intake?.interest||'').slice(0,120)||null,
+   note:isOutcome?message.slice(0,240):null,history});
   coachQueue=coachQueue.filter(job=>rows.includes(job.assistant));
  }
  render();
@@ -376,14 +385,14 @@ async function drainCoach(){
     }
     if(!s.conversation?.includes(job.assistant))continue;
     const res=await fetch('/api/chat',{method:'POST',headers,
-     body:JSON.stringify({turn_id:crypto.randomUUID(),message:job.message,age_months:job.age,track:job.track,rung:job.rung}),
+     body:JSON.stringify({turn_id:crypto.randomUUID(),message:job.message,age_months:job.age,track:job.track,rung:job.rung,interest:job.interest,note:job.note,history:job.history}),
      signal:AbortSignal.timeout(12000)});
     if(generation!==scopeEpoch)return;
     if(!res.ok)continue;
     const data=await res.json();
     if(generation!==scopeEpoch)return;
     if(typeof data?.reply!=='string'||!data.reply.trim()||!s.conversation?.includes(job.assistant))continue;
-    const card=cleanCard(data.card),prefix=job.isOutcome?job.assistant.text+' ':'';
+    if(Number.isSafeInteger(data.quota?.remaining))D('quota-status').textContent='Live coach turns left today: '+data.quota.remaining+' of '+data.quota.limit+'. Suggested games always work.';const card=cleanCard(data.card),prefix=job.isOutcome?job.assistant.text+' ':'';
     persistConversation(s.conversation.map(row=>row===job.assistant?{role:'assistant',
      text:(prefix+data.reply).slice(0,650),...(card?{card}:{})}:row));
     render();
@@ -393,6 +402,9 @@ async function drainCoach(){
   if(generation===scopeEpoch){coachRunning=false;aiPending=false;render();}
  }
 }
+D('child-mode-on').onclick=()=>{document.body.classList.add('child-mode');D('child-taps').hidden=false;};
+D('child-mode-off').onclick=()=>{document.body.classList.remove('child-mode');D('child-taps').hidden=true;};
+for(const button of document.querySelectorAll('[data-child-tap]'))button.onclick=()=>{const prompt=button.dataset.childTap;if(s.intake?.stage==='play')coachTurn(prompt,localCoachReply(s,prompt));};
 for(const button of document.querySelectorAll('[data-coach-quick]'))button.onclick=()=>{
  const prompt=button.dataset.coachQuick;
  if(s.intake?.stage==='play')coachTurn(prompt,localCoachReply(s,prompt));
