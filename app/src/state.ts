@@ -124,3 +124,25 @@ export function createResilientStore(backend: AsyncKV | null): ResilientStore {
     removeItem: k => { cache.delete(k); if (backend && !degraded) fire(backend.removeItem(k)); },
   };
 }
+
+// Share button (dist parity: Share copies a link into this round). The
+// builder existed with no UI wired to it, so a parent in the Expo app had
+// no way to send the round to another caregiver. Pure helpers here; App
+// does navigator.share/clipboard on web and RN Share on native.
+export const LIVE_BASE_URL = 'https://playalong-nuf24ayg7a-uc.a.run.app/';
+export function shareBaseUrl(platform: string, origin?: string): string {
+  // Web shares its own origin (works on preview/custom domains too);
+  // native has no origin, so share the live web round anyone can open
+  // with no install or account.
+  if (platform === 'web' && origin) return origin.replace(/\/?$/, '/');
+  return LIVE_BASE_URL;
+}
+export function shareMessage(session: Session, baseUrl: string): { title: string; text: string; url: string } {
+  const s = sanitizeSession(session);
+  const url = sharePlayLink(s, baseUrl);
+  return {
+    title: 'PlayAlong',
+    text: `Play a quick game together — ${s.ageMonths} months, into ${s.interest || 'a favorite toy'}. No install, just tap:`,
+    url,
+  };
+}
