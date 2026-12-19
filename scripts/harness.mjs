@@ -373,4 +373,64 @@ u12.submit('She dropped a block in the pot and laughed, asking for more');await 
 assert.equal(chatCount(u12),1,'slice13 engaged play still live (no over-routing)');
 console.log('slice13 disengaged/concern/dangerous local-only + referral OK');
 
-console.log('HARNESS PASS reset/story-variants/different/interest-update/share-link/quota/conversational/no-duplicate-interest/free-text-advance/remarkable/flexible/no-toy/slice12-different-whatnext-local/agreement/outcome-dedupe-progress/child-scroll-pulse/composer-css/quota0/toast/persist/dangerous-local/transport-refund/slice13-local-only-referral');
+
+// slice14: toast duplication/occlusion, child story refresh, chips hidden in child mode,
+// chip overflow affordance, quieter no-toy copy
+for(const needle of ['#toast{top:calc(10px + env(safe-area-inset-top));bottom:auto;pointer-events:none','#toast-close{pointer-events:auto}','.child-mode #suggested-replies','.child-mode .suggested-wrap{display:none!important}','scroll-snap-type:x proximity','mask-image:linear-gradient(to right,#000 86%,transparent 100%)','.suggested-wrap::after{content:"›"','scroll sideways for more'])
+ assert.ok(html.includes(needle),'slice14 CSS: '+needle);
+// share: exactly one visible copy (toast), status line stays hidden, toast short (no URL occlusion)
+st12=seed();u12=boot(st12);await new Promise(r=>setTimeout(r,10));
+await u12.byId['share-play'].onclick();
+assert.equal(u12.byId['toast'].hidden,false,'slice14 share toast visible');
+assert.equal(u12.byId['share-status'].hidden,true,'slice14 share status not duplicated on screen');
+assert.equal(u12.byId['toast-text'].textContent,'Play link copied — no install or account needed.','slice14 share toast short, URL not occluding card');
+assert.match(u12.byId['share-status'].textContent,/no install or account/,'slice14 share status text retained for record');
+// child mode: suggested chips hidden+unbuilt, toast hidden, story box refreshes from state on re-render
+assert.ok(u12.byId['suggested-replies'].children.length>=5,'slice14 chips present in grown-up view');
+u12.window.playTrails.showToast('grown-up toast',60000);
+u12.byId['child-mode-on'].click();
+assert.equal(u12.byId['suggested-replies'].hidden,true,'slice14 suggested chips hidden in child mode');
+assert.equal(u12.byId['suggested-replies'].children.length,0,'slice14 suggested chips not built in child mode');
+assert.equal(u12.byId['toast'].hidden,true,'slice14 toast does not occlude child mode');
+assert.equal(u12.byId['child-story'].hidden,false,'slice14 child story box visible on enter');
+const s14story1=u12.byId['child-story'].textContent;
+u12.childTaps[1].click();
+const s14story2=u12.byId['child-story'].textContent;
+assert.notEqual(s14story2,s14story1,'slice14 Story tap refreshes story box');
+u12.byId['child-story'].textContent='STALE';
+u12.childTaps[0].click(); // Again -> coachTurn -> render refreshes box from state
+assert.notEqual(u12.byId['child-story'].textContent,'STALE','slice14 render refreshes stale story box');
+assert.match(u12.byId['child-story'].textContent,/Again/,'slice14 Again text in story box');
+const s14again=u12.byId['child-story'].textContent;
+u12.byId['child-story'].textContent='STALE2';
+u12.byId['child-mode-off'].click();
+assert.equal(u12.byId['suggested-replies'].hidden,false,'slice14 chips restored in grown-up view');
+assert.ok(u12.byId['suggested-replies'].children.length>=5,'slice14 chips rebuilt in grown-up view');
+u12.byId['child-mode-on'].click();
+assert.match(u12.byId['child-story'].textContent,/little|Once|Shhh/,'slice14 re-enter child mode refreshes story box to a story');
+assert.notEqual(u12.byId['child-story'].textContent,s14again,'slice14 re-enter does not leave stale Again text');
+u12.byId['child-mode-off'].click();
+// quieter after no-toy pivot: quiet copy, no toy contradiction, reply/card agree, local-only
+st12=seed();u12=boot(st12);await new Promise(r=>setTimeout(r,10));
+u12.submit("She isn't playing with the toy, she walked away to the window");await new Promise(r=>setTimeout(r,5));
+assert.match(u12.byId['activity'].textContent,/No-toy/,'slice14 no-toy pivot first');
+u12.quick[0].click();await new Promise(r=>setTimeout(r,5));
+assert.equal(chatCount(u12),0,'slice14 quieter no-toy local-only, no quota');
+assert.match(u12.byId['activity'].textContent,/^Quiet no-toy/,'slice14 quieter no-toy card title: '+u12.byId['activity'].textContent);
+assert.doesNotMatch(u12.byId['activity'].textContent,/Quiet Quiet/,'slice14 no double Quiet prefix');
+assert.match(u12.byId['prompt'].textContent,/no toy needed/i,'slice14 quieter prompt keeps no-toy');
+assert.match(u12.byId['prompt'].textContent,/whisper|soft/i,'slice14 quieter prompt is quiet');
+assert.doesNotMatch(u12.byId['prompt'].textContent,/one soft toy|without narrating aloud|clap once/i,'slice14 quieter prompt no contradiction/loud move');
+assert.doesNotMatch(u12.byId['script'].textContent,/Whisper: “No toy, just us\. Tap, tap, clap/,'slice14 script not double-whispered loud script');
+assert.match(u12.byId['script'].textContent,/soft|Shhh|slowly/i,'slice14 quieter script soft');
+const s14reply=lastReply(st12);
+assert.ok(s14reply.includes(u12.byId['activity'].textContent),'slice14 quieter reply names exact card');
+assert.match(s14reply,/No toy needed — whisper and slow down/,'slice14 quieter reply copy');
+assert.doesNotMatch(s14reply,/one soft toy|without narrating aloud/,'slice14 quieter reply no contradiction');
+// quieter via suggested-chip text after no-toy also stays quiet+no-toy
+u12.submit('Calmer / quieter please');await new Promise(r=>setTimeout(r,5));
+assert.match(u12.byId['activity'].textContent,/^Quiet no-toy/,'slice14 chip quieter keeps quiet no-toy card');
+assert.doesNotMatch(u12.byId['prompt'].textContent,/one soft toy|without narrating aloud/,'slice14 chip quieter prompt no contradiction');
+console.log('slice14 toast/child-story/chips/quieter-no-toy OK');
+
+console.log('HARNESS PASS reset/story-variants/different/interest-update/share-link/quota/conversational/no-duplicate-interest/free-text-advance/remarkable/flexible/no-toy/slice12-different-whatnext-local/agreement/outcome-dedupe-progress/child-scroll-pulse/composer-css/quota0/toast/persist/dangerous-local/transport-refund/slice13-local-only-referral/slice14-toast-child-chips-quieter');
