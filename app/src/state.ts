@@ -1,0 +1,74 @@
+// Pure parity state: guest identity, session persistence, child mode.
+// Storage is injected (web localStorage in App; in-memory on native until a
+// native store is added) so this module stays testable with no RN imports.
+import { storyText } from './logic.ts';
+import type { Session, Track } from './transport.ts';
+
+export interface KV { getItem(k: string): string | null; setItem(k: string, v: string): void; removeItem(k: string): void }
+export const GUEST_KEY = 'playalong:guest-id';
+export const SESSION_KEY = 'playalong:session:v1';
+export const DEFAULT_SESSION: Session = { ageMonths: 36, track: 'social_pretend', rung: 4, interest: 'dinosaurs, blocks, pretend soup' };
+const TRACKS: Track[] = ['memory', 'communication', 'problem_solving', 'social_pretend'];
+const clean = (v: unknown, max: number) => typeof v === 'string' ? v.replace(/[\u0000-\u001f\u007f]/g, ' ').trim().slice(0, max) || undefined : undefined;
+
+// Server accepts guest ids matching /^[A-Za-z0-9_-]{16,64}$/ (dist parity).
+export function validGuestId(id: unknown): id is string { return typeof id === 'string' && /^[A-Za-z0-9_-]{16,64}$/.test(id); }
+export function loadGuestId(store: KV, makeId: () => string): string {
+  try { const id = store.getItem(GUEST_KEY); if (validGuestId(id)) return id; } catch { /* fall through */ }
+  const id = makeId().replace(/[^A-Za-z0-9_-]/g, '').slice(0, 64).padEnd(16, '0');
+  try { store.setItem(GUEST_KEY, id); } catch { /* session-only guest */ }
+  return id;
+}
+
+export function sanitizeSession(raw: unknown): Session {
+  const s = (raw && typeof raw === 'object' ? raw : {}) as Partial<Session>;
+  return {
+    ageMonths: Math.min(36, Math.max(6, Number.isFinite(Number(s.ageMonths)) && s.ageMonths!=null ? Math.round(Number(s.ageMonths)) : DEFAULT_SESSION.ageMonths)),
+    track: TRACKS.includes(s.track as Track) ? s.track as Track : DEFAULT_SESSION.track,
+    rung: Math.min(6, Math.max(1, Number.isFinite(Number(s.rung)) && s.rung!=null ? Math.round(Number(s.rung)) : DEFAULT_SESSION.rung)),
+    interest: clean(s.interest, 120) ?? DEFAULT_SESSION.interest,
+    note: clean(s.note, 240),
+  };
+}
+export function loadSession(store: KV): Session {
+  try { return sanitizeSession(JSON.parse(store.getItem(SESSION_KEY) ?? 'null')); } catch { return { ...DEFAULT_SESSION }; }
+}
+export function saveSession(store: KV, s: Session): void {
+  try { store.setItem(SESSION_KEY, JSON.stringify(sanitizeSession(s))); } catch { /* persistence is best-effort */ }
+}
+export function clearSession(store: KV): void { try { store.removeItem(SESSION_KEY); } catch { /* noop */ } }
+
+// Bounded conversation copy (dist persistConversation parity: last rows, size cap).
+export interface Row { role: 'user' | 'assistant'; text: string; gameTitle?: string }
+export function boundConversation(rows: readonly Row[], maxRows = 40, maxBytes = 79000): Row[] {
+  let out = rows.filter(r => r && (r.role === 'user' || r.role === 'assistant') && typeof r.text === 'string' && r.text.trim())
+    .map(r => ({ role: r.role, text: r.text.slice(0, 1200), ...(clean(r.gameTitle, 120) ? { gameTitle: clean(r.gameTitle, 120) } : {}) }))
+    .slice(-maxRows);
+  while (out.length && JSON.stringify(out).length > maxBytes) out = out.slice(2);
+  return out;
+}
+
+// Child mode (dist parity): big taps only, story rotates, All done ends,
+// Grown-up view exits. Pure transitions; App renders.
+export interface ChildState { on: boolean; story: string; storyVariant: number; againVariant: number }
+export const CHILD_TAPS = [
+  { label: '↻ Again!', prompt: 'Again again please!' },
+  { label: '📖 Story please', prompt: 'Tell me a story please!' },
+  { label: '✋ All done', prompt: 'All done. Stop please.' },
+] as const;
+export function enterChildMode(interest?: string): ChildState {
+  return { on: true, storyVariant: 0, againVariant: 0, story: storyText({ start: 0, intake: { interest } }) };
+}
+export function childTap(c: ChildState, prompt: string, interest?: string): ChildState {
+  if (!c.on) return c;
+  if (/story/i.test(prompt)) { const v = c.storyVariant + 1; return { ...c, storyVariant: v, story: storyText({ start: 0, intake: { interest } }, v) }; }
+  if (/all done/i.test(prompt)) return { ...c, story: 'All done. Bye-bye! 👋' };
+  const n = c.againVariant + 1;
+  const lines = ['Again! “Look! Your turn. … What happens next?”', 'One more time, slower… “Look! Your turn.”', 'Your turn to lead! “Show me!”', 'Again, together this time! “Ready… go!”'];
+  return { ...c, againVariant: n, story: lines[(n - 1) % lines.length] };
+}
+export function exitChildMode(c: ChildState): ChildState { return { ...c, on: false, story: '' }; }
+export function sessionProgress(turns: number): string {
+  return turns <= 0 ? 'Session: first game ready. Play, then tap what happened — or type anything.'
+    : `Session: ${turns} turn${turns === 1 ? '' : 's'} played · next game is ready below.`;
+}
