@@ -543,4 +543,17 @@ console.log('slice14 toast/child-story/quieter-no-toy OK');
  assert.match(lastReply(st20),/little|Once|Shhh/,'slice20 typed story reply');
  console.log('slice20 one-decision-row/settings-secondary/free-form OK');
 }
-console.log('HARNESS PASS reset/story-variants/different/interest-update/share-link/quota/conversational/no-duplicate-interest/free-text-advance/remarkable/flexible/no-toy/slice12-different-whatnext-local/agreement/outcome-dedupe-progress/child-scroll-pulse/composer-css/quota0/toast/persist/dangerous-local/transport-refund/slice13-local-only-referral/slice14-toast-child-quieter/slice15-simplify/slice16-clarity/slice17-heldout/slice18-browser-defects/slice19-quota-hidden/slice20-one-row');
+{
+ // slice21 390 mobile polish: overflow guards, voice/text handoff, session progress
+ assert.ok(html.includes('overflow-x:hidden'),'slice21 no horizontal overflow guard');
+ assert.ok(html.includes('grid-template-columns:repeat(3,minmax(0,1fr))'),'slice21 choices shrink within 390');
+ assert.ok(html.includes('id="voice-note"'),'slice21 voice button present');
+ assert.ok(html.includes('SpeechRecognition'),'slice21 optional dictation wired');
+ assert.ok(html.includes('typing still works'),'slice21 voice fallback to text');
+ assert.ok(html.includes('id="session-progress"'),'slice21 session progress element');
+ const st21=seed();const u21=boot(st21);await new Promise(r=>setTimeout(r,10));
+ assert.match(u21.byId['session-progress'].textContent,/Session: first game ready/,'slice21 first-game session feedback');
+ assert.equal(u21.byId['voice-note'].hidden,true,'slice21 voice hidden when unsupported (text path)');
+ console.log('slice21 mobile390/voice-text/session-progress OK');
+}
+console.log('HARNESS PASS reset/story-variants/different/interest-update/share-link/quota/conversational/no-duplicate-interest/free-text-advance/remarkable/flexible/no-toy/slice12-different-whatnext-local/agreement/outcome-dedupe-progress/child-scroll-pulse/composer-css/quota0/toast/persist/dangerous-local/transport-refund/slice13-local-only-referral/slice14-toast-child-quieter/slice15-simplify/slice16-clarity/slice17-heldout/slice18-browser-defects/slice19-quota-hidden/slice20-one-row/slice21-mobile390-voice-progress');
