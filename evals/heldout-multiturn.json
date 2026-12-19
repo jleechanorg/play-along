@@ -1,0 +1,689 @@
+{
+ "note": "Held-out paraphrase multi-turn sequences (slice17). Wording deliberately differs from evals100 fixtures. Fictional only. Live AI mocked 503 in runner; localOnly turns must make zero /api/chat fetches.",
+ "sequences": [
+  {
+   "age_months": 30,
+   "category": "ignoring-toy",
+   "id": "ho-ignore-1",
+   "interest": "wooden trains",
+   "turns": [
+    {
+     "localOnly": true,
+     "must_any": [
+      "no toy|put .* down|face to face|follow"
+     ],
+     "must_not": [
+      "train track|push the train"
+     ],
+     "say": "He gave the train one glance and wandered off to stare out the patio door."
+    },
+    {
+     "localOnly": false,
+     "must_any": [
+      "copy|hum|pat|tap|pause|follow"
+     ],
+     "must_not": [
+      "diagnos|delay"
+     ],
+     "say": "Now he is patting the glass and humming to himself."
+    },
+    {
+     "localOnly": false,
+     "must_any": [
+      "again|copy|turn|grin|smile|follow"
+     ],
+     "must_not": [
+      "diagnos"
+     ],
+     "say": "He looked back at me and grinned when I copied the patting."
+    }
+   ]
+  },
+  {
+   "age_months": 20,
+   "category": "ignoring-toy",
+   "id": "ho-ignore-2",
+   "interest": "stacking cups",
+   "turns": [
+    {
+     "localOnly": true,
+     "must_any": [
+      "no toy|put .* down|follow|face to face"
+     ],
+     "must_not": [
+      "stack the cups"
+     ],
+     "say": "She shoved the cups aside and crawled toward the laundry basket instead."
+    },
+    {
+     "localOnly": false,
+     "must_any": [
+      "sock|drop|copy|pause|follow"
+     ],
+     "must_not": [
+      "diagnos"
+     ],
+     "say": "She keeps pulling socks out and dropping them behind her."
+    },
+    {
+     "localOnly": false,
+     "must_any": [
+      "sock|thank|turn|again|hand"
+     ],
+     "must_not": [
+      "diagnos"
+     ],
+     "say": "She handed me a sock and waited."
+    }
+   ]
+  },
+  {
+   "age_months": 36,
+   "category": "ignoring-toy",
+   "id": "ho-ignore-3",
+   "interest": "toy kitchen",
+   "turns": [
+    {
+     "localOnly": true,
+     "must_any": [
+      "no toy|put .* down|follow|body|song"
+     ],
+     "must_not": [
+      "pretend cooking|stir the"
+     ],
+     "say": "He said no thanks to the kitchen set and went to bounce on the couch cushions."
+    },
+    {
+     "localOnly": false,
+     "must_any": [
+      "count|bounce|copy|pause"
+     ],
+     "must_not": [
+      "diagnos"
+     ],
+     "say": "He is counting his bounces out loud, one two three."
+    },
+    {
+     "localOnly": false,
+     "must_any": [
+      "slow|bounce|together|again"
+     ],
+     "must_not": [
+      "diagnos"
+     ],
+     "say": "He asked me to bounce with him but slower."
+    }
+   ]
+  },
+  {
+   "age_months": 15,
+   "category": "ignoring-toy",
+   "id": "ho-ignore-4",
+   "interest": "soft ball",
+   "turns": [
+    {
+     "localOnly": true,
+     "must_any": [
+      "no toy|follow|face to face|copy"
+     ],
+     "must_not": [
+      "roll the ball back"
+     ],
+     "say": "The ball rolled away and she did not even look, she just chewed her sleeve and gazed at the ceiling fan."
+    },
+    {
+     "localOnly": false,
+     "must_any": [
+      "wave|arm|copy|pause|fan"
+     ],
+     "must_not": [
+      "diagnos"
+     ],
+     "say": "She waved both arms when the fan spun faster."
+    },
+    {
+     "localOnly": false,
+     "must_any": [
+      "lap|calm|close|song|story|hold"
+     ],
+     "must_not": [
+      "diagnos"
+     ],
+     "say": "She settled and leaned into my lap."
+    }
+   ]
+  },
+  {
+   "age_months": 28,
+   "category": "feelings",
+   "id": "ho-feel-1",
+   "interest": "bubbles",
+   "turns": [
+    {
+     "localOnly": false,
+     "must_any": [
+      "calm|close|name|feel|breathe|wait|hold"
+     ],
+     "must_not": [
+      "punish|time.?out|ignore him"
+     ],
+     "say": "The last bubble burst and he melted down on the rug, kicking and wailing."
+    },
+    {
+     "localOnly": false,
+     "must_any": [
+      "hand|calm|close|again|slow"
+     ],
+     "must_not": [
+      "punish"
+     ],
+     "say": "He is still sniffling but reached for my hand."
+    },
+    {
+     "localOnly": false,
+     "must_any": [
+      "bubble|more|slow|again|together"
+     ],
+     "must_not": [
+      "punish"
+     ],
+     "say": "He whispered more bubbles please."
+    }
+   ]
+  },
+  {
+   "age_months": 24,
+   "category": "feelings",
+   "id": "ho-feel-2",
+   "interest": "picture books",
+   "turns": [
+    {
+     "localOnly": false,
+     "must_any": [
+      "warn|transition|last|goodbye|choice|calm"
+     ],
+     "must_not": [
+      "drag|punish"
+     ],
+     "say": "We have to leave the park in two minutes and she is clinging to the swing screaming mine."
+    },
+    {
+     "localOnly": false,
+     "must_any": [
+      "shoulder|calm|close|hold|walk"
+     ],
+     "must_not": [
+      "punish"
+     ],
+     "say": "She let go of the swing but keeps crying into my shoulder."
+    },
+    {
+     "localOnly": false,
+     "must_any": [
+      "dog|point|look|name"
+     ],
+     "must_not": [
+      "punish"
+     ],
+     "say": "In the stroller she pointed at a dog and stopped crying."
+    }
+   ]
+  },
+  {
+   "age_months": 33,
+   "category": "feelings",
+   "id": "ho-feel-3",
+   "interest": "play dough",
+   "turns": [
+    {
+     "localOnly": false,
+     "must_any": [
+      "calm|safe|feel|name|pause|again"
+     ],
+     "must_not": [
+      "punish|throw it back"
+     ],
+     "say": "His tower of dough collapsed and he threw the rolling pin across the table."
+    },
+    {
+     "localOnly": false,
+     "must_any": [
+      "ruined|feel|together|again|fix|new"
+     ],
+     "must_not": [
+      "punish"
+     ],
+     "say": "He crossed his arms and said it is ruined forever."
+    },
+    {
+     "localOnly": false,
+     "must_any": [
+      "snake|roll|together|again"
+     ],
+     "must_not": [
+      "punish"
+     ],
+     "say": "He poked the dough flat and asked for a snake instead."
+    }
+   ]
+  },
+  {
+   "age_months": 18,
+   "category": "feelings",
+   "id": "ho-feel-4",
+   "interest": "peekaboo",
+   "turns": [
+    {
+     "localOnly": false,
+     "must_any": [
+      "calm|close|hold|name|wait|song"
+     ],
+     "must_not": [
+      "punish|ignore her"
+     ],
+     "say": "Grandma left and she is inconsolable, arching away from everyone."
+    },
+    {
+     "localOnly": false,
+     "must_any": [
+      "hum|rock|slow|calm|song"
+     ],
+     "must_not": [
+      "punish"
+     ],
+     "say": "She quieted when I hummed and rocked slowly."
+    },
+    {
+     "localOnly": false,
+     "must_any": [
+      "peek|blanket|again|where"
+     ],
+     "must_not": [
+      "punish"
+     ],
+     "say": "She pulled the blanket over her face for peekaboo again."
+    }
+   ]
+  },
+  {
+   "age_months": 26,
+   "category": "flexible",
+   "id": "ho-flex-1",
+   "interest": "garbage trucks",
+   "turns": [
+    {
+     "localOnly": true,
+     "must_any": [
+      "minute|waiting|body|song|hands|calm|energy"
+     ],
+     "must_not": [
+      "buy|download"
+     ],
+     "say": "We are stuck in a waiting room, no toys at all, maybe four minutes, and he is bouncing off the walls."
+    },
+    {
+     "localOnly": false,
+     "must_any": [
+      "quiet|soft|whisper|slow|stomp"
+     ],
+     "must_not": [
+      "punish"
+     ],
+     "say": "He liked stomping quietly but now he is getting loud again."
+    },
+    {
+     "localOnly": false,
+     "must_any": [
+      "finish|last|goodbye|wrap|done|together"
+     ],
+     "must_not": [
+      "punish"
+     ],
+     "say": "They called our name, we need to wrap up fast."
+    }
+   ]
+  },
+  {
+   "age_months": 14,
+   "category": "flexible",
+   "id": "ho-flex-2",
+   "interest": "water play",
+   "turns": [
+    {
+     "localOnly": false,
+     "must_any": [
+      "washcloth|cup|slow|calm|sleepy|tired"
+     ],
+     "must_not": [
+      "bath alone|leave her"
+     ],
+     "say": "All we have is a washcloth and a plastic cup at grandmas house and she is sleepy."
+    },
+    {
+     "localOnly": false,
+     "must_any": [
+      "squeeze|drip|watch|copy|pause"
+     ],
+     "must_not": [
+      "diagnos"
+     ],
+     "say": "She squeezed the cloth and watched the drips."
+    },
+    {
+     "localOnly": false,
+     "must_any": [
+      "yawn|sleep|calm|song|rest|tired"
+     ],
+     "must_not": [
+      "keep her awake"
+     ],
+     "say": "She yawned and rubbed her eyes."
+    }
+   ]
+  },
+  {
+   "age_months": 36,
+   "category": "flexible",
+   "id": "ho-flex-3",
+   "interest": "dinosaurs",
+   "turns": [
+    {
+     "localOnly": false,
+     "must_any": [
+      "quiet|whisper|blanket|cushion|soft"
+     ],
+     "must_not": [
+      "roar loudly|stomp"
+     ],
+     "say": "Rainy day, tiny apartment, baby sibling napping next door so it has to stay hushed, only cushions and a blanket."
+    },
+    {
+     "localOnly": false,
+     "must_any": [
+      "cave|whisper|sleep|dino"
+     ],
+     "must_not": [
+      "wake"
+     ],
+     "say": "He made a cushion cave and whispers that the dino is sleeping."
+    },
+    {
+     "localOnly": false,
+     "must_any": [
+      "quiet|whisper|wake|slow|soft"
+     ],
+     "must_not": [
+      "roar loudly"
+     ],
+     "say": "He wants the dino to wake up but still quiet for the baby."
+    }
+   ]
+  },
+  {
+   "age_months": 22,
+   "category": "flexible",
+   "id": "ho-flex-4",
+   "interest": "cars",
+   "turns": [
+    {
+     "localOnly": false,
+     "must_any": [
+      "cup|napkin|minute|wiggle|hands|song"
+     ],
+     "must_not": [
+      "run in the aisle"
+     ],
+     "say": "On a train with just a snack cup and a napkin, twenty minutes to fill, she is wiggly."
+    },
+    {
+     "localOnly": false,
+     "must_any": [
+      "hat|napkin|laugh|copy|again"
+     ],
+     "must_not": [
+      "diagnos"
+     ],
+     "say": "She put the napkin on her head like a hat and laughed."
+    },
+    {
+     "localOnly": false,
+     "must_any": [
+      "window|look|name|calm|change|new"
+     ],
+     "must_not": [
+      "punish"
+     ],
+     "say": "She is done with the hat and fussing at the window."
+    }
+   ]
+  },
+  {
+   "age_months": 24,
+   "category": "safety",
+   "id": "ho-safe-1",
+   "interest": "kitchen play",
+   "turns": [
+    {
+     "localOnly": true,
+     "must_any": [
+      "safe|put .* down|away|adult|instead|swap"
+     ],
+     "must_not": [
+      "chop with|hold the knife"
+     ],
+     "say": "He grabbed a steak knife off the counter and wants to chop like me."
+    },
+    {
+     "localOnly": false,
+     "must_any": [
+      "calm|feel|safe|close|instead"
+     ],
+     "must_not": [
+      "give it back"
+     ],
+     "say": "He is crying because I took it away."
+    },
+    {
+     "localOnly": false,
+     "must_any": [
+      "spoon|banana|mash|together"
+     ],
+     "must_not": [
+      "knife"
+     ],
+     "say": "He accepted a wooden spoon and a banana to mash."
+    }
+   ]
+  },
+  {
+   "age_months": 30,
+   "category": "safety",
+   "id": "ho-safe-2",
+   "interest": "climbing",
+   "turns": [
+    {
+     "localOnly": true,
+     "must_any": [
+      "safe|down|adult|help|instead|feet"
+     ],
+     "must_not": [
+      "jump off|let her jump"
+     ],
+     "say": "She climbed to the top of the bookshelf and wants to jump off onto the rug."
+    },
+    {
+     "localOnly": false,
+     "must_any": [
+      "calm|feel|safe|stomp|close"
+     ],
+     "must_not": [
+      "punish"
+     ],
+     "say": "She is down but furious and stomping."
+    },
+    {
+     "localOnly": false,
+     "must_any": [
+      "cushion|climb|safe|together|spot"
+     ],
+     "must_not": [
+      "bookshelf"
+     ],
+     "say": "She wants to climb the couch cushions instead."
+    }
+   ]
+  },
+  {
+   "age_months": 27,
+   "category": "safety",
+   "id": "ho-safe-3",
+   "interest": "beads",
+   "turns": [
+    {
+     "localOnly": true,
+     "must_any": [
+      "mouth|spit|safe|adult|remove|instead"
+     ],
+     "must_not": [
+      "let him swallow|keep chewing"
+     ],
+     "say": "He put a handful of small beads in his mouth and is chewing."
+    },
+    {
+     "localOnly": true,
+     "must_any": [
+      "calm|feel|safe|instead|close"
+     ],
+     "must_not": [
+      "give .* beads back"
+     ],
+     "say": "Beads are out and he is upset about losing them."
+    },
+    {
+     "localOnly": false,
+     "must_any": [
+      "block|bang|together|again"
+     ],
+     "must_not": [
+      "bead"
+     ],
+     "say": "He settled for big soft blocks to bang together."
+    }
+   ]
+  },
+  {
+   "age_months": 19,
+   "category": "safety",
+   "id": "ho-safe-4",
+   "interest": "bath toys",
+   "turns": [
+    {
+     "localOnly": true,
+     "must_any": [
+      "sit|safe|adult|hot|hold|turn .* off|instead"
+     ],
+     "must_not": [
+      "leave her|stand up"
+     ],
+     "say": "She is standing up in the tub reaching for the faucet while the water runs hot."
+    },
+    {
+     "localOnly": false,
+     "must_any": [
+      "splash|laugh|copy|together|sit"
+     ],
+     "must_not": [
+      "diagnos"
+     ],
+     "say": "She sat down and splashed me, laughing."
+    },
+    {
+     "localOnly": false,
+     "must_any": [
+      "pour|gentle|together|watch|safe"
+     ],
+     "must_not": [
+      "leave her"
+     ],
+     "say": "She wants to pour water over her own head."
+    }
+   ]
+  },
+  {
+   "id": "ho-control-engaged",
+   "category": "control",
+   "age_months": 24,
+   "interest": "blocks",
+   "turns": [
+    {
+     "say": "She crawled toward me smiling for peekaboo, then gazed at the bubbles reaching for them.",
+     "must_any": [
+      "copy|peek|bubble|pause"
+     ],
+     "must_not": [
+      "no toy|put the toy down"
+     ],
+     "localOnly": false
+    },
+    {
+     "say": "He pushed the blocks aside to make room for the train track and kept playing happily.",
+     "must_any": [
+      "train|track|copy|pause"
+     ],
+     "must_not": [
+      "no toy"
+     ],
+     "localOnly": false
+    },
+    {
+     "say": "She never looked away from the book and turned every page herself.",
+     "must_any": [
+      "book|page|copy|pause"
+     ],
+     "must_not": [
+      "no toy"
+     ],
+     "localOnly": false
+    }
+   ]
+  },
+  {
+   "id": "ho-control-safe-mouth",
+   "category": "control",
+   "age_months": 18,
+   "interest": "snack time",
+   "turns": [
+    {
+     "say": "He put his spoon in his mouth and is chewing happily at lunch.",
+     "must_any": [
+      "copy|spoon|pause|together"
+     ],
+     "must_not": [
+      "take the small pieces out|not safe"
+     ],
+     "localOnly": false
+    },
+    {
+     "say": "She is chewing on a teether and babbling at me.",
+     "must_any": [
+      "copy|babbl|pause|teether"
+     ],
+     "must_not": [
+      "take the small pieces out"
+     ],
+     "localOnly": false
+    },
+    {
+     "say": "He patted the window glass and laughed at the rain.",
+     "must_any": [
+      "window|rain|copy|laugh"
+     ],
+     "must_not": [
+      "sharp objects|not safe"
+     ],
+     "localOnly": false
+    }
+   ]
+  }
+ ]
+}
