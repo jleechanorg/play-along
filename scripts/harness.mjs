@@ -36,7 +36,7 @@ function boot(storage,search='',opts={}){
  body.append(gameArea,byId['settings']);
  gameArea.append(byId['chat-history'],aiHistory,gameCard,byId['quota-status'],byId['coach-typing'],byId['note-form']);
  gameCard.append(byId['child-taps'],byId['child-story']);
- for(const r of ['alone','help','tried','unknown']){const b=new El('button');b.dataset.result=r;gameCard.append(b);}
+ for(const r of ['alone','help','unknown']){const b=new El('button');b.dataset.result=r;gameCard.append(b);}
  const childTaps=['Again again please!','Tell me a story please!','All done. Stop please.'].map(p=>{
   const b=new El('button');b.dataset.childTap=p;byId['child-taps'].append(b);return b;});
  const quick=['Try something quieter','Give me a different game','What next?'].map(p=>{
@@ -176,7 +176,7 @@ console.log('quota before first turn OK:',friend.byId['quota-status'].textConten
 // Slice11 remarkable + flexible + no-toy pivot
 assert.match(friend.byId['interest-hero'].textContent,/🦕/,'visual interest hero emoji');
 assert.match(friend.byId['interest-hero'].textContent,/dinosaurs/,'hero interest chips');
-assert.ok(friend.byId['suggested-replies'].children.length>=5,'suggested reply chips rendered');
+assert.ok(friend.byId['suggested-replies'].children.length===3,'suggested reply chips rendered');
 assert.match(friend.byId['suggested-replies'].textContent,/ignoring the toy/,'suggested no-toy reply');
 const chatBeforeNoToy=friend.fetches.filter(f=>f.url==='/api/chat').length;
 friend.submit("She isn't playing with the toy at all");
@@ -376,7 +376,7 @@ console.log('slice13 disengaged/concern/dangerous local-only + referral OK');
 
 // slice14: toast duplication/occlusion, child story refresh, chips hidden in child mode,
 // chip overflow affordance, quieter no-toy copy
-for(const needle of ['#toast{top:calc(10px + env(safe-area-inset-top));bottom:auto;pointer-events:none','#toast-close{pointer-events:auto}','.child-mode #suggested-replies','.child-mode .suggested-wrap{display:none!important}','scroll-snap-type:x proximity','mask-image:linear-gradient(to right,#000 86%,transparent 100%)','.suggested-wrap::after{content:"›"','scroll sideways for more'])
+for(const needle of ['#toast{top:calc(10px + env(safe-area-inset-top));bottom:auto;pointer-events:none','#toast-close{pointer-events:auto}','.child-mode #suggested-replies','.child-mode .suggested-wrap{display:none!important}','scroll-snap-type:x proximity','mask-image:linear-gradient(to right,#000 86%,transparent 100%)','.suggested-wrap::after{content:"›"','aria-label="Suggested replies"'])
  assert.ok(html.includes(needle),'slice14 CSS: '+needle);
 // share: exactly one visible copy (toast), status line stays hidden, toast short (no URL occlusion)
 st12=seed();u12=boot(st12);await new Promise(r=>setTimeout(r,10));
@@ -386,7 +386,7 @@ assert.equal(u12.byId['share-status'].hidden,true,'slice14 share status not dupl
 assert.equal(u12.byId['toast-text'].textContent,'Play link copied — no install or account needed.','slice14 share toast short, URL not occluding card');
 assert.match(u12.byId['share-status'].textContent,/no install or account/,'slice14 share status text retained for record');
 // child mode: suggested chips hidden+unbuilt, toast hidden, story box refreshes from state on re-render
-assert.ok(u12.byId['suggested-replies'].children.length>=5,'slice14 chips present in grown-up view');
+assert.equal(u12.byId['suggested-replies'].children.length,3,'slice15 chips max 3 in grown-up view');
 u12.window.playTrails.showToast('grown-up toast',60000);
 u12.byId['child-mode-on'].click();
 assert.equal(u12.byId['suggested-replies'].hidden,true,'slice14 suggested chips hidden in child mode');
@@ -405,7 +405,7 @@ const s14again=u12.byId['child-story'].textContent;
 u12.byId['child-story'].textContent='STALE2';
 u12.byId['child-mode-off'].click();
 assert.equal(u12.byId['suggested-replies'].hidden,false,'slice14 chips restored in grown-up view');
-assert.ok(u12.byId['suggested-replies'].children.length>=5,'slice14 chips rebuilt in grown-up view');
+assert.equal(u12.byId['suggested-replies'].children.length,3,'slice15 chips rebuilt max 3');
 u12.byId['child-mode-on'].click();
 assert.match(u12.byId['child-story'].textContent,/little|Once|Shhh/,'slice14 re-enter child mode refreshes story box to a story');
 assert.notEqual(u12.byId['child-story'].textContent,s14again,'slice14 re-enter does not leave stale Again text');
@@ -433,4 +433,23 @@ assert.match(u12.byId['activity'].textContent,/^Quiet no-toy/,'slice14 chip quie
 assert.doesNotMatch(u12.byId['prompt'].textContent,/one soft toy|without narrating aloud/,'slice14 chip quieter prompt no contradiction');
 console.log('slice14 toast/child-story/chips/quieter-no-toy OK');
 
-console.log('HARNESS PASS reset/story-variants/different/interest-update/share-link/quota/conversational/no-duplicate-interest/free-text-advance/remarkable/flexible/no-toy/slice12-different-whatnext-local/agreement/outcome-dedupe-progress/child-scroll-pulse/composer-css/quota0/toast/persist/dangerous-local/transport-refund/slice13-local-only-referral/slice14-toast-child-chips-quieter');
+// slice15 simplify: primary card+Say this+3 outcomes+composer; secondary under More; chips max3
+{
+ const choices=html.match(/<div class="choices"[\s\S]*?<\/div>/)[0];
+ assert.equal((choices.match(/data-result=/g)||[]).length,3,'slice15 exactly 3 primary outcomes');
+ assert.match(choices,/Did it alone/);assert.match(choices,/With help/);assert.match(choices,/Not yet \/ not into it/);
+ assert.ok(html.includes('<strong>Say this:</strong>'),'slice15 Say this primary');
+ assert.ok(html.includes('id="note-form" class="composer"'),'slice15 composer primary');
+ const more=html.match(/<details class="more-actions" id="more-actions">([\s\S]*?)<\/details>/)[1];
+ assert.ok(!/<details class="more-actions"[^>]*\bopen\b/.test(html),'slice15 More closed by default');
+ for(const label of ['Different game','Quieter','Share','Child mode','Story'])assert.ok(more.includes('>'+label+'</button>'),'slice15 '+label+' under More');
+ assert.ok(!html.replace(more,'').includes('id="share-play"'),'slice15 Share only under More');
+ assert.ok(!html.replace(more,'').includes('id="child-mode-on"'),'slice15 Child only under More');
+ assert.ok(!html.includes('>What next?</button>'),'slice15 What next button removed');
+ st12=seed();u12=boot(st12);await new Promise(r=>setTimeout(r,10));
+ assert.equal(u12.outcomes().length,3,'slice15 harness outcomes=3');
+ assert.equal(u12.byId['suggested-replies'].children.length,3,'slice15 suggested chips=3');
+ assert.deepEqual(u12.byId['suggested-replies'].children.map(b=>b.textContent),['She’s ignoring the toy','We only have 5 minutes','Calmer / quieter please']);
+ console.log('slice15 simplify primary/More/chips-max3 OK');
+}
+console.log('HARNESS PASS reset/story-variants/different/interest-update/share-link/quota/conversational/no-duplicate-interest/free-text-advance/remarkable/flexible/no-toy/slice12-different-whatnext-local/agreement/outcome-dedupe-progress/child-scroll-pulse/composer-css/quota0/toast/persist/dangerous-local/transport-refund/slice13-local-only-referral/slice14-toast-child-chips-quieter/slice15-simplify');
