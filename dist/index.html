@@ -29,6 +29,19 @@ button.primary{background:#503771;color:#fff;border-color:#503771}button.primary
 .chat{width:min(760px,100%)}#game-area{min-width:0}.composer{position:sticky;bottom:10px}.composer-row{min-width:0}.composer textarea{min-width:0;flex:1}.composer button{min-width:72px}
 #ai-history .assistant .reply{max-width:100%}#game-card{max-width:100%}.coach-quick button{flex:0 1 auto}
 @media(max-width:435px){main{padding:14px 12px 28px}.choices{grid-template-columns:1fr 1fr}.composer{bottom:6px;padding:10px}.composer button{min-width:64px;padding:10px}.intake-log li{max-width:94%}.child-taps{grid-template-columns:1fr 1fr}}
+/* Slice11 remarkable: streaming typing, rich cards, hero, suggested replies, mobile polish */
+#coach-typing{display:flex;align-items:center;gap:8px;padding:10px 14px;background:#fff;border:1px solid var(--line);border-radius:18px 18px 18px 4px;width:max-content;max-width:92%}
+.typing-dots{display:inline-flex;gap:4px}.typing-dots i{width:7px;height:7px;border-radius:50%;background:#745399;animation:pa-bounce 1s infinite}.typing-dots i:nth-child(2){animation-delay:.15s}.typing-dots i:nth-child(3){animation-delay:.3s}
+@keyframes pa-bounce{0%,60%,100%{transform:translateY(0);opacity:.45}30%{transform:translateY(-5px);opacity:1}}
+@keyframes pa-in{from{opacity:0;transform:translateY(8px)}to{opacity:1;transform:none}}
+#ai-history li{animation:pa-in .35s ease both}.box.game{background:linear-gradient(160deg,#fff,#f6f0ff);border-radius:22px;box-shadow:0 10px 30px #35244e14}
+.interest-hero{display:flex;align-items:center;gap:12px;background:linear-gradient(120deg,#35244e,#6b4a9e);color:#fff;border-radius:18px;padding:14px 16px;margin:10px 0}
+.interest-hero .hero-emoji{font-size:2.4rem;line-height:1}.interest-hero strong{font-size:1.15rem}.interest-hero small{display:block;opacity:.88;margin-top:2px}
+.hero-chips{display:flex;gap:6px;flex-wrap:wrap;margin-top:7px}.hero-chips span{background:#ffffff2b;border-radius:999px;padding:3px 9px;font-size:.82rem;font-weight:700}
+.suggested{display:flex;gap:7px;overflow-x:auto;padding:4px 2px 10px;scrollbar-width:none}.suggested button{flex:none;border-radius:999px;background:#f3edfb;font-size:.9rem;min-height:40px}
+.script{border-left:4px solid #745399}.tip{border-left:4px solid #4d8a63}
+.composer{bottom:calc(8px + env(safe-area-inset-bottom));border-radius:24px;box-shadow:0 12px 34px #35244e22}.composer textarea{border:0;font-size:1.05rem}.composer button{border-radius:999px;background:#503771;color:#fff}
+@media(max-width:435px){.interest-hero{padding:12px}.interest-hero .hero-emoji{font-size:1.9rem}.box.game{border-radius:18px}.choices button{min-height:52px}.suggested button{min-height:44px}main{padding-bottom:calc(24px + env(safe-area-inset-bottom))}}
 </style>
 <main>
 <header><strong class="brand">PlayAlong</strong><span class="tag">Fictional demo</span></header>
@@ -41,7 +54,7 @@ button.primary{background:#503771;color:#fff;border-color:#503771}button.primary
     <ol id="ai-history" class="intake-log" aria-label="PlayAlong coaching"></ol>
     <div id="game-card" class="assistant-row"><div class="avatar" aria-hidden="true">P</div><div class="reply">
       <h2 id="next" aria-live="polite"></h2><p id="why" class="reason"></p>
-      <section class="box game" aria-labelledby="activity"><p class="eyebrow" id="step"></p><h2 id="activity"></h2><p id="prompt" class="reason"></p>
+      <div id="interest-hero" class="interest-hero" aria-live="polite"></div><section class="box game" aria-labelledby="activity"><p class="eyebrow" id="step"></p><h2 id="activity"></h2><p id="prompt" class="reason"></p>
       <p class="script"><strong>Say this:</strong> <span id="script"></span></p><p id="child-story" class="child-story" hidden></p><p class="tip"><strong>Watch for:</strong> <span id="watch"></span></p><p class="muted" id="return-cue"></p>
       <p class="evidence muted" id="evidence"></p><p class="reason" id="top" hidden>You’ve practiced the highest game level in this trail.</p>
       <div class="choices" aria-label="What happened?">
@@ -49,7 +62,7 @@ button.primary{background:#503771;color:#fff;border-color:#503771}button.primary
         <button data-result="tried">Tried, not yet</button><button data-result="unknown">Not interested / unsure</button>
       </div><div class="child-taps" id="child-taps" hidden><button type="button" data-child-tap="Again again please!">↻ Again!</button><button type="button" data-child-tap="Tell me a story please!">📖 Story please</button><button type="button" data-child-tap="All done. Stop please.">✋ All done</button><button type="button" id="child-mode-off">Grown-up view</button></div><div class="coach-quick" aria-label="Quick chat suggestions"><button type="button" id="child-mode-on">Child mode</button><button type="button" data-coach-quick="Try something quieter">Something quieter</button><button type="button" data-coach-quick="Give me a different game">Different game</button><button type="button" data-coach-quick="What next?">What next?</button><button type="button" id="share-play">🔗 Share play link</button></div></section>
     </div></div>
-    <p id="share-status" class="muted" role="status" hidden></p><p id="quota-status" class="muted" role="status">Live coach turns left today for this browser: checking… Suggested games always work.</p><p id="coach-typing" class="muted" role="status" hidden>PlayAlong is thinking…</p><form id="note-form" class="composer"><label for="note" class="sr-only" id="composer-label">Reply to PlayAlong</label>
+    <p id="share-status" class="muted" role="status" hidden></p><p id="quota-status" class="muted" role="status">Live coach turns left today for this browser: checking… Suggested games always work.</p><p id="coach-typing" class="muted" role="status" hidden><span class="typing-dots" aria-hidden="true"><i></i><i></i><i></i></span><span id="coach-typing-text">PlayAlong is thinking…</span></p><div id="suggested-replies" class="suggested" aria-label="Suggested replies"></div><form id="note-form" class="composer"><label for="note" class="sr-only" id="composer-label">Reply to PlayAlong</label>
       <div class="composer-row"><textarea id="note" rows="1" maxlength="240" placeholder="They lifted the cloth without a hint…"></textarea><button type="submit" id="add-note">Send</button></div><p id="composer-hint" class="muted"></p>
     </form>
   </section>
@@ -153,6 +166,7 @@ function interestGame(t,start,track,cycle=0){
 }
 function overrideGame(state,mode){
  const x=state.intake?.interest||'a favorite toy';
+ if(state.flex?.mode==='no-toy'||state.flex?.materials||state.flex?.minutes||state.flex?.energy){const cyc=(Number.isSafeInteger(state.override?.cycle)?state.override.cycle:-1)+(mode==='different'?1:0);const g=flexibleGame(state,mode==='quieter'?'calmer quieter':'',Math.max(0,cyc));return mode==='quieter'?{...g,title:'Quiet '+g.title.replace(/^Quiet /,''),script:'Whisper: '+g.script}:g;}
  if(mode==='quieter'){
   const base=state.override&&!/^Quiet /.test(state.override.title)?state.override:interestGame(x,state.start,state.track,state.override?.cycle||0);
   return {...base,title:'Quiet '+base.title.replace(/^Quiet /,''),prompt:'Whisper and slow down, no background sound. '+base.prompt,script:'Whisper: '+base.script,watch:'A quiet look, reach, gesture, or soft sound in '+base.title+'.',why:'Same interest-led game, quieter — this replaced the main card and kept '+interestItems(x).join(', ')+'.'};
@@ -169,6 +183,51 @@ function interestUpdate(note){
  if(!m)return null;
  const interest=m[1].trim().replace(/[.!?]+$/,'').slice(0,120);
  return interest&&!/^(it|that|this|playing|the game)$/i.test(interest)?interest:null;
+}
+
+function heroEmoji(t){const x=String(t||'').toLowerCase();return /dino/.test(x)?'🦕':/block|build/.test(x)?'🧱':/soup|cook|kitchen/.test(x)?'🍲':/car|truck|train/.test(x)?'🚗':/bubble|water|puddle|splash/.test(x)?'🫧':/cat|kitten/.test(x)?'🐱':/song|sing|music|dance/.test(x)?'🎵':/book|story/.test(x)?'📖':/ball/.test(x)?'⚽':/dog|puppy/.test(x)?'🐶':/bird/.test(x)?'🐦':/fish|shark|whale/.test(x)?'🐠':/plane|rocket|space/.test(x)?'🚀':/sock|shoe/.test(x)?'🧦':'🌈';}
+function noToySignal(note){return /\b(?:isn'?t|is not|not|won'?t|doesn'?t|does not|never)\s+(?:playing|interested|touching|using|looking at)\b[^.]*\b(?:toy|it|that)\b|\bignoring (?:the )?toy\b|\bno toys?\b|\bwithout (?:a |any )?toys?\b|\bdropped (?:the )?toy\b|\bwalked away\b|\bwandering (?:off|away)\b/i.test(String(note));}
+function parseFlex(note){
+ const t=String(note||''),low=t.toLowerCase(),flex={};
+ const mins=low.match(/\b(\d{1,2})\s*(?:min|minute)/);if(mins)flex.minutes=Math.min(30,Math.max(1,Number(mins[1])));
+ if(/\b(?:wired|hyper|bouncy|full of energy|lots of energy|needs? to move)\b/.test(low))flex.energy='big';
+ else if(/\b(?:tired|sleepy|calm|quiet|quieter|wind down|overstimulated)\b/.test(low))flex.energy='calm';
+ const mat=low.match(/\b(?:only have|we have|just have|using|with only)\s+([^.,;]+)/);
+ if(mat&&!/^\s*(?:\d+\s*(?:min|minute)|a minute)/.test(mat[1]))flex.materials=mat[1].trim().replace(/\s+and\s+(?:\d+\s*(?:min|minute).*)$/,'').slice(0,60);
+ if(noToySignal(t))flex.mode='no-toy';
+ const ageM=parseMonths(t.replace(/^.*?(\d+(?:\.\d+)?\s*(?:months?|years?|yrs?)).*$/,'$1'));
+ if(/\b\d+(?:\.\d+)?\s*(?:months?|years?|yrs?)\b/.test(low)&&ageM>=6&&ageM<=36)flex.months=ageM;
+ const upd=interestUpdate(t);if(upd)flex.interest=upd;
+ else {const love=low.match(/\b(?:loves?|likes?|into|obsessed with)\s+([^.,;]+)/);if(love)flex.interest=love[1].trim().slice(0,120);}
+ return flex;
+}
+function flexibleGame(state,note='',cycle=0){
+ const parsed=parseFlex(note);const flex={...(state.flex||{}),...parsed};if(!parsed.mode&&(parsed.materials||parsed.interest))delete flex.mode;
+ const interest=flex.interest||state.intake?.interest||'playing together';
+ const items=interestItems(interest),lead=items[0],emoji=heroEmoji(interest+' '+(flex.materials||''));
+ const mats=flex.materials||null,time=flex.minutes?flex.minutes+'-minute ':'',calm=flex.energy==='calm',big=flex.energy==='big';
+ let games;
+ if(flex.mode==='no-toy')games=[
+  {track:1,title:'No-toy body song: '+lead,prompt:'Put the toy down — no toy needed. Sit face to face, tap knees together, clap once, then freeze. Copy whatever sound or move they offer and turn it into the next verse about '+lead+'.',script:'“No toy, just us. Tap, tap, clap — freeze! … You did it. Again?”',watch:'A tap, clap, freeze, sound, or look back at you.',why:'They are not playing with the toy, so we de-escalate: body, song, and copying them — nothing to hold, nothing to get right.'},
+  {track:3,title:'No-toy story hands: '+lead,prompt:'Use only your hands as the '+lead+'. Make it peek, hide behind your back, and pop out for a hello. Pause so they can make their hands answer.',script:'“Where did '+lead+' go? … Peek! Hello, '+lead+'!”',watch:'Peeking, hiding hands, waving, or a sound for hello.',why:'No-toy pivot: a tiny story with hands when toys are not landing.'},
+  {track:2,title:'No-toy copy-cat moves',prompt:'Do one slow body move — sway, stomp softly, or stretch tall — then stop and copy their move back, however small. Keep it '+(calm?'slow and whispery':'playful and short')+'.',script:'“I move… you move… I copy you!”',watch:'Any move or sound they offer for you to copy.',why:'No-toy pivot: following their body lead de-escalates better than re-offering the toy.'}];
+ else games=[
+  {track:2,title:emoji+' '+time+lead+' play'+(mats?' with '+mats:''),prompt:'Start with what you have'+(mats?' — '+mats:'')+'. Take one '+(big?'big, bouncy':calm?'slow, quiet':'playful')+' turn themed on '+lead+', pause, and copy their next move. '+(flex.minutes?'Keep it to about '+flex.minutes+' minutes and end on a win.':'End whenever they drift.'),script:'“'+lead+' time! '+(big?'Big move… freeze!':calm?'Softly, softly… your turn.':'Your turn — what happens next?')+'”',watch:'A look, reach, sound, or move they chose themselves.',why:'Built from your words — '+interest+(mats?', materials: '+mats:'')+(flex.minutes?', '+flex.minutes+' minutes':'')+(flex.energy?', energy: '+flex.energy:'')+' — not a fixed catalog game.'},
+  {track:1,title:emoji+' Choose the '+lead+' way',prompt:'Offer two ways to play '+lead+(mats?' using '+mats:'')+' — '+(calm?'whisper or sway':'fast or slow')+'. Let them choose by look, point, gesture, or word, then do their choice together.',script:'“'+lead+': this way or that way? … You chose it!”',watch:'Choosing, then joining the chosen way.',why:'Same flexible setup, now practicing making a choice.'},
+  {track:3,title:emoji+' Tiny '+lead+' story',prompt:'Act out a three-beat '+lead+' story'+(mats?' with '+mats:' with hands and voices')+': hello, a little problem, a happy ending. Pause before the ending for their idea.',script:'“Once there was '+lead+'… oh no! … How does it end?”',watch:'A sound, gesture, or idea for the ending.',why:'Same flexible setup as a pretend story.'}];
+ const g=games[Math.abs(cycle)%games.length];
+ return {...g,r:Math.max(0,Math.min(5,state.start)),variant:Math.abs(cycle)%2,cycle,flex:{...flex,interest}};
+}
+function memoryCallback(state){
+ const last=state.history?.at(-1),interest=state.intake?.interest;
+ if(last)return 'Last time: '+labels[last.result].toLowerCase()+(last.note?' — '+last.note.slice(0,80):'')+'. ';
+ if(interest&&!/^(skip|none|not sure)$/i.test(interest))return 'Remembering they love '+interestItems(interest).join(', ')+'. ';
+ return '';
+}
+function suggestedReplies(state){
+ if(state.intake?.stage!=='play')return [];
+ const lead=interestItems(state.intake?.interest)[0];
+ return ['She’s ignoring the toy','We only have 5 minutes','More energy please','Calmer / quieter please','Tell me a story about '+lead,'What next?'];
 }
 function storyText(state,variant=state.storyVariant||0){const x=interestItems(state.intake?.interest)[0].replace(/^(?:pretend|making)\s+/,'').replace(/s$/,'');const stories=['Once there was a little '+x+'. Tap, tap, tap — it was looking for a friend. “Hello!” said the friend. They played together, then snuggled down. The end. Again?','One sunny morning, the little '+x+' went pat, pat, pat to find a snack. It shared the snack with a friend, did a happy wiggle, and waved bye-bye. The end. Again?','Shhh… the little '+x+' heard a tiny sound. Peek! It was a friend hiding nearby. They laughed, played peekaboo, and snuggled down. The end. Again?'];return stories[Math.abs(variant)%stories.length];}
 function score(history,c){
@@ -307,6 +366,17 @@ function render(){
   }
   if(playing&&lastAssistant&&!childMode)lastAssistant.append(currentCard);
   D('add-note').disabled=false;D('note').disabled=false;D('coach-typing').hidden=!aiPending;
+  const hero=D('interest-hero');hero.replaceChildren();
+  if(playing){const em=document.createElement('span');em.className='hero-emoji';em.textContent=heroEmoji(i.interest);
+   const box=document.createElement('div');const strong=document.createElement('strong');
+   strong.textContent='Led by '+(i.interest?interestItems(i.interest).join(', '):'their lead');
+   const small=document.createElement('small');small.textContent=(i.months?i.months+' months · ':'')+(s.flex?.materials?'using '+s.flex.materials+' · ':'')+(s.flex?.minutes?s.flex.minutes+' min · ':'')+(s.flex?.energy?s.flex.energy+' energy · ':'')+'tell me anything — I’ll adapt';
+   const chips=document.createElement('div');chips.className='hero-chips';
+   for(const item of interestItems(i.interest)){const chip=document.createElement('span');chip.textContent=heroEmoji(item)+' '+item;chips.append(chip);}
+   box.append(strong,small,chips);hero.append(em,box);hero.hidden=false;}else hero.hidden=true;
+  const sug=D('suggested-replies');sug.replaceChildren();
+  for(const text of suggestedReplies(s)){const b=document.createElement('button');b.type='button';b.textContent=text;
+   b.onclick=()=>{D('note').value=text;D('note-form').requestSubmit?D('note-form').requestSubmit():D('note-form').onsubmit({preventDefault(){}});};sug.append(b);}
   D('age').value=Number.isInteger(i.months)?Math.min(5,cohort(i.months)):s.start;D('track').value=c.track??s.track;
   D('step').textContent=trail[0]+' · Rung '+(c.r+1)+' of 6 · Game '+(c.variant+1)+' of 2';
   D('activity').textContent=parts[0];D('prompt').textContent=parts[c.variant+1]+'.';const lastParent=conversation(s).filter(row=>row.role==='user').at(-1)?.text??'';const tip=adaptation(lastParent);if(tip)D('prompt').textContent=tip+' '+D('prompt').textContent;
@@ -401,6 +471,7 @@ function developmentalConcern(message){
 }
 function localCoachReply(state,message){
  const game=currentGame(state),tip=adaptation(message);
+ if(noToySignal(message))return memoryCallback(state)+'That’s okay — put the toy down, no pushing. '+game.title+' is on the card below. Say: '+game.script;
  if(developmentalConcern(message))return 'A play session can’t tell you whether there’s a delay. If you’re concerned or often notice a skill they used to have is gone, share what you’ve observed with their pediatrician. For play today, follow what interests them.';
  if(tip)return 'That makes sense. '+tip+' When they’re ready, try '+game.title+'.';
  if(/\b(?:harder|easier|level|rung|skip|advance)\b/i.test(message))return 'I choose the next level from what you observe. '+game.why+' Try '+game.title+'.';
@@ -408,7 +479,7 @@ function localCoachReply(state,message){
  if(/different game/i.test(message))return 'Different game on the main card below.'+hook+' Say: “New game! Your turn — what happens next?”';
  if(/quieter/i.test(message))return 'Quieter game on the main card below. Whisper: “Shhh… look. … Your turn.”';
  if(/story|pretend/i.test(message))return storyText(state);
- const variation=overrideGame(state,'different');return 'Next game inline below: '+game.title+'.'+hook+' '+game.setup+'. Variation to try: '+variation.title+' — tap Different game to swap it in. Tell me what happened after playing.';
+ const variation=overrideGame(state,'different');return memoryCallback(state)+'Next game inline below: '+game.title+'.'+hook+' '+game.setup+'. Variation to try: '+variation.title+' — tap Different game to swap it in. Tell me what happened after playing.';
 }
 function drawOutcomeButtons(choice){
  const keyForCard=[s.track,s.nextId,choice.r,choice.variant].join(':');
@@ -458,7 +529,7 @@ function coachTurn(message,fallback,context=s,isOutcome=false,localOnly=false,ad
    note:isOutcome?message.slice(0,240):null,history});
   coachQueue=coachQueue.filter(job=>rows.includes(job.assistant));
  }
- aiPending=coachQueue.length>0;render();
+ aiPending=coachQueue.length>0;render();const tt=D('coach-typing-text');if(tt&&aiPending)tt.textContent='PlayAlong is thinking…';
  void drainCoach();
 }
 async function drainCoach(){
@@ -524,6 +595,17 @@ D('note-form').onsubmit=e=>{
  }
  if((s.intake?.stage??'age')!=='play'){s={...intakeReply(s,note),draftNote:''};render();return;}
  s={...s,draftNote:''};
+ const flex=parseFlex(note);
+ if(flex.mode==='no-toy'||flex.materials||flex.minutes||flex.energy||flex.months){
+  const interest=flex.interest||s.intake.interest;
+  const game=flexibleGame({...s,flex:{...(s.flex||{}),...flex,interest}},note,0);
+  s={...s,track:game.track,override:game,flex:game.flex,
+   intake:{...s.intake,interest,...(flex.months?{months:flex.months}:{})},
+   ...(flex.months?{start:Math.max(0,cohort(flex.months)-2)}:{})};
+  const lead=flex.mode==='no-toy'?'That’s okay — put the toy down, no pushing. We’ll pivot to body, song, and story. ':'Adapted to what you told me. ';
+  coachTurn(note,memoryCallback(s)+lead+game.title+' is inline below. Say: '+game.script,s,false,false,true);
+  return;
+ }
  const updatedInterest=interestUpdate(note);
  if(updatedInterest){
   const game=interestGame(updatedInterest,s.start,s.track,0);
