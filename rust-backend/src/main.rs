@@ -362,7 +362,10 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let router = Router::new()
         .route("/healthz", get(|| async { "ok" }))
         .route("/api/capabilities", get(|State(App(c)): State<App>| async move {
-            Json(json!({"service":"playalong-rust","live_ai":c.api_key.is_some(),"live_ai_guest":c.api_key.is_some()&&c.guest_ai,"model":MODEL}))
+            let day = now_seconds() / 86_400;
+            let q = c.quotas.lock().await;
+            let quota = if q.day == day { quota_status(&q, GUEST_OWNER) } else { json!({"used":0,"limit":GUEST_LIMIT,"remaining":GUEST_LIMIT,"service_remaining":SERVICE_LIMIT}) };
+            Json(json!({"service":"playalong-rust","live_ai":c.api_key.is_some(),"live_ai_guest":c.api_key.is_some()&&c.guest_ai,"model":MODEL,"quota":quota}))
         }))
         .route("/api/chat", post(ai_chat).layer(DefaultBodyLimit::max(MAX_BODY)))
         .fallback_service(ServeDir::new("dist"))
