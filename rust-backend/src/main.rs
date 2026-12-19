@@ -306,7 +306,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let router = Router::new()
         .route("/healthz", get(|| async { "ok" }))
         .route("/api/capabilities", get(|State(App(c)): State<App>| async move {
-            Json(json!({"service":"playalong-rust","live_ai":c.api_key.is_some()&&c.guest_ai,"model":MODEL}))
+            Json(json!({"service":"playalong-rust","live_ai":c.api_key.is_some(),"live_ai_guest":c.api_key.is_some()&&c.guest_ai,"model":MODEL}))
         }))
         .route("/api/chat", post(ai_chat).layer(DefaultBodyLimit::max(MAX_BODY)))
         .fallback_service(ServeDir::new("dist"))
