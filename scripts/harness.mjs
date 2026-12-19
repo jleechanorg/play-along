@@ -28,7 +28,7 @@ class El{
  focus(){} click(){this.onclick?.({detail:1,preventDefault(){}});}
 }
 
-function boot(storage){
+function boot(storage,search=''){
  const byId={};
  const mk=(id,tag='div')=>{const e=new El(tag);e.id=id;byId[id]=e;return e;};
  for(const m of html.matchAll(/ id="([^"]+)"/g))if(!byId[m[1]])mk(m[1]);
@@ -48,12 +48,12 @@ function boot(storage){
    return walk(body).filter(e=>attr in e.dataset);}};
  const localStorage={getItem:k=>storage.has(k)?storage.get(k):null,
   setItem:(k,v)=>storage.set(k,String(v)),removeItem:k=>storage.delete(k)};
- const window={scrollTo(){}};
- const sandbox={document,window,localStorage,console,setTimeout,clearTimeout,
+ const copied=[];const window={scrollTo(){}};const location={search,origin:'https://playalong-nuf24ayg7a-uc.a.run.app',pathname:'/'};const navigator={clipboard:{writeText:async v=>copied.push(v)}};
+ const sandbox={document,window,location,navigator,localStorage,console,setTimeout,clearTimeout,
   requestAnimationFrame:fn=>fn(),confirm:()=>false, // automation dismisses dialogs
-  fetch:()=>Promise.resolve({ok:false,json:async()=>null}),crypto,AbortSignal,URL,Blob};
+  URLSearchParams,fetch:()=>Promise.resolve({ok:false,json:async()=>null}),crypto,AbortSignal,URL,Blob};
  vm.createContext(sandbox);vm.runInContext(script,sandbox);
- return {byId,body,gameArea,aiHistory,gameCard,childTaps,quick,
+ return {byId,body,gameArea,aiHistory,gameCard,childTaps,quick,copied,
   submit(text){byId['note'].value=text;
    byId['note-form'].onsubmit({preventDefault(){}});}};
 }
@@ -100,4 +100,17 @@ assert.ok(!saved.conversation?.length&&!saved.history.length,'conversation/journ
 ui=boot(storage); // reload
 assert.match(ui.byId['intake-prompt'].textContent,/How old/,'reload after reset stays fresh');
 console.log('reset + reload OK');
-console.log('HARNESS PASS reset/story/different/interest-update');
+// Slotbound Step6: second browser/device, fresh storage, share link drops straight into playable round
+const friendStorage=new Map();
+let friend=boot(friendStorage,'?play=1&age=36&interest='+encodeURIComponent('dinosaurs,blocks,pretend soup'));
+assert.equal(friend.byId['game-card'].hidden,false,'share link auto-starts playable round, no onboarding');
+assert.match(friend.byId['activity'].textContent,/Dino soup/,'share link interest-led main card');
+assert.match(friend.byId['script'].textContent,/dino soup/i,'share link Say this script');
+const friendSaved=JSON.parse(friendStorage.get(KEY));
+assert.equal(friendSaved.intake.stage,'play');assert.equal(friendSaved.intake.months,36);
+await friend.byId['share-play'].onclick();
+assert.equal(friend.copied.length,1,'Share button copies link');
+assert.match(friend.copied[0],/play=1&age=36&interest=/,'copied link carries play/age/interest');
+assert.match(friend.byId['share-status'].textContent,/no install or account/,'share status explains no install/account');
+console.log('share link second-browser OK:',friend.copied[0]);
+console.log('HARNESS PASS reset/story/different/interest-update/share-link');
