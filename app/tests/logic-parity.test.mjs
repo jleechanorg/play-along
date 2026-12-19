@@ -4,7 +4,9 @@ import { readFileSync } from 'node:fs';
 import { parseFlex, localOnlySignal, adaptation, storyText, flexibleGame } from '../src/logic.ts';
 
 const heldout = JSON.parse(readFileSync(new URL('../../evals/heldout-multiturn.json', import.meta.url)));
-const hundred = JSON.parse(readFileSync(new URL('../../../evals100/fixtures-100.json', import.meta.url)));
+// Vendored in-repo (evals/fixtures-100.json) so a clean checkout passes;
+// previously read ../../../evals100/ which only existed in the workspace.
+const hundred = JSON.parse(readFileSync(new URL('../../evals/fixtures-100.json', import.meta.url)));
 
 test('held-out localOnly routing parity (54 turns)', () => {
   let n = 0;
