@@ -350,8 +350,11 @@ function coachTurn(message,fallback,context=s,isOutcome=false,localOnly=false){
  const rows=persistConversation([...(s.conversation??[]),{role:'user',text:message},assistant]);
  if(liveAi&&!localOnly&&!developmentalConcern(message)&&rows.includes(assistant)){
   const game=currentGame(context);
+  const history=rows.filter(row=>row!==assistant).slice(-7,-1).map(row=>({role:row.role,text:String(row.text).slice(0,280)}));
   coachQueue.push({generation:scopeEpoch,guest:copyKey===key,age:context.intake.months,
-   track:COACH_TRACKS[context.track],rung:game.rung,message,assistant,isOutcome});
+   track:COACH_TRACKS[context.track],rung:game.rung,message,assistant,isOutcome,
+   interest:(context.intake?.interest||'').slice(0,120)||null,
+   note:isOutcome?message.slice(0,240):null,history});
   coachQueue=coachQueue.filter(job=>rows.includes(job.assistant));
  }
  render();
@@ -376,7 +379,7 @@ async function drainCoach(){
     }
     if(!s.conversation?.includes(job.assistant))continue;
     const res=await fetch('/api/chat',{method:'POST',headers,
-     body:JSON.stringify({turn_id:crypto.randomUUID(),message:job.message,age_months:job.age,track:job.track,rung:job.rung}),
+     body:JSON.stringify({turn_id:crypto.randomUUID(),message:job.message,age_months:job.age,track:job.track,rung:job.rung,interest:job.interest,note:job.note,history:job.history}),
      signal:AbortSignal.timeout(12000)});
     if(generation!==scopeEpoch)return;
     if(!res.ok)continue;
