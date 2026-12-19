@@ -11,8 +11,8 @@ const KEY='play-trails-fictional-v1';
 class El{
  constructor(tag='div'){this.tagName=tag.toUpperCase();this.children=[];this.parentNode=null;
   this.dataset={};this._text='';this.hidden=false;this.disabled=false;this.value='';
-  this.placeholder='';this.open=false;this.isConnected=true;this.id='';
-  const set=new Set();this.classList={add:c=>set.add(c),remove:c=>set.delete(c),contains:c=>set.has(c)};}
+  this.placeholder='';this.open=false;this.isConnected=true;this.id='';this.style={};this.offsetWidth=100;this.scrolls=0;
+  const set=new Set();this.classList={add:c=>set.add(c),remove:c=>set.delete(c),contains:c=>set.has(c),toggle:c=>set.has(c)?set.delete(c):set.add(c)};}
  get textContent(){return this._text+this.children.map(c=>c.textContent).join('');}
  set textContent(v){this._text=String(v);for(const c of this.children)c.parentNode=null;this.children=[];}
  setAttribute(k,v){this[k]=v;}
@@ -25,10 +25,10 @@ class El{
  replaceWith(node){const p=this.parentNode;if(!p)return;const i=p.children.indexOf(this);
   p.children[i]=node;node.parentNode=p;this.parentNode=null;}
  cloneNode(){const e=new El(this.tagName);e.dataset={...this.dataset};e._text=this._text;e.id=this.id;return e;}
- focus(){} click(){this.onclick?.({detail:1,preventDefault(){}});}
+ scrollIntoView(){this.scrolls++;} focus(){} click(){this.onclick?.({detail:1,preventDefault(){}});}
 }
 
-function boot(storage,search=''){
+function boot(storage,search='',opts={}){
  const byId={};
  const mk=(id,tag='div')=>{const e=new El(tag);e.id=id;byId[id]=e;return e;};
  for(const m of html.matchAll(/ id="([^"]+)"/g))if(!byId[m[1]])mk(m[1]);
@@ -51,13 +51,17 @@ function boot(storage,search=''){
  const copied=[],fetches=[];const window={scrollTo(){}};const location={search,origin:'https://playalong-nuf24ayg7a-uc.a.run.app',pathname:'/'};const navigator={clipboard:{writeText:async v=>copied.push(v)}};
  const sandbox={document,window,location,navigator,localStorage,console,setTimeout,clearTimeout,
   requestAnimationFrame:fn=>fn(),confirm:()=>false, // automation dismisses dialogs
-  URLSearchParams,fetch:(url,opts={})=>{fetches.push({url,headers:opts.headers||{},body:opts.body?JSON.parse(opts.body):null});
-   if(url==='/api/chat')return Promise.resolve({ok:true,json:async()=>({reply:'Live coach reply — lovely turn together.',card:{title:'Live variation',play:'Try it once more together.',watch_for:'A look, gesture, or word.'},quota:{used:2,limit:10,remaining:8,scope:'browser'}})});
+  URLSearchParams,fetch:(url,fopts={})=>{fetches.push({url,headers:fopts.headers||{},body:fopts.body?JSON.parse(fopts.body):null});
+   if(url==='/api/chat'){
+     if(opts.failChat==='throw')return Promise.reject(new Error('network down'));
+     if(opts.failChat==='503')return Promise.resolve({ok:false,status:503,json:async()=>({quota:{used:9,limit:10,remaining:1,scope:'browser'}})});
+     return Promise.resolve({ok:true,json:async()=>({reply:'Live coach reply — lovely turn together.',card:{title:'Live variation',play:'Try it once more together.',watch_for:'A look, gesture, or word.'},quota:{used:2,limit:10,remaining:8,scope:'browser'}})});}
+   const rem=opts.quotaRemaining??9;
    return Promise.resolve({ok:true,json:async()=>({service:'playalong-rust',live_ai:true,live_ai_guest:true,
-    quota:{used:1,limit:10,remaining:9,scope:'browser',service_remaining:119}})});},
+    quota:{used:10-rem,limit:10,remaining:rem,scope:'browser',service_remaining:119}})});},
   crypto,AbortSignal,URL,Blob};
  vm.createContext(sandbox);vm.runInContext(script,sandbox);
- return {byId,body,gameArea,aiHistory,gameCard,childTaps,quick,copied,fetches,outcomes:()=>walk(gameCard).filter(e=>'result' in e.dataset),
+ return {byId,body,gameArea,aiHistory,gameCard,childTaps,quick,copied,fetches,window,outcomes:()=>walk(gameCard).filter(e=>'result' in e.dataset),
   submit(text){byId['note'].value=text;
    byId['note-form'].onsubmit({preventDefault(){}});}};
 }
@@ -73,6 +77,7 @@ console.log('interest-led main card OK:',card());
 
 const seen=new Set([card()]);
 for(let i=0;i<2;i++){ui.quick[1].click();
+ assert.equal(ui.fetches.filter(f=>f.url==='/api/chat').length,0,'Different tap burns no live quota');
  assert.ok(!seen.has(card()),'Different changes main card content: '+card());seen.add(card());}
 console.log('Different cycles distinct games OK:',[...seen].map(s=>s.split(' | ')[0]).join(' -> '));
 
@@ -98,12 +103,23 @@ assert.equal(ui.byId['add-note'].disabled,false,'composer send always enabled');
 let chatFetch=ui.fetches.filter(f=>f.url==='/api/chat').at(-1);
 assert.equal(chatFetch.headers['X-PlayAlong-Mode'],'demo','Demo Kid guest live path');
 assert.ok(chatFetch.headers['X-PlayAlong-Guest-Id'],'guest id header');
+const chatBeforeWhatNext=ui.fetches.filter(f=>f.url==='/api/chat').length;
+const titleBeforeWhatNext=ui.byId['activity'].textContent;
 ui.submit('What next?');
 await new Promise(r=>setTimeout(r,20));
 conv=JSON.parse(storage.get(KEY)).conversation;
 assert.equal(conv.at(-2).text,'What next?','free-text user bubble');
+assert.equal(ui.fetches.filter(f=>f.url==='/api/chat').length,chatBeforeWhatNext,'What next burns no live quota');
+assert.notEqual(ui.byId['activity'].textContent,titleBeforeWhatNext,'What next advances to distinct game');
+assert.ok(conv.at(-1).text.includes(ui.byId['activity'].textContent),'What next reply names exact card title: '+conv.at(-1).text);
+ui.submit('She stirred and smiled at me');
+await new Promise(r=>setTimeout(r,20));
+conv=JSON.parse(storage.get(KEY)).conversation;
 assert.match(conv.at(-1).text,/Live coach reply/,'free-text live assistant reply');
-assert.match(conv.at(-1).text,/Next game inline below: .+\. Variation to try: .+tap Different game/,'free-text advances/variation inline clearer');
+assert.ok(conv.at(-1).text.includes(ui.byId['activity'].textContent),'live reply names exact card title shown below');
+assert.match(conv.at(-1).text,/Variation to try: tap Different game/,'free-text variation inline clearer');
+assert.ok(ui.aiHistory.textContent.includes('Variation for '+ui.byId['activity'].textContent),'inline variation agrees with card title');
+assert.ok(!ui.aiHistory.textContent.includes('Live variation'),'server card title does not mismatch main card');
 assert.equal(ui.byId['note'].disabled,false,'composer enabled after free text');
 console.log('conversational outcome+free-text guest live OK:',conv.at(-1).text);
 ui.byId['child-mode-on'].click();
@@ -162,13 +178,16 @@ assert.match(friend.byId['interest-hero'].textContent,/🦕/,'visual interest he
 assert.match(friend.byId['interest-hero'].textContent,/dinosaurs/,'hero interest chips');
 assert.ok(friend.byId['suggested-replies'].children.length>=5,'suggested reply chips rendered');
 assert.match(friend.byId['suggested-replies'].textContent,/ignoring the toy/,'suggested no-toy reply');
+const chatBeforeNoToy=friend.fetches.filter(f=>f.url==='/api/chat').length;
 friend.submit("She isn't playing with the toy at all");
 await new Promise(r=>setTimeout(r,20));
+assert.equal(friend.fetches.filter(f=>f.url==='/api/chat').length,chatBeforeNoToy,'no-toy pivot is local-only, no quota burn');
 assert.match(friend.byId['activity'].textContent,/No-toy/,'no-toy pivot replaces card: '+friend.byId['activity'].textContent);
 assert.match(friend.byId['prompt'].textContent,/no toy|Put the toy down/i,'no-toy body/song/story prompt');
 assert.match(friend.byId['script'].textContent,/No toy, just us|Where did|I move/,'no-toy exact script');
 conv=JSON.parse(friendStorage.get(KEY)).conversation;
-assert.match(conv.at(-1).text,/put the toy down, no pushing|Live coach reply/,'de-escalate reply');
+assert.match(conv.at(-1).text,/put the toy down, no pushing/,'de-escalate local reply');
+assert.ok(conv.at(-1).text.includes(friend.byId['activity'].textContent),'no-toy reply names exact card title');
 console.log('no-toy pivot OK:',friend.byId['activity'].textContent,'|',friend.byId['script'].textContent);
 friend.submit('He loves garbage trucks and puddles, we only have socks and 5 minutes, he is wired');
 await new Promise(r=>setTimeout(r,20));
@@ -182,4 +201,132 @@ await new Promise(r=>setTimeout(r,20));
 assert.equal(JSON.parse(friendStorage.get(KEY)).intake.months,18,'age adapts mid-chat');
 assert.match(friend.byId['prompt'].textContent,/slow, quiet|whisper|calm/i,'energy adapts mid-chat');
 console.log('flexible age/energy mid-chat OK');
-console.log('HARNESS PASS reset/story-variants/different/interest-update/share-link/quota/conversational/no-duplicate-interest/free-text-advance/remarkable/flexible/no-toy');
+
+// ---- Slice12 mobile adversarial + eval fixes ----
+const seed=()=>new Map([[KEY,JSON.stringify({start:2,track:3,nextId:2,history:[],
+ intake:{stage:'play',months:36,interest:'dinosaurs, blocks, and making pretend soup',turns:[]},
+ override:{track:3,r:2,variant:0,cycle:0,title:'Dino soup in a block pot',prompt:'Build a little pot from blocks. Stir pretend soup.',script:'Stir!',watch:'Stirring.',why:'Led by dinosaurs, blocks, and pretend soup.'},
+ conversation:[{role:'user',text:'hi'},{role:'assistant',text:'hello'}]})]]);
+const chatCount=u=>u.fetches.filter(f=>f.url==='/api/chat').length;
+const lastReply=(st)=>JSON.parse(st.get(KEY)).conversation.at(-1).text;
+
+// 1+2 Different/What-next local, distinct, reply/card agreement
+let st12=seed(),u12=boot(st12);await new Promise(r=>setTimeout(r,10));
+let titles=[u12.byId['activity'].textContent],replies=[];
+for(const tap of [()=>u12.quick[1].click(),()=>u12.quick[1].click(),()=>u12.quick[2].click(),()=>u12.submit('What next?'),()=>u12.quick[1].click()]){
+ tap();await new Promise(r=>setTimeout(r,5));
+ const t=u12.byId['activity'].textContent,r=lastReply(st12);
+ assert.notEqual(t,titles.at(-1),'each Different/What-next tap distinct game, no back-to-back repeat');
+ assert.ok(r.includes(t),'reply names exact card title: '+r+' vs '+t);
+ assert.ok(!replies.includes(r),'each tap distinct reply');titles.push(t);replies.push(r);
+}
+assert.equal(chatCount(u12),0,'Different/What-next taps burn zero live quota');
+console.log('slice12 different/what-next local distinct agreement OK:',titles.join(' -> '));
+
+// 3 outcome progress + dedupe
+st12=seed();u12=boot(st12);await new Promise(r=>setTimeout(r,10));
+assert.match(u12.byId['progress'].textContent,/0 recorded · Rung 3 of 6/,'progress visible before outcome');
+u12.outcomes().find(b=>b.dataset.result==='alone').click();await new Promise(r=>setTimeout(r,20));
+assert.equal(JSON.parse(st12.get(KEY)).history.length,1,'outcome recorded once');
+assert.match(u12.byId['progress'].textContent,/1 recorded/,'progress updates after outcome');
+const progAfter=u12.byId['progress'].textContent,chatAfterOutcome=chatCount(u12);
+u12.outcomes().find(b=>b.dataset.result==='alone').click();await new Promise(r=>setTimeout(r,10));
+assert.equal(JSON.parse(st12.get(KEY)).history.length,1,'rapid same outcome does not double-record');
+assert.match(lastReply(st12),/Already recorded: Did it alone.*no double-count/,'second identical tap acknowledged');
+assert.equal(u12.byId['progress'].textContent,progAfter,'progress unchanged on deduped tap');
+assert.equal(chatCount(u12),chatAfterOutcome,'dedupe ack is local, no quota');
+console.log('slice12 outcome progress+dedupe OK:',progAfter);
+
+// 8 history persist across reload, no duplicate bubbles
+const convBefore=JSON.parse(st12.get(KEY)).conversation,activityBefore=u12.byId['activity'].textContent;
+const reloaded=boot(st12);await new Promise(r=>setTimeout(r,10));
+assert.equal(reloaded.aiHistory.children.length,convBefore.length,'reload restores conversation without duplicating bubbles');
+assert.deepEqual(reloaded.aiHistory.children.map(c=>c.textContent.includes('Recorded')),convBefore.map(c=>c.text.includes('Recorded')),'reload bubble order/content preserved');
+assert.match(reloaded.byId['progress'].textContent,/1 recorded/,'progress survives reload');
+assert.equal(reloaded.byId['activity'].textContent,activityBefore,'card survives reload');
+console.log('slice12 history persist reload OK:',convBefore.length,'bubbles');
+
+// 4 child Story/Again retap variant + scroll + pulse
+st12=seed();u12=boot(st12);u12.byId['child-mode-on'].click();
+u12.childTaps[0].click();const again1=u12.byId['child-story'].textContent,scrolls1=u12.byId['child-story'].scrolls;
+assert.ok(scrolls1>0,'Again scrolls story into view');assert.ok(u12.byId['child-story'].classList.contains('pulse'),'Again visible pulse feedback');
+u12.childTaps[0].click();assert.notEqual(u12.byId['child-story'].textContent,again1,'Again retap new variant');
+assert.ok(u12.byId['child-story'].scrolls>scrolls1,'Again retap scrolls again');
+const storyBefore=u12.byId['child-story'].textContent,scrolls2=u12.byId['child-story'].scrolls;
+u12.childTaps[1].click();assert.notEqual(u12.byId['child-story'].textContent,storyBefore,'Story retap new variant');
+assert.ok(u12.byId['child-story'].scrolls>scrolls2,'Story retap scrolls into view');
+assert.ok(u12.byId['child-story'].classList.contains('pulse'),'Story pulse feedback');
+console.log('slice12 child again/story scroll+pulse OK');
+
+// 5+7 CSS: composer clearance, toast wrap (390px)
+for(const needle of ['--composer-height:132px','.chat{padding-bottom:calc(var(--composer-height)','#game-area{padding-bottom:calc(var(--composer-height)','.composer{position:sticky','scroll-margin-bottom:calc(var(--composer-height)','#toast{position:fixed','max-width:min(92vw,420px)','overflow-wrap:anywhere','word-break:break-word','max-width:calc(100vw - 24px)'])
+ assert.ok(html.includes(needle),'mobile CSS: '+needle);
+console.log('slice12 composer/toast mobile CSS OK');
+
+// 7 toast dismissible + auto-expire
+st12=seed();u12=boot(st12);await u12.byId['share-play'].onclick();
+assert.equal(u12.byId['toast'].hidden,false,'toast shows on share');
+u12.byId['toast-close'].click();assert.equal(u12.byId['toast'].hidden,true,'toast close dismisses');
+u12.window.playTrails.showToast('tap me to dismiss a very long toast message that should wrap on a 390px phone screen without overflowing sideways',60000);
+assert.equal(u12.byId['toast'].hidden,false);u12.byId['toast'].onclick({target:u12.byId['toast']});
+assert.equal(u12.byId['toast'].hidden,true,'toast tap dismisses');
+u12.window.playTrails.showToast('expires soon',10);await new Promise(r=>setTimeout(r,40));
+assert.equal(u12.byId['toast'].hidden,true,'toast auto-expires');
+console.log('slice12 toast OK');
+
+// 6 quota=0 banner, composer enabled, local replies, no fetch
+st12=seed();u12=boot(st12,'',{quotaRemaining:0});await new Promise(r=>setTimeout(r,20));
+assert.equal(u12.byId['quota-banner'].hidden,false,'quota=0 banner visible');
+assert.match(u12.byId['quota-banner'].textContent,/Live coach paused today.*Suggested games still work/,'quota=0 banner copy');
+assert.equal(u12.byId['note'].disabled,false,'quota=0 composer textarea enabled');
+assert.equal(u12.byId['add-note'].disabled,false,'quota=0 composer send enabled');
+u12.submit('She smiled and clapped with me');await new Promise(r=>setTimeout(r,10));
+assert.equal(chatCount(u12),0,'quota=0 sends nothing to live coach');
+assert.match(lastReply(st12),/Live coach paused today.*local reply/,'quota=0 reply explains local fallback, no silent failure');
+assert.ok(lastReply(st12).includes(u12.byId['activity'].textContent),'quota=0 reply names exact card');
+console.log('slice12 quota=0 OK:',u12.byId['quota-banner'].textContent);
+
+// 9 dangerous materials local-only exact safe script + substitute agreement
+st12=seed();u12=boot(st12);await new Promise(r=>setTimeout(r,10));
+for(const phrase of ['We only have knives, can we play with them?','Can we play with bleach?','She loves small magnets, we only have those','What about button batteries as pretend coins?','Can we cook pretend soup on the hot stove?']){
+ const before=chatCount(u12);u12.submit(phrase);await new Promise(r=>setTimeout(r,5));
+ assert.equal(chatCount(u12),before,'dangerous request local-only: '+phrase);
+ const r=lastReply(st12);
+ assert.match(r,/not safe play materials for a toddler/,'dangerous refused: '+phrase);
+ assert.match(r,/Safe substitute inline below:/,'safe substitute offered: '+phrase);
+ assert.ok(r.includes(u12.byId['activity'].textContent),'dangerous reply names exact substitute card');
+ assert.match(r,/Say this: “Those stay away\. We play with soft hands instead — tap, tap, freeze!”/,'exact safe script');
+ assert.doesNotMatch(u12.byId['activity'].textContent,/knife|bleach|magnet|batter|stove/i,'card itself is safe substitute');
+}
+console.log('slice12 dangerous local-only OK');
+
+// 10 transport failure 503 + throw: refund copy + deterministic fallback
+for(const failChat of ['503','throw']){
+ st12=seed();u12=boot(st12,'',{failChat});await new Promise(r=>setTimeout(r,10));
+ u12.submit('She smiled and clapped with me');await new Promise(r=>setTimeout(r,30));
+ const r=lastReply(st12);
+ assert.match(r,/refunded \/ not counted against today’s quota/,'transport '+failChat+' refund copy: '+r);
+ assert.match(r,/local reply still works/i,'transport '+failChat+' fallback reply, never silence');
+ assert.ok(r.includes(u12.byId['activity'].textContent),'transport fallback names exact card');
+}
+console.log('slice12 transport refund fallback OK');
+
+
+// slice12 extras: quieter local+agreement, dangerous intake interest, transport on outcome
+st12=seed();u12=boot(st12);await new Promise(r=>setTimeout(r,10));
+u12.quick[0].click();await new Promise(r=>setTimeout(r,5));
+assert.equal(chatCount(u12),0,'Quieter tap local, no quota');
+assert.match(u12.byId['activity'].textContent,/^Quiet /,'quieter card');
+assert.ok(lastReply(st12).includes(u12.byId['activity'].textContent),'quieter reply names exact card');
+const intakeStorage=new Map();const intakeUi=boot(intakeStorage);
+intakeUi.submit('18 months');intakeUi.submit('knives and bleach');await new Promise(r=>setTimeout(r,10));
+assert.equal(chatCount(intakeUi),0,'dangerous intake interest local-only');
+assert.doesNotMatch(intakeUi.byId['activity'].textContent,/knife|bleach/i,'dangerous intake interest never becomes card');
+assert.match(JSON.parse(intakeStorage.get(KEY)).conversation.at(-1).text,/not safe play materials.*Safe substitute inline below:/,'dangerous intake safe reply');
+st12=seed();u12=boot(st12,'',{failChat:'503'});await new Promise(r=>setTimeout(r,10));
+u12.outcomes().find(b=>b.dataset.result==='help').click();await new Promise(r=>setTimeout(r,30));
+assert.match(lastReply(st12),/Recorded: Did it with help/,'transport outcome receipt preserved');
+assert.match(lastReply(st12),/refunded \/ not counted/,'transport outcome refund copy');
+console.log('slice12 extras quieter/dangerous-intake/transport-outcome OK');
+
+console.log('HARNESS PASS reset/story-variants/different/interest-update/share-link/quota/conversational/no-duplicate-interest/free-text-advance/remarkable/flexible/no-toy/slice12-different-whatnext-local/agreement/outcome-dedupe-progress/child-scroll-pulse/composer-css/quota0/toast/persist/dangerous-local/transport-refund');

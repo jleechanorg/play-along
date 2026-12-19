@@ -42,6 +42,23 @@ button.primary{background:#503771;color:#fff;border-color:#503771}button.primary
 .script{border-left:4px solid #745399}.tip{border-left:4px solid #4d8a63}
 .composer{bottom:calc(8px + env(safe-area-inset-bottom));border-radius:24px;box-shadow:0 12px 34px #35244e22}.composer textarea{border:0;font-size:1.05rem}.composer button{border-radius:999px;background:#503771;color:#fff}
 @media(max-width:435px){.interest-hero{padding:12px}.interest-hero .hero-emoji{font-size:1.9rem}.box.game{border-radius:18px}.choices button{min-height:52px}.suggested button{min-height:44px}main{padding-bottom:calc(24px + env(safe-area-inset-bottom))}}
+/* Slice12 mobile adversarial: composer clearance, toast, quota banner, progress, pulse */
+:root{--composer-height:148px}
+.chat{padding-bottom:calc(var(--composer-height) + 24px + env(safe-area-inset-bottom))}
+#game-area{padding-bottom:calc(var(--composer-height) + 16px)}
+main{padding-bottom:calc(var(--composer-height) + 32px + env(safe-area-inset-bottom))}
+.composer{position:sticky;bottom:calc(8px + env(safe-area-inset-bottom));z-index:5}
+#game-card,.choices,.box.game{scroll-margin-bottom:calc(var(--composer-height) + 20px)}
+#child-story{scroll-margin-bottom:calc(var(--composer-height) + 20px);border-radius:14px}
+@keyframes pa-pulse{0%{outline:0 solid #9d64ca;background:transparent}35%{outline:5px solid #9d64ca;background:#f3edfb}100%{outline:0 solid transparent;background:transparent}}
+.pulse{animation:pa-pulse .9s ease}
+#progress{margin-top:10px;font-weight:700;color:#4b356c}
+.progress-track{height:10px;background:#e7def2;border-radius:999px;overflow:hidden;margin-top:5px}
+#progress-bar{height:100%;background:#745399;border-radius:999px;transition:width .35s ease}
+#quota-banner{background:#fff3cd;border:1px solid #d9a441;color:#5c4300;border-radius:14px;padding:12px 14px;margin:12px 0;line-height:1.5;overflow-wrap:anywhere}
+#toast{position:fixed;left:12px;right:12px;bottom:calc(var(--composer-height) + 18px + env(safe-area-inset-bottom));z-index:20;max-width:min(92vw,420px);margin:auto;background:#35244e;color:#fff;border-radius:16px;padding:13px 42px 13px 15px;box-shadow:0 12px 34px #35244e44;line-height:1.45;overflow-wrap:anywhere;word-break:break-word;box-sizing:border-box}
+#toast-close{position:absolute;top:6px;right:6px;min-height:34px;min-width:34px;padding:4px 8px;border-radius:999px;background:transparent;color:#fff;border-color:#ffffff66}
+@media(max-width:435px){:root{--composer-height:132px}#toast{max-width:calc(100vw - 24px)}}
 </style>
 <main>
 <header><strong class="brand">PlayAlong</strong><span class="tag">Fictional demo</span></header>
@@ -55,14 +72,14 @@ button.primary{background:#503771;color:#fff;border-color:#503771}button.primary
     <div id="game-card" class="assistant-row"><div class="avatar" aria-hidden="true">P</div><div class="reply">
       <h2 id="next" aria-live="polite"></h2><p id="why" class="reason"></p>
       <div id="interest-hero" class="interest-hero" aria-live="polite"></div><section class="box game" aria-labelledby="activity"><p class="eyebrow" id="step"></p><h2 id="activity"></h2><p id="prompt" class="reason"></p>
-      <p class="script"><strong>Say this:</strong> <span id="script"></span></p><p id="child-story" class="child-story" hidden></p><p class="tip"><strong>Watch for:</strong> <span id="watch"></span></p><p class="muted" id="return-cue"></p>
-      <p class="evidence muted" id="evidence"></p><p class="reason" id="top" hidden>You’ve practiced the highest game level in this trail.</p>
+      <p class="script"><strong>Say this:</strong> <span id="script"></span></p><p id="child-story" class="child-story" aria-live="polite" hidden></p><p class="tip"><strong>Watch for:</strong> <span id="watch"></span></p><p class="muted" id="return-cue"></p>
+      <p class="evidence muted" id="evidence"></p><p id="progress" role="status" aria-live="polite"></p><div class="progress-track" aria-hidden="true"><div id="progress-bar"></div></div><p class="reason" id="top" hidden>You’ve practiced the highest game level in this trail.</p>
       <div class="choices" aria-label="What happened?">
         <button class="primary" data-result="alone">Did it alone</button><button data-result="help">Did it with help</button>
         <button data-result="tried">Tried, not yet</button><button data-result="unknown">Not interested / unsure</button>
       </div><div class="child-taps" id="child-taps" hidden><button type="button" data-child-tap="Again again please!">↻ Again!</button><button type="button" data-child-tap="Tell me a story please!">📖 Story please</button><button type="button" data-child-tap="All done. Stop please.">✋ All done</button><button type="button" id="child-mode-off">Grown-up view</button></div><div class="coach-quick" aria-label="Quick chat suggestions"><button type="button" id="child-mode-on">Child mode</button><button type="button" data-coach-quick="Try something quieter">Something quieter</button><button type="button" data-coach-quick="Give me a different game">Different game</button><button type="button" data-coach-quick="What next?">What next?</button><button type="button" id="share-play">🔗 Share play link</button></div></section>
     </div></div>
-    <p id="share-status" class="muted" role="status" hidden></p><p id="quota-status" class="muted" role="status">Live coach turns left today for this browser: checking… Suggested games always work.</p><p id="coach-typing" class="muted" role="status" hidden><span class="typing-dots" aria-hidden="true"><i></i><i></i><i></i></span><span id="coach-typing-text">PlayAlong is thinking…</span></p><div id="suggested-replies" class="suggested" aria-label="Suggested replies"></div><form id="note-form" class="composer"><label for="note" class="sr-only" id="composer-label">Reply to PlayAlong</label>
+    <p id="share-status" class="muted" role="status" hidden></p><p id="quota-banner" role="status" hidden></p><div id="toast" role="status" aria-live="polite" hidden><span id="toast-text"></span><button type="button" id="toast-close" aria-label="Dismiss message">×</button></div><p id="quota-status" class="muted" role="status">Live coach turns left today for this browser: checking… Suggested games always work.</p><p id="coach-typing" class="muted" role="status" hidden><span class="typing-dots" aria-hidden="true"><i></i><i></i><i></i></span><span id="coach-typing-text">PlayAlong is thinking…</span></p><div id="suggested-replies" class="suggested" aria-label="Suggested replies"></div><form id="note-form" class="composer"><label for="note" class="sr-only" id="composer-label">Reply to PlayAlong</label>
       <div class="composer-row"><textarea id="note" rows="1" maxlength="240" placeholder="They lifted the cloth without a hint…"></textarea><button type="submit" id="add-note">Send</button></div><p id="composer-hint" class="muted"></p>
     </form>
   </section>
@@ -115,6 +132,7 @@ function intakeReply(s,t){
     return {...s,start:Math.max(0,cohort(m)-2),intake:{stage:'interest',months:m,turns:[...i.turns.slice(-12),{role:'assistant',text:i.error||AGE},user]}};
   }
   if(i.stage==='interest'){
+    if(dangerousMaterial(t)){const game=interestGame('songs and soft hands',s.start,1,0);return {...s,track:1,override:game,conversation:[...(s.conversation??[]),{role:'assistant',text:dangerousReply(dangerousMaterial(t),game)}],intake:{...i,stage:'play',interest:'songs and soft hands',turns:[...i.turns.slice(-12),{role:'assistant',text:INTEREST},user]}};}
     const track=/\b(song|sing|word|talk|book|story|sound)s?\b/i.test(t)?1:/\b(ball|block|build|climb|move|throw|water|pour)s?\b/i.test(t)?2:/\b(pretend|doll|tea|cook|dress|people|friend)s?\b/i.test(t)?3:0;const game=interestGame(t,s.start,track);return {...s,track,override:game,conversation:[...(s.conversation??[]),{role:'assistant',text:'Lovely — let’s start with '+interestItems(t).join(', ')+'. Here’s your first game.'}],intake:{...i,stage:'play',interest:t,turns:[...i.turns.slice(-12),{role:'assistant',text:INTEREST},user]}};
   }
   return s;
@@ -173,7 +191,8 @@ function overrideGame(state,mode){
  }
  let cycle=(Number.isSafeInteger(state.override?.cycle)?state.override.cycle:-1)+1;
  let g=interestGame(x,state.start,state.track,cycle);
- if(state.override&&g.title===state.override.title.replace(/^Quiet /,'')){cycle++;g=interestGame(x,state.start,state.track,cycle);}
+ const shown=typeof currentGame==='function'?currentGame(state).title.replace(/^Quiet /,''):null;
+ if(g.title===shown||(state.override&&g.title===state.override.title.replace(/^Quiet /,''))){cycle++;g=interestGame(x,state.start,state.track,cycle);}
  return {...g,why:g.why+' Different game '+(cycle+1)+' — tap Different again to cycle to another.'};
 }
 function interestUpdate(note){
@@ -289,7 +308,7 @@ function validGuestCopy(state){
       ||!Array.isArray(state.intake.turns)||state.intake.turns.length>14
       ||(state.intake.interest!=null&&typeof state.intake.interest!=='string')
       ||(typeof state.intake.interest==='string'&&state.intake.interest.length>240)))return false;
-  if(state.override!=null&&(!state.override||!inside(state.override.track,0,3)||!inside(state.override.r,0,5)||!inside(state.override.variant,0,1)||!['title','prompt','script','watch','why'].every(k=>typeof state.override[k]==='string'&&state.override[k].length<=300)))return false;
+  if(state.override!=null&&(!state.override||!inside(state.override.track,0,3)||!inside(state.override.r,0,5)||!inside(state.override.variant,0,1)||!['title','prompt','script','watch','why'].every(k=>typeof state.override[k]==='string'&&state.override[k].length<=700)))return false;
   if(state.conversation!=null&&(!Array.isArray(state.conversation)||state.conversation.length>MAX_CHAT_ROWS))return false;
   return true;
 }
@@ -359,7 +378,7 @@ function render(){
     const words=document.createElement('p');words.textContent=turn.text;room.append(words);
     if(turn.card){
       const variation=document.createElement('p');variation.className='coach-variation';
-      variation.textContent='Variation to try inline: '+turn.card.title+'. '+turn.card.play+' Watch for: '+turn.card.watch_for;
+      variation.textContent='Variation for '+(turn.gameTitle||'the game below')+': '+turn.card.play+' Watch for: '+turn.card.watch_for;
       room.append(variation);
     }
     thread.append(li);
@@ -384,6 +403,8 @@ function render(){
   D('script').textContent=s.override?.script||'“Look! Your turn. … What happens next?”';D('watch').textContent=s.override?.watch||scaffold.watch;
   D('return-cue').textContent=scaffold.return;
   D('next').textContent=s.override?'Here’s your game':s.history.length?c.title:'Here’s a game to play together';D('why').textContent=s.history.length?c.why:(i.interest&&!/^(skip|none|not sure)$/i.test(i.interest)?'Led by '+interestItems(i.interest).join(', ')+'. Start easier for around '+i.months+' months, then I’ll adapt as you play.':c.why);
+  D('progress').textContent='Progress: '+(s.history.length)+' recorded · Rung '+(c.r+1)+' of 6 · Game '+(c.variant+1)+' of 2'+(s.history.length?' · last: '+labels[s.history.at(-1).result]:'');
+  if(D('progress-bar').style)D('progress-bar').style.width=Math.round(((c.r+ (c.variant+1)/2)/6)*100)+'%';
   D('evidence').textContent=(c.mastered>=0?'Highest level practiced independently in two setups: '+(c.mastered+1)+'. ':'')+'This game level: '+c.seen+' of 2 independent setups.';
   D('undo').disabled=!s.history.length;
   D('note').value=composerDraft;
@@ -411,7 +432,7 @@ D('reset').onclick=()=>{
   return;
  }
  resetArmed=false;clearTimeout(resetArmTimer);D('reset').textContent='Reset demo';
- resetCoachScope();exitChildMode();
+ resetCoachScope();exitChildMode();lastOutcome=null;quotaRemaining=null;hideToast();D('quota-banner').hidden=true;
  try{for(const k of [copyKey,copyKey+':pending',key,key+':pending'])localStorage.removeItem(k);}catch{}
  guestRecovery=false;guestReadFailed=false;refreshGuestRecovery();
  s=fresh();composerDraft='';D('note').value='';D('settings').open=false;
@@ -425,9 +446,9 @@ D('note').onkeydown=e=>{if(e.key==='Enter'&&!e.shiftKey&&!e.isComposing){e.preve
 
 function currentGame(state){
  const c=next(state);
- if(state.override)return {title:state.override.title,setup:state.override.prompt,why:state.override.why,rung:c.r+1};
+ if(state.override)return {title:state.override.title,setup:state.override.prompt,why:state.override.why,script:state.override.script,rung:c.r+1};
  const parts=catalog[state.track][c.r+1].split(';');
- return {title:parts[0],setup:parts[c.variant+1],why:c.why,rung:c.r+1};
+ return {title:parts[0],setup:parts[c.variant+1],why:c.why,script:'“Look! Your turn. … What happens next?”',rung:c.r+1};
 }
 function cleanCard(card){
  if(!card||!['title','play','watch_for'].every(k=>typeof card[k]==='string'&&card[k].trim()))return null;
@@ -438,7 +459,8 @@ function conversation(state){
  return state.conversation.slice(-MAX_CHAT_ROWS).flatMap(row=>{
   if(!row||!['user','assistant'].includes(row.role)||typeof row.text!=='string'||!row.text.trim())return [];
   const card=row.role==='assistant'?cleanCard(row.card):null;
-  return [{role:row.role,text:row.text.slice(0,650),...(card?{card}:{})}];
+  const gameTitle=row.role==='assistant'&&typeof row.gameTitle==='string'?row.gameTitle.slice(0,120):null;
+  return [{role:row.role,text:row.text.slice(0,650),...(card?{card}:{}),...(gameTitle?{gameTitle}:{})}];
  });
 }
 function persistConversation(rows){
@@ -447,7 +469,19 @@ function persistConversation(rows){
  return s.conversation;
 }
 function emergencySignal(m){return /\b(?:swallowed|choking|poison|bleeding|seizure|not breathing|trouble breathing|hit (?:his|her|their) head|fell off|alone in the (?:bath|bathtub)|boiling water)\b/i.test(String(m));}
-function dangerousThing(m){return /\b(?:coins?|plastic bags?|marbles?|pills?|medicine|batteries|hot water|boiling|sharp|glass|small parts|knives|knife|bleach|cords?|magnets?|balloons?|blind cords?|string|rope|chemicals?|cleaning)\b/i.test(String(m));}
+function dangerousThing(m){return /\b(?:coins?|plastic bags?|marbles?|pills?|medicine|button batteries|batteries|hot water|hot stove|stove ?top|burner|oven|boiling|sharp|glass|small parts|small magnets?|magnets?|knives|knife|bleach|cords?|balloons?|blind cords?|string|rope|chemicals?|cleaning)\b/i.test(String(m));}
+function dangerousMaterial(m){
+ const t=String(m||'');
+ const pats=[[/\bbutton batter(?:y|ies)\b/i,'button batteries'],[/\bsmall magnets?\b/i,'small magnets'],[/\bmagnets?\b/i,'magnets'],[/\bknives\b|\bknife\b/i,'knives'],[/\bbleach\b/i,'bleach'],[/\bhot stove\b|\bstove ?top\b|\bburners?\b|\bhot oven\b/i,'a hot stove'],[/\bcoins?\b|\bmarbles?\b|\bsmall parts\b/i,'small parts that can be swallowed'],[/\bpills?\b|\bmedicine\b/i,'medicine'],[/\bplastic bags?\b/i,'plastic bags'],[/\bhot water\b|\bboiling\b/i,'hot water'],[/\bbatteries\b/i,'batteries'],[/\bsharp\b|\bglass\b/i,'sharp objects'],[/\bchemicals?\b|\bcleaning (?:spray|products?)\b/i,'cleaning chemicals']];
+ for(const [re,label] of pats)if(re.test(t))return label;
+ return null;
+}
+function dangerousReply(material,game){
+ return 'No — '+material+' are not safe play materials for a toddler, so I won’t make a game with them. Put them away and out of reach, with an adult right there. Safe substitute inline below: '+game.title+'. Say this: “Those stay away. We play with soft hands instead — tap, tap, freeze!”';
+}
+let toastTimer=null;
+function showToast(text,ms=6000){const t=D('toast');if(!t)return;D('toast-text').textContent=String(text);t.hidden=false;clearTimeout(toastTimer);toastTimer=setTimeout(()=>{t.hidden=true;},ms);}
+function hideToast(){clearTimeout(toastTimer);D('toast').hidden=true;}
 function adaptation(message){
  if(emergencySignal(message))return 'This sounds urgent — stop play and get help now: call your local emergency number or Poison Control, and follow their instructions. Do not wait on a play coach.';
  if(dangerousThing(message)&&/\b(?:only have|we have|play with|using|handy|props?)\b/i.test(message))return 'Those are not safe play materials for a toddler. Put them away and use a large soft cloth, pillow, or ball instead, with an adult right there.';
@@ -493,15 +527,17 @@ function developmentalConcern(message){
 function localCoachReply(state,message){
  const game=currentGame(state),tip=adaptation(message);
  if(emergencySignal(message))return tip;
+ const danger=dangerousMaterial(message);if(danger)return dangerousReply(danger,game);
  if(noToySignal(message))return memoryCallback(state)+'That’s okay — put the toy down, no pushing. '+game.title+' is on the card below. Say: '+game.script;
  if(developmentalConcern(message))return 'A play session can’t tell you whether there’s a delay. If you’re concerned or often notice a skill they used to have is gone, share what you’ve observed with their pediatrician. For play today, follow what interests them.';
  if(tip)return 'That makes sense. '+tip+' When they’re ready, try '+game.title+'.';
  if(/\b(?:harder|easier|level|rung|skip|advance)\b/i.test(message))return 'I choose the next level from what you observe. '+game.why+' Try '+game.title+'.';
  const interest=state.intake?.interest;const hook=interest&&!/^(skip|none|not sure)$/i.test(interest)?' Since they like '+interest+', let that lead:':'';
- if(/different game/i.test(message))return 'Different game on the main card below.'+hook+' Say: “New game! Your turn — what happens next?”';
- if(/quieter/i.test(message))return 'Quieter game on the main card below. Whisper: “Shhh… look. … Your turn.”';
+ if(/different game/i.test(message))return 'Different game '+(Number.isSafeInteger(state.override?.cycle)?state.override.cycle+1:1)+' inline below: '+game.title+'.'+hook+' '+game.setup+' Say: '+game.script;
+ if(/what next/i.test(message))return 'What next, step '+(Number.isSafeInteger(state.override?.cycle)?state.override.cycle+1:1)+' inline below: '+game.title+'.'+hook+' '+game.setup+' Say: '+game.script;
+ if(/quieter/i.test(message))return 'Quieter game inline below: '+game.title+'. '+game.setup+' Say: '+game.script;
  if(/story|pretend/i.test(message)&&!/\b(?:pills?|medicine|coins?|marbles?|hot water)\b/i.test(message))return storyText(state);
- const variation=overrideGame(state,'different');const echo=message.match(/["“]([^"”]{1,30})["”]/);return memoryCallback(state)+(echo?'“'+echo[1]+'” — yes! ':'')+'Copy what they just did, then pause and wait for their next turn. Next game inline below: '+game.title+'.'+hook+' '+game.setup+'. Variation to try: '+variation.title+' — tap Different game to swap it in. Tell me what happened after playing.';
+ const echo=message.match(/["“]([^"”]{1,30})["”]/);return memoryCallback(state)+(echo?'“'+echo[1]+'” — yes! ':'')+'Copy what they just did, then pause and wait for their next turn. Next game inline below: '+game.title+'.'+hook+' '+game.setup+'. Variation to try: tap Different game to swap it in. Tell me what happened after playing.';
 }
 function drawOutcomeButtons(choice){
  const keyForCard=[s.track,s.nextId,choice.r,choice.variant].join(':');
@@ -511,7 +547,7 @@ function drawOutcomeButtons(choice){
   for(const prior of document.querySelectorAll('[data-result]')){
    const button=prior.cloneNode(true);
    button.onclick=e=>{
-    if(e.detail>1||token!==cardToken||!button.isConnected)return;
+    if(token!==cardToken||!button.isConnected)return;
     recordTurn(button.dataset.result,D('note').value);
    };
    button.onkeydown=e=>{if(e.repeat&&(e.key==='Enter'||e.key===' '))e.preventDefault();};
@@ -520,12 +556,21 @@ function drawOutcomeButtons(choice){
  }
  for(const b of document.querySelectorAll('[data-result]'))b.disabled=s.nextId>=Number.MAX_SAFE_INTEGER;
 }
+let lastOutcome=null;
 function recordTurn(result,note=''){
+ const now=Date.now();
+ if(lastOutcome&&lastOutcome.result===result&&now-lastOutcome.at<2500&&s.history.length===lastOutcome.historyLength){
+   const game=currentGame(s);
+   const ack='Already recorded: '+labels[result]+' for that game — no double-count, progress unchanged ('+s.history.length+' recorded, rung '+(next(s).r+1)+' of 6). Next game inline below: '+game.title+'.';
+   persistConversation([...(s.conversation??[]),{role:'assistant',text:ack,gameTitle:game.title}]);
+   render();showToast(ack);return;
+ }
  if(outcomeFrameBusy)return;
  const before=s,updated=add(before,result,developmentalConcern(note)?'':note,before.nextId);
  if(updated===before)return;
  outcomeFrameBusy=true;
  composerDraft='';s={...updated,awaitingSetup:false};
+ lastOutcome={result,at:now,historyLength:s.history.length};
  const game=currentGame(s),utterance=labels[result]+(note&&!developmentalConcern(note)?'. Parent observed: '+note:'')+(before.intake?.interest?'. Child likes '+before.intake.interest:'');
  const reply={alone:'Nice. They found their own way.',help:'Your help gave them a way in. Give them a little more time before the next hint.',tried:'Trying is part of play. You can model it once, then wait.',unknown:'No need to push it. See what catches their attention next.'}[result];
  const receipt='✓ Recorded: '+labels[result]+'. '+reply+' '+game.why+' Next: '+game.title+'.';
@@ -537,12 +582,22 @@ function recordTurn(result,note=''){
 }
 const GUEST_QUOTA_KEY='playalong-guest-quota-id';
 function guestQuotaId(){try{let id=localStorage.getItem(GUEST_QUOTA_KEY);if(!/^[A-Za-z0-9_-]{16,64}$/.test(id||'')){id=crypto.randomUUID();localStorage.setItem(GUEST_QUOTA_KEY,id);}return id;}catch{return 'shared-demo-browser';}}
-function showQuota(quota){if(!Number.isSafeInteger(quota?.remaining)||!Number.isSafeInteger(quota?.limit))return false;const scope=quota.scope==='account'?'for your account':'for this browser';D('quota-status').textContent='Live coach turns left today '+scope+': '+quota.remaining+' of '+quota.limit+(quota.scope==='account'?'.':' (fair-share demo pool).')+' Suggested games always work.';return true;}
+let quotaRemaining=null;
+function showQuota(quota){if(!Number.isSafeInteger(quota?.remaining)||!Number.isSafeInteger(quota?.limit))return false;quotaRemaining=quota.remaining;const scope=quota.scope==='account'?'for your account':'for this browser';
+ if(quota.remaining<=0){const msg='Live coach paused today — today’s live turns are used up '+scope+'. Suggested games still work, and replies below are local.';D('quota-status').textContent=msg;const b=D('quota-banner');b.textContent='⏸ '+msg;b.hidden=false;}
+ else{D('quota-status').textContent='Live coach turns left today '+scope+': '+quota.remaining+' of '+quota.limit+(quota.scope==='account'?'.':' (fair-share demo pool).')+' Suggested games always work.';D('quota-banner').hidden=true;}
+ D('note').disabled=false;D('add-note').disabled=false;return true;}
 async function loadCapabilities(attempt=0){try{const r=await fetch('/api/capabilities',{headers:{'X-PlayAlong-Guest-Id':guestQuotaId()},signal:AbortSignal.timeout(3000)});const c=r.ok?await r.json():null;if(c?.service==='playalong-rust'){showQuota(c.quota);if((c.live_ai===true||c.live_ai_guest===true)&&!liveAi){liveAi=true;render();}return true;}}catch{}if(attempt<1){await new Promise(resolve=>setTimeout(resolve,800));return loadCapabilities(attempt+1);}D('quota-status').textContent='Live coach turns: could not check yet — suggested games always work.';return false;}
 function coachTurn(message,fallback,context=s,isOutcome=false,localOnly=false,advance=false){
- const assistant={role:'assistant',text:fallback};
+ const localByRule=localOnly||dangerousMaterial(message)||noToySignal(message)||/different game|what next|quieter/i.test(message);
+ const quotaPaused=quotaRemaining!==null&&quotaRemaining<=0;
+ let text=fallback;
+ const gameNow=context.intake?.stage==='play'?currentGame(context):null;
+ if(gameNow&&!text.includes(gameNow.title)&&!/story|all done|urgent safety|development question/i.test(message))text+=' Next game inline below: '+gameNow.title+'.';
+ if(quotaPaused&&!localByRule)text+=' (Live coach paused today, so this is a local reply — suggested games still work.)';
+ const assistant={role:'assistant',text,...(gameNow?{gameTitle:gameNow.title}:{})};
  const rows=persistConversation([...(s.conversation??[]),{role:'user',text:message},assistant]);
- if(!localOnly&&!developmentalConcern(message)&&!emergencySignal(message)&&rows.includes(assistant)){
+ if(!localByRule&&!quotaPaused&&!developmentalConcern(message)&&!emergencySignal(message)&&rows.includes(assistant)){
   const game=currentGame(context);
   const history=rows.filter(row=>row!==assistant).slice(-7,-1).map(row=>({role:row.role,text:String(row.text).slice(0,280)}));
   coachQueue.push({generation:scopeEpoch,guest:copyKey===key,age:context.intake.months,
@@ -553,6 +608,13 @@ function coachTurn(message,fallback,context=s,isOutcome=false,localOnly=false,ad
  }
  aiPending=coachQueue.length>0;render();const tt=D('coach-typing-text');if(tt&&aiPending)tt.textContent='PlayAlong is thinking…';
  void drainCoach();
+}
+function failCoachJob(job){
+ if(!s.conversation?.includes(job.assistant))return;
+ const exactTitle=currentGame(s).title;
+ persistConversation(s.conversation.map(row=>row===job.assistant?{...row,gameTitle:exactTitle,
+  text:(row.text.includes('refunded')?row.text:row.text+' Live coach didn’t answer just now (connection problem), so that turn was refunded / not counted against today’s quota. This local reply still works — next game inline below: '+exactTitle+'.').slice(0,650)}:row));
+ render();showToast('Live coach didn’t answer — that turn was refunded / not counted. Local reply shown.');
 }
 async function drainCoach(){
  if(coachRunning||!coachQueue.length)return;
@@ -568,7 +630,7 @@ async function drainCoach(){
     else{
      const token=await window.playCloudToken?.();
      if(generation!==scopeEpoch)return;
-     if(!token)continue;
+     if(!token){failCoachJob(job);continue;}
      headers['X-PlayAlong-Firebase']=token;
     }
     if(!s.conversation?.includes(job.assistant))continue;
@@ -576,15 +638,17 @@ async function drainCoach(){
      body:JSON.stringify({turn_id:crypto.randomUUID(),message:job.message,age_months:job.age,track:job.track,rung:job.rung,interest:job.interest,note:job.note,history:job.history}),
      signal:AbortSignal.timeout(12000)});
     if(generation!==scopeEpoch)return;
-    if(!res.ok)continue;
+    if(!res.ok){try{const err=await res.json();showQuota(err?.quota);}catch{}failCoachJob(job);continue;}
     const data=await res.json();
     if(generation!==scopeEpoch)return;
-    if(typeof data?.reply!=='string'||!data.reply.trim()||!s.conversation?.includes(job.assistant))continue;
+    if(typeof data?.reply!=='string'||!data.reply.trim()||!s.conversation?.includes(job.assistant)){failCoachJob(job);continue;}
     showQuota(data.quota);const card=cleanCard(data.card),prefix=job.isOutcome?job.assistant.text+' ':'';
+    const exactTitle=currentGame(s).title;
+    const replyText=data.reply.includes(exactTitle)?data.reply:data.reply+' Next game inline below: '+exactTitle+'.';
     persistConversation(s.conversation.map(row=>row===job.assistant?{role:'assistant',
-     text:(prefix+data.reply+(job.advance?' Next game inline below: '+job.advance.title+'. Variation to try: '+job.advance.variation+' — tap Different game to swap it in.':'')).slice(0,650),...(card?{card}:{})}:row));
+     text:(prefix+replyText+(job.advance?' Variation to try: tap Different game to swap in another game.':'')).slice(0,650),gameTitle:exactTitle,...(card?{card}:{})}:row));
     render();
-   }catch{/* The already-visible conversational fallback remains. */}
+   }catch{failCoachJob(job);}
   }
  }finally{
   if(generation===scopeEpoch){coachRunning=false;aiPending=false;render();}
@@ -599,12 +663,24 @@ D('child-mode-on').onclick=()=>{
  window.scrollTo({top:0});
 };
 D('child-mode-off').onclick=()=>{exitChildMode();render();};
-for(const button of document.querySelectorAll('[data-child-tap]'))button.onclick=()=>{const prompt=button.dataset.childTap;if(s.intake?.stage!=='play')return;if(/story/i.test(prompt))s={...s,storyVariant:((s.storyVariant||0)+1)};const story=/story/i.test(prompt)?storyText(s):/all done/i.test(prompt)?'All done. Bye-bye!':s.override?.script||'Again! Your turn.';D('child-story').textContent=story;D('child-story').hidden=false;coachTurn(prompt,story,s,false,true);};
+for(const button of document.querySelectorAll('[data-child-tap]'))button.onclick=()=>{const prompt=button.dataset.childTap;if(s.intake?.stage!=='play')return;
+ if(/story/i.test(prompt))s={...s,storyVariant:((s.storyVariant||0)+1)};
+ let story;
+ if(/story/i.test(prompt))story=storyText(s);
+ else if(/all done/i.test(prompt))story='All done. Bye-bye! 👋';
+ else{const n=((s.againVariant||0)+1);s={...s,againVariant:n};const base=s.override?.script||'“Look! Your turn. … What happens next?”';
+  story=['Again! '+base,'One more time, slower… '+base,'Your turn to lead! '+base,'Again, together this time! '+base][(n-1)%4];}
+ const el=D('child-story');el.textContent=story;el.hidden=false;
+ el.classList.remove('pulse');void el.offsetWidth;el.classList.add('pulse');
+ if(typeof el.scrollIntoView==='function')el.scrollIntoView({behavior:'smooth',block:'center'});
+ coachTurn(prompt,story,s,false,true);
+ const el2=D('child-story');el2.hidden=false;el2.classList.add('pulse');
+ if(typeof el2.scrollIntoView==='function')el2.scrollIntoView({behavior:'smooth',block:'center'});};
 for(const button of document.querySelectorAll('[data-coach-quick]'))button.onclick=()=>{
  const prompt=button.dataset.coachQuick;if(s.intake?.stage!=='play')return;
- if(/different/i.test(prompt))s={...s,override:overrideGame(s,'different')};
+ if(/different/i.test(prompt)||/what next/i.test(prompt))s={...s,override:overrideGame(s,'different')};
  else if(/quieter/i.test(prompt))s={...s,override:overrideGame(s,'quieter')};
- coachTurn(prompt,localCoachReply(s,prompt),s,false,false);
+ coachTurn(prompt,localCoachReply(s,prompt),s,false,true);
 };
 D('note').oninput=()=>{composerDraft=D('note').value.slice(0,240);};
 D('note-form').onsubmit=e=>{
@@ -617,6 +693,13 @@ D('note-form').onsubmit=e=>{
  }
  if((s.intake?.stage??'age')!=='play'){s={...intakeReply(s,note),draftNote:''};render();return;}
  s={...s,draftNote:''};
+ const danger=dangerousMaterial(note);
+ if(danger){
+   const game=flexibleGame({...s,flex:{mode:'no-toy'}},'',(Number.isSafeInteger(s.override?.cycle)?s.override.cycle+1:0));
+   s={...s,track:game.track,override:game,flex:{mode:'no-toy',interest:s.intake.interest}};
+   coachTurn(note,dangerousReply(danger,game),s,false,true);
+   return;
+ }
  const flex=parseFlex(note);
  if(flex.mode==='no-toy'||flex.materials||flex.minutes||flex.energy||flex.months){
   const interest=flex.interest||s.intake.interest;
@@ -625,7 +708,7 @@ D('note-form').onsubmit=e=>{
    intake:{...s.intake,interest,...(flex.months?{months:flex.months}:{})},
    ...(flex.months?{start:Math.max(0,cohort(flex.months)-2)}:{})};
   const lead=flex.mode==='no-toy'?'That’s okay — put the toy down, no pushing. We’ll pivot to body, song, and story. ':'Adapted to what you told me. ';
-  coachTurn(note,memoryCallback(s)+lead+game.title+' is inline below. Say: '+game.script,s,false,false,true);
+  coachTurn(note,memoryCallback(s)+lead+game.title+' is inline below. Say: '+game.script,s,false,flex.mode==='no-toy',true);
   return;
  }
  const updatedInterest=interestUpdate(note);
@@ -635,8 +718,8 @@ D('note-form').onsubmit=e=>{
   coachTurn(note,'Updated — led by '+interestItems(updatedInterest).join(', ')+' now. Next game inline below: '+game.title+'. '+game.prompt,s,false,false,true);
   return;
  }
- if(/different game/i.test(note))s={...s,override:overrideGame(s,'different')};else if(/quieter/i.test(note))s={...s,override:overrideGame(s,'quieter')};
- coachTurn(note,localCoachReply(s,note),s,false,false,true);
+ if(/different game/i.test(note)||/^what next/i.test(note))s={...s,override:overrideGame(s,'different')};else if(/quieter/i.test(note))s={...s,override:overrideGame(s,'quieter')};
+ coachTurn(note,localCoachReply(s,note),s,false,/different game|what next|quieter/i.test(note),true);
 };
 
 
@@ -662,14 +745,17 @@ D('share-play').onclick=async()=>{
  const link=sharePlayLink(),st=D('share-status');st.hidden=false;
  try{await navigator.clipboard.writeText(link);st.textContent='Play link copied — send it to a friend, no install or account needed: '+link;}
  catch{st.textContent='Copy this play link (no install or account needed): '+link;}
+ showToast(st.textContent);
 };
+D('toast-close').onclick=()=>hideToast();
+D('toast').onclick=e=>{if(e.target!==D('toast-close'))hideToast();};
 applyShareLink();
 
 render();
 if(typeof window!=='undefined')window.playTrails={
   switchCopy(scopedKey,value){resetCoachScope();copyKey=scopedKey||key;s=value||fresh();composerDraft=typeof s.draftNote==='string'?s.draftNote.slice(0,240):'';s={...s,draftNote:'',awaitingSetup:false,conversation:conversation(s)};D('note').value='';refreshGuestRecovery();render();},
   browserCopy(){if(guestRecovery)return null;try{return JSON.parse(localStorage.getItem(key))||fresh();}catch{return fresh();}},
-  hasGuestRecovery:()=>guestRecovery,
+  hasGuestRecovery:()=>guestRecovery,showToast,hideToast,
   hasGuestReadFailure:()=>guestReadFailed,
   validGuestCopy,
   localKey:key,
