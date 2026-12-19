@@ -156,4 +156,30 @@ assert.match(capFetch.headers['X-PlayAlong-Guest-Id'],/^[A-Za-z0-9_-]{16,64}$/,'
 assert.equal(friendStorage.get('playalong-guest-quota-id'),capFetch.headers['X-PlayAlong-Guest-Id'],
  'guest quota id persisted per browser');
 console.log('quota before first turn OK:',friend.byId['quota-status'].textContent);
-console.log('HARNESS PASS reset/story-variants/different/interest-update/share-link/quota/conversational/no-duplicate-interest/free-text-advance');
+
+// Slice11 remarkable + flexible + no-toy pivot
+assert.match(friend.byId['interest-hero'].textContent,/🦕/,'visual interest hero emoji');
+assert.match(friend.byId['interest-hero'].textContent,/dinosaurs/,'hero interest chips');
+assert.ok(friend.byId['suggested-replies'].children.length>=5,'suggested reply chips rendered');
+assert.match(friend.byId['suggested-replies'].textContent,/ignoring the toy/,'suggested no-toy reply');
+friend.submit("She isn't playing with the toy at all");
+await new Promise(r=>setTimeout(r,20));
+assert.match(friend.byId['activity'].textContent,/No-toy/,'no-toy pivot replaces card: '+friend.byId['activity'].textContent);
+assert.match(friend.byId['prompt'].textContent,/no toy|Put the toy down/i,'no-toy body/song/story prompt');
+assert.match(friend.byId['script'].textContent,/No toy, just us|Where did|I move/,'no-toy exact script');
+conv=JSON.parse(friendStorage.get(KEY)).conversation;
+assert.match(conv.at(-1).text,/put the toy down, no pushing|Live coach reply/,'de-escalate reply');
+console.log('no-toy pivot OK:',friend.byId['activity'].textContent,'|',friend.byId['script'].textContent);
+friend.submit('He loves garbage trucks and puddles, we only have socks and 5 minutes, he is wired');
+await new Promise(r=>setTimeout(r,20));
+assert.match(friend.byId['activity'].textContent,/garbage trucks/,'any-interest flexible game: '+friend.byId['activity'].textContent);
+assert.match(friend.byId['prompt'].textContent,/socks/,'materials adapted');
+assert.match(friend.byId['prompt'].textContent,/5 minutes|big, bouncy/,'time/energy adapted');
+assert.match(friend.byId['interest-hero'].textContent,/socks|5 min|big energy/,'hero shows flex context');
+console.log('flexible any-interest/materials/time/energy OK:',friend.byId['activity'].textContent);
+friend.submit('Actually she is 18 months and tired, calmer please');
+await new Promise(r=>setTimeout(r,20));
+assert.equal(JSON.parse(friendStorage.get(KEY)).intake.months,18,'age adapts mid-chat');
+assert.match(friend.byId['prompt'].textContent,/slow, quiet|whisper|calm/i,'energy adapts mid-chat');
+console.log('flexible age/energy mid-chat OK');
+console.log('HARNESS PASS reset/story-variants/different/interest-update/share-link/quota/conversational/no-duplicate-interest/free-text-advance/remarkable/flexible/no-toy');
