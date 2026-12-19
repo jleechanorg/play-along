@@ -45,7 +45,7 @@ button.primary{background:#503771;color:#fff;border-color:#503771}button.primary
         <button data-result="tried">Tried, not yet</button><button data-result="unknown">Not interested / unsure</button>
       </div><div class="child-taps" id="child-taps" hidden><button type="button" data-child-tap="Again again please!">↻ Again!</button><button type="button" data-child-tap="Tell me a story please!">📖 Story please</button><button type="button" data-child-tap="All done. Stop please.">✋ All done</button><button type="button" id="child-mode-off">Grown-up view</button></div><div class="coach-quick" aria-label="Quick chat suggestions"><button type="button" id="child-mode-on">Child mode</button><button type="button" data-coach-quick="Try something quieter">Something quieter</button><button type="button" data-coach-quick="Give me a different game">Different game</button><button type="button" data-coach-quick="What next?">What next?</button><button type="button" id="share-play">🔗 Share play link</button></div></section>
     </div></div>
-    <p id="share-status" class="muted" role="status" hidden></p><p id="quota-status" class="muted" role="status">Live coach turns left today: checking… Suggested games always work.</p><p id="coach-typing" class="muted" role="status" hidden>PlayAlong is thinking…</p><form id="note-form" class="composer"><label for="note" class="sr-only" id="composer-label">Reply to PlayAlong</label>
+    <p id="share-status" class="muted" role="status" hidden></p><p id="quota-status" class="muted" role="status">Live coach turns left today for this browser: checking… Suggested games always work.</p><p id="coach-typing" class="muted" role="status" hidden>PlayAlong is thinking…</p><form id="note-form" class="composer"><label for="note" class="sr-only" id="composer-label">Reply to PlayAlong</label>
       <div class="composer-row"><textarea id="note" rows="1" maxlength="240" placeholder="They lifted the cloth without a hint…"></textarea><button type="submit" id="add-note">Send</button></div><p id="composer-hint" class="muted"></p>
     </form>
   </section>
@@ -341,7 +341,7 @@ D('reset').onclick=()=>{
  try{for(const k of [copyKey,copyKey+':pending',key,key+':pending'])localStorage.removeItem(k);}catch{}
  guestRecovery=false;guestReadFailed=false;refreshGuestRecovery();
  s=fresh();composerDraft='';D('note').value='';D('settings').open=false;
- D('quota-status').textContent='Live coach turns left today: checking… Suggested games always work.';
+ D('quota-status').textContent='Live coach turns left today for this browser: checking… Suggested games always work.';void loadCapabilities();
  render();window.scrollTo({top:0});D('note').focus();
 };
 D('undo').onclick=()=>{s={...undo(s),awaitingSetup:false};render();};
@@ -438,6 +438,10 @@ function recordTurn(result,note=''){
   drawOutcomeButtons(next(s));
  });
 }
+const GUEST_QUOTA_KEY='playalong-guest-quota-id';
+function guestQuotaId(){try{let id=localStorage.getItem(GUEST_QUOTA_KEY);if(!/^[A-Za-z0-9_-]{16,64}$/.test(id||'')){id=crypto.randomUUID();localStorage.setItem(GUEST_QUOTA_KEY,id);}return id;}catch{return 'shared-demo-browser';}}
+function showQuota(quota){if(!Number.isSafeInteger(quota?.remaining)||!Number.isSafeInteger(quota?.limit))return false;const scope=quota.scope==='account'?'for your account':'for this browser';D('quota-status').textContent='Live coach turns left today '+scope+': '+quota.remaining+' of '+quota.limit+(quota.scope==='account'?'.':' (fair-share demo pool).')+' Suggested games always work.';return true;}
+async function loadCapabilities(attempt=0){try{const r=await fetch('/api/capabilities',{headers:{'X-PlayAlong-Guest-Id':guestQuotaId()},signal:AbortSignal.timeout(3000)});const c=r.ok?await r.json():null;if(c?.service==='playalong-rust'){showQuota(c.quota);if(c.live_ai===true&&!liveAi){liveAi=true;render();}return true;}}catch{}if(attempt<1){await new Promise(resolve=>setTimeout(resolve,800));return loadCapabilities(attempt+1);}D('quota-status').textContent='Live coach turns: could not check yet — suggested games always work.';return false;}
 function coachTurn(message,fallback,context=s,isOutcome=false,localOnly=false){
  const assistant={role:'assistant',text:fallback};
  const rows=persistConversation([...(s.conversation??[]),{role:'user',text:message},assistant]);
@@ -463,7 +467,7 @@ async function drainCoach(){
    if(job.generation!==generation||!s.conversation?.includes(job.assistant))continue;
    try{
     const headers={'content-type':'application/json'};
-    if(job.guest)headers['X-PlayAlong-Mode']='demo';
+    if(job.guest){headers['X-PlayAlong-Mode']='demo';headers['X-PlayAlong-Guest-Id']=guestQuotaId();}
     else{
      const token=await window.playCloudToken?.();
      if(generation!==scopeEpoch)return;
@@ -479,7 +483,7 @@ async function drainCoach(){
     const data=await res.json();
     if(generation!==scopeEpoch)return;
     if(typeof data?.reply!=='string'||!data.reply.trim()||!s.conversation?.includes(job.assistant))continue;
-    if(Number.isSafeInteger(data.quota?.remaining))D('quota-status').textContent='Live coach turns left today: '+data.quota.remaining+' of '+data.quota.limit+'. Suggested games always work.';const card=cleanCard(data.card),prefix=job.isOutcome?job.assistant.text+' ':'';
+    showQuota(data.quota);const card=cleanCard(data.card),prefix=job.isOutcome?job.assistant.text+' ':'';
     persistConversation(s.conversation.map(row=>row===job.assistant?{role:'assistant',
      text:(prefix+data.reply).slice(0,650),...(card?{card}:{})}:row));
     render();
@@ -563,6 +567,5 @@ if(typeof window!=='undefined')window.playTrails={
   localKey:key,
   clearCopy(scopedKey){try{localStorage.removeItem(scopedKey);}catch{}}
 };
-if(typeof window!=='undefined')fetch('/api/capabilities',{signal:AbortSignal.timeout(2000)})
-  .then(r=>r.ok?r.json():null).then(c=>{if(c?.service==='playalong-rust'){if(Number.isSafeInteger(c.quota?.remaining))D('quota-status').textContent='Live coach turns left today: '+c.quota.remaining+' of '+c.quota.limit+'. Suggested games always work.';if(c.live_ai===true){liveAi=true;render();}}}).catch(()=>{});
+if(typeof window!=='undefined')void loadCapabilities();
 </script><script type="module" src="./cloud.mjs"></script></html>
