@@ -38,6 +38,24 @@ export function saveSession(store: KV, s: Session): void {
 }
 export function clearSession(store: KV): void { try { store.removeItem(SESSION_KEY); } catch { /* noop */ } }
 
+// Share-link parity (dist applyShareLink/sharePlayLink): a recipient opening
+// ?play=1&age=24&interest=trains starts at that age/interest instead of the
+// default session. Anything else leaves the saved session untouched, and
+// hostile params are clamped/stripped the same way dist does it.
+export function parseShareLink(search: string, base: Session): Session | null {
+  try {
+    const q = new URLSearchParams(search || '');
+    if (q.get('play') !== '1') return null;
+    const age = Math.min(36, Math.max(6, Math.round(Number(q.get('age')) || 24)));
+    const interest = String(q.get('interest') || 'a favorite toy').replace(/[<>"']/g, '').trim().slice(0, 120) || 'a favorite toy';
+    return sanitizeSession({ ...base, ageMonths: age, interest });
+  } catch { return null; }
+}
+export function sharePlayLink(session: Session, baseUrl: string): string {
+  const s = sanitizeSession(session);
+  return baseUrl + '?play=1&age=' + s.ageMonths + '&interest=' + encodeURIComponent(s.interest || 'a favorite toy');
+}
+
 // Bounded conversation copy (dist persistConversation parity: last rows, size cap).
 export interface Row { role: 'user' | 'assistant'; text: string; gameTitle?: string }
 export function boundConversation(rows: readonly Row[], maxRows = 40, maxBytes = 79000): Row[] {
