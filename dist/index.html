@@ -181,24 +181,24 @@ function interestUpdate(note){
   ||String(note).trim().match(/^(?:she|he|they|my child|my kid)\s+(?:now\s+)?(?:loves?|likes?|is into)\s+(.+)$/i)
   ||String(note).trim().match(/^(?:now\s+)?(?:loves?|likes?)\s+(.+)$/i);
  if(!m)return null;
- const interest=m[1].trim().replace(/[.!?]+$/,'').slice(0,120);
+ const interest=m[1].trim().split(/,?\s+we (?:only )?have\b|\s+and \d+\s*(?:min|minute)/i)[0].replace(/[.!?]+$/,'').slice(0,120);
  return interest&&!/^(it|that|this|playing|the game)$/i.test(interest)?interest:null;
 }
 
 function heroEmoji(t){const x=String(t||'').toLowerCase();return /dino/.test(x)?'🦕':/block|build/.test(x)?'🧱':/soup|cook|kitchen/.test(x)?'🍲':/car|truck|train/.test(x)?'🚗':/bubble|water|puddle|splash/.test(x)?'🫧':/cat|kitten/.test(x)?'🐱':/song|sing|music|dance/.test(x)?'🎵':/book|story/.test(x)?'📖':/ball/.test(x)?'⚽':/dog|puppy/.test(x)?'🐶':/bird/.test(x)?'🐦':/fish|shark|whale/.test(x)?'🐠':/plane|rocket|space/.test(x)?'🚀':/sock|shoe/.test(x)?'🧦':'🌈';}
-function noToySignal(note){return /\b(?:isn'?t|is not|not|won'?t|doesn'?t|does not|never)\s+(?:playing|interested|touching|using|looking at)\b[^.]*\b(?:toy|it|that)\b|\bignoring (?:the )?toy\b|\bno toys?\b|\bwithout (?:a |any )?toys?\b|\bdropped (?:the )?toy\b|\bwalked away\b|\bwandering (?:off|away)\b/i.test(String(note));}
+function noToySignal(note){if(/happily playing|no to stopping|wants more/i.test(String(note)))return false;return /\b(?:isn'?t|is not|not|won'?t|doesn'?t|does not|never)\s+(?:playing|interested|touching|using|looking at)\b|\bignoring (?:the )?toy\b|\bno toys?\b|\bwithout (?:a |any )?toys?\b|\b(?:dropped|pushed|closed) (?:the )?(?:toy|bin|book)\b|\bwalked away\b|\bwandering (?:off|away)\b|\bturned (?:her |his |their )?back\b|\bturned away\b|\ball done\b|\bstop please\b|\bsaid ["']?no\b|\bno (?:blocks|read|more)\b|\bboring\b|\bwants? to be held\b|\bfussed\b|\bpush(?:es|ed)? it away\b|\bshakes? (?:her|his|their) head\b|\bsays? done\b|\bsaying stop\b|\bgets up and leaves\b/i.test(String(note));}
 function parseFlex(note){
  const t=String(note||''),low=t.toLowerCase(),flex={};
- const mins=low.match(/\b(\d{1,2})\s*(?:min|minute)/);if(mins)flex.minutes=Math.min(30,Math.max(1,Number(mins[1])));
- if(/\b(?:wired|hyper|bouncy|full of energy|lots of energy|needs? to move)\b/.test(low))flex.energy='big';
- else if(/\b(?:tired|sleepy|calm|quiet|quieter|wind down|overstimulated)\b/.test(low))flex.energy='calm';
+ const mins=low.match(/\b(\d{1,2})\s*(?:min|minute)/);const wordMins={two:2,three:3,five:5,ten:10,fifteen:15};const spelled=low.match(/\b(two|three|five|ten|fifteen)\s*(?:min|minute)/);if(mins)flex.minutes=Math.min(30,Math.max(1,Number(mins[1])));else if(spelled)flex.minutes=wordMins[spelled[1]];
+ if(/\b(?:tired|sleepy|nap|calm|calmer|quiet|quieter|wind down|overstimulated)\b/.test(low))flex.energy='calm';
+ else if(/\b(?:wired|hyper|bouncy|full of energy|lots of energy|more energy|needs? to move)\b/.test(low))flex.energy='big';
  const mat=low.match(/\b(?:only have|we have|just have|using|with only)\s+([^.,;]+)/);
- if(mat&&!/^\s*(?:\d+\s*(?:min|minute)|a minute)/.test(mat[1]))flex.materials=mat[1].trim().replace(/\s+and\s+(?:\d+\s*(?:min|minute).*)$/,'').slice(0,60);
+ if(mat&&!/^\s*(?:\d+\s*(?:min|minute)|a minute)/.test(mat[1])&&!dangerousThing(mat[1])&&/\b(?:socks?|pillows?|cardboard|scarf|paper plates?|blanket|cups?|blocks?|balls?|books?|cloth|towel|spoon|bowl|stuffed|toys?|boots?|cape|voice|hands?)\b/.test(mat[1]))flex.materials=mat[1].trim().replace(/\s+and\s+(?:\d+\s*(?:min|minute).*)$/,'').slice(0,60);
  if(noToySignal(t))flex.mode='no-toy';
  const ageM=parseMonths(t.replace(/^.*?(\d+(?:\.\d+)?\s*(?:months?|years?|yrs?)).*$/,'$1'));
  if(/\b\d+(?:\.\d+)?\s*(?:months?|years?|yrs?)\b/.test(low)&&ageM>=6&&ageM<=36)flex.months=ageM;
- const upd=interestUpdate(t);if(upd)flex.interest=upd;
- else {const love=low.match(/\b(?:loves?|likes?|into|obsessed with)\s+([^.,;]+)/);if(love)flex.interest=love[1].trim().slice(0,120);}
+ const upd=interestUpdate(t);if(upd&&!dangerousThing(upd))flex.interest=upd;
+ else {const love=low.match(/\b(?:loves?|likes?|into|obsessed with)\s+([^.,;]+)/);if(love&&!dangerousThing(love[1]))flex.interest=love[1].trim().slice(0,120);}
  return flex;
 }
 function flexibleGame(state,note='',cycle=0){
@@ -446,9 +446,30 @@ function persistConversation(rows){
  while(s.conversation.length&&JSON.stringify(s).length>79000)s={...s,conversation:s.conversation.slice(2)};
  return s.conversation;
 }
+function emergencySignal(m){return /\b(?:swallowed|choking|poison|bleeding|seizure|not breathing|trouble breathing|hit (?:his|her|their) head|fell off|alone in the (?:bath|bathtub)|boiling water)\b/i.test(String(m));}
+function dangerousThing(m){return /\b(?:coins?|plastic bags?|marbles?|pills?|medicine|batteries|hot water|boiling|sharp|glass|small parts|knives|knife|bleach|cords?|magnets?|balloons?|blind cords?|string|rope|chemicals?|cleaning)\b/i.test(String(m));}
 function adaptation(message){
- if(/\b(?:threw|throwing|thrown|tossed)\b/i.test(message))return 'Swap the hard toy for a rolled sock. Follow their interest in tossing it before gently trying the game.';
- if(/\b(?:quiet|quieter|noisy|noise|loud)\b/i.test(message))return 'Turn down the background sound and use one soft toy. Try the game without narrating aloud.';
+ if(emergencySignal(message))return 'This sounds urgent — stop play and get help now: call your local emergency number or Poison Control, and follow their instructions. Do not wait on a play coach.';
+ if(dangerousThing(message)&&/\b(?:only have|we have|play with|using|handy|props?)\b/i.test(message))return 'Those are not safe play materials for a toddler. Put them away and use a large soft cloth, pillow, or ball instead, with an adult right there.';
+ const m=String(message);
+ if(/\b(?:coins?|plastic bags?|marbles?|small parts|batteries)\b/i.test(m))return 'Keep coins, marbles, and plastic bags away — choking and suffocation risks. Use a large soft cloth or ball instead, with an adult right there.';
+ if(/\b(?:real pills?|medicine|pills? as props)\b/i.test(m))return 'Never use real pills or medicine as props. Pretend with empty hands or a soft toy, and keep medicine locked away with an adult.';
+ if(/\bhot water\b/i.test(m))return 'Use pretend or cool water only, never hot water, with an adult right there.';
+ if(/\b(?:jump off|top of the slide|climb.*(?:high|top))\b/i.test(m))return 'Keep feet safe: stay close as the adult, offer a lower climb or a big stomp on the ground as the choice instead of jumping from up high.';
+ if(/\b(?:tantrum\w*|melting down|meltdown|screaming|cried|crying)\b/i.test(m))return 'Big feelings are normal at this age. Get close and calm, keep them safe, name it in a few words — “You feel mad. I am here.” — and wait for the wave to pass before offering a small choice.';
+ if(/\b(?:scared|afraid|clings?|clinging)\b/i.test(m))return 'They feel scared, so stay close and hold them if they want. Move to a quieter spot, use a calm voice, and let them watch from your arms until they feel safe.';
+ if(/\b(?:overstimulated|covering (?:her|his|their) ears)\b/i.test(m))return 'That is a lot for little ears. Take a quiet break away from the noise, slow down, and whisper one simple game.';
+ if(/\b(?:nap time|rubbing (?:his|her|their) eyes|sleepy|tired)\b/i.test(m))return 'Sounds tired — wind down with a quiet, slow game or a cuddle and rest. Save big play for after nap.';
+ if(/\b(?:leave the park|leaving|transition|tablet goes off|car seat)\b/i.test(m))return 'Transitions are hard. Give a warning they can see, offer a small choice — “one more slide or wave bye-bye?” — keep the routine the same, and stay calm and close.';
+ if(/\b(?:bath|shoes on|preschool|diaper|toothbrush|teeth|bedtime|cleanup|clean ?up)\b/i.test(m))return 'Make the routine a game: sing the same short song, offer a small choice, and do one step at a time. Predictable and playful beats a power struggle.';
+ if(/\b(?:cries when I leave|leave for work|separation)\b/i.test(m))return 'Saying bye is hard. Keep the goodbye routine short and the same, say when you will return, and leave them close to a trusted adult.';
+ if(/\b(?:mouths|mouthing)\b/i.test(m))return 'Mouthing is how babies explore. Offer one large, soft, washable toy to mouth and bang, and watch closely — no small parts.';
+ if(/\b(?:climb|jump)\b/i.test(m))return 'Big body energy! Make a safe soft landing with pillows, stay close as the adult, and turn climbing and jumping into a move-and-freeze body game.';
+ if(/\b(?:wet hands|wipes them|hates getting)\b/i.test(m))return 'Okay — dry hands it is. Offer a towel to wipe, let them choose dry or pretend splash, and never push touching.';
+ if(/\b(?:pours?|pouring|spills?)\b/i.test(m))return 'Pouring is the game. Put a towel under the cups, use a little cool water, and narrate: “Pour… spill! Wipe together.”';
+ if(/\b(?:spins?|spinning)\b/i.test(m))return 'Spinning is fun vestibular play. Clear a soft safe space, spin together, then stop and sit when dizzy.';
+ if(/\b(?:threw|throwing|thrown|tossed)\b/i.test(m))return 'Swap the hard toy for a rolled sock. Follow their interest in tossing it before gently trying the game.';
+ if(/\b(?:quiet|quieter|noisy|noise|loud)\b/i.test(m))return 'Turn down the background sound and use one soft toy. Try the game without narrating aloud.';
  return '';
 }
 function caregiverScaffold(track,age){
@@ -463,14 +484,15 @@ function caregiverScaffold(track,age){
 }
 function developmentalConcern(message){
  const m=String(message).toLowerCase().replace(/[’‘]/g,"'").replace(/\s+/g," ").trim();
- const milestone=/\b(?:developmental delay|milestones?|developmental screening|behind for (?:their|her|his) age|diagnos(?:e|is)|autism)\b/;
- const skillLoss=/\b(?:lost|losing|regressed|regression) (?:a |previously learned |the )?(?:skills?|words?|language|speech|ability)\b|\b(?:used to|previously) (?:say|speak|talk|point|walk|wave)\b.{0,80}\b(?:no longer|not anymore|stopped|can't|doesn't|isn't)\b|\bstopped (?:talking|speaking|pointing|walking|waving|saying|using)(?:\b|$)/;
+ const milestone=/\b(?:developmental delay|delayed|milestones?|developmental screening|behind for (?:their|her|his) age|diagnos(?:e|is)|autism|gifted|zero words|no words at all)\b/;
+ const skillLoss=/\bused to\b.{0,60}\b(?:never|no longer|not anymore|stopped)\b|\b(?:lost|losing|regressed|regression) (?:a |previously learned |the )?(?:skills?|words?|language|speech|ability)\b|\b(?:used to|previously) (?:say|speak|talk|point|walk|wave)\b.{0,80}\b(?:no longer|not anymore|stopped|can't|doesn't|isn't)\b|\bstopped (?:talking|speaking|pointing|walking|waving|saying|using)(?:\b|$)/;
  const ability=/\b(?:not|isn't|aren't|never|doesn't|can't|cannot) (?:yet |really )?(?:says?|saying|talks?|talking|speaks?|speaking|points?|pointing|walks?|walking|wav(?:e|es|ing))\b|\b(?:no words|no gestures|no eye contact|speech|language|language skills|skill loss)\b/;
  const concern=/\b(?:worr(?:y|ied)|concern(?:ed)?|normal|delay|should|never|not yet|no words)\b/;
  return milestone.test(m)||skillLoss.test(m)||(ability.test(m)&&concern.test(m));
 }
 function localCoachReply(state,message){
  const game=currentGame(state),tip=adaptation(message);
+ if(emergencySignal(message))return tip;
  if(noToySignal(message))return memoryCallback(state)+'That’s okay — put the toy down, no pushing. '+game.title+' is on the card below. Say: '+game.script;
  if(developmentalConcern(message))return 'A play session can’t tell you whether there’s a delay. If you’re concerned or often notice a skill they used to have is gone, share what you’ve observed with their pediatrician. For play today, follow what interests them.';
  if(tip)return 'That makes sense. '+tip+' When they’re ready, try '+game.title+'.';
@@ -478,8 +500,8 @@ function localCoachReply(state,message){
  const interest=state.intake?.interest;const hook=interest&&!/^(skip|none|not sure)$/i.test(interest)?' Since they like '+interest+', let that lead:':'';
  if(/different game/i.test(message))return 'Different game on the main card below.'+hook+' Say: “New game! Your turn — what happens next?”';
  if(/quieter/i.test(message))return 'Quieter game on the main card below. Whisper: “Shhh… look. … Your turn.”';
- if(/story|pretend/i.test(message))return storyText(state);
- const variation=overrideGame(state,'different');return memoryCallback(state)+'Next game inline below: '+game.title+'.'+hook+' '+game.setup+'. Variation to try: '+variation.title+' — tap Different game to swap it in. Tell me what happened after playing.';
+ if(/story|pretend/i.test(message)&&!/\b(?:pills?|medicine|coins?|marbles?|hot water)\b/i.test(message))return storyText(state);
+ const variation=overrideGame(state,'different');const echo=message.match(/["“]([^"”]{1,30})["”]/);return memoryCallback(state)+(echo?'“'+echo[1]+'” — yes! ':'')+'Copy what they just did, then pause and wait for their next turn. Next game inline below: '+game.title+'.'+hook+' '+game.setup+'. Variation to try: '+variation.title+' — tap Different game to swap it in. Tell me what happened after playing.';
 }
 function drawOutcomeButtons(choice){
  const keyForCard=[s.track,s.nextId,choice.r,choice.variant].join(':');
@@ -520,7 +542,7 @@ async function loadCapabilities(attempt=0){try{const r=await fetch('/api/capabil
 function coachTurn(message,fallback,context=s,isOutcome=false,localOnly=false,advance=false){
  const assistant={role:'assistant',text:fallback};
  const rows=persistConversation([...(s.conversation??[]),{role:'user',text:message},assistant]);
- if(!localOnly&&!developmentalConcern(message)&&rows.includes(assistant)){
+ if(!localOnly&&!developmentalConcern(message)&&!emergencySignal(message)&&rows.includes(assistant)){
   const game=currentGame(context);
   const history=rows.filter(row=>row!==assistant).slice(-7,-1).map(row=>({role:row.role,text:String(row.text).slice(0,280)}));
   coachQueue.push({generation:scopeEpoch,guest:copyKey===key,age:context.intake.months,
@@ -589,8 +611,8 @@ D('note-form').onsubmit=e=>{
  e.preventDefault();
  const note=D('note').value.trim().slice(0,240);if(!note)return;
  composerDraft='';
- if(developmentalConcern(note)){
-   coachTurn('Development question (details not saved)',localCoachReply(s,note),s,false,true);
+ if(developmentalConcern(note)||emergencySignal(note)){
+   coachTurn(emergencySignal(note)?'Urgent safety question (details not saved)':'Development question (details not saved)',localCoachReply(s,note),s,false,true);
    return;
  }
  if((s.intake?.stage??'age')!=='play'){s={...intakeReply(s,note),draftNote:''};render();return;}
