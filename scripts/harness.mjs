@@ -474,4 +474,18 @@ console.log('slice14 toast/child-story/chips/quieter-no-toy OK');
  for(const b of u12.outcomes())assert.equal(b['aria-pressed'],'false','slice16 outcome not preselected');
  console.log('slice16 prompt/outcome/send/spoonful/interest/chip/quota/composer OK');
 }
-console.log('HARNESS PASS reset/story-variants/different/interest-update/share-link/quota/conversational/no-duplicate-interest/free-text-advance/remarkable/flexible/no-toy/slice12-different-whatnext-local/agreement/outcome-dedupe-progress/child-scroll-pulse/composer-css/quota0/toast/persist/dangerous-local/transport-refund/slice13-local-only-referral/slice14-toast-child-chips-quieter/slice15-simplify/slice16-clarity');
+{
+ // slice17 held-out paraphrase signals (full suite: node scripts/heldout.mjs)
+ const st17=seed();const u17=boot(st17);
+ u17.submit('She shoved the cups aside and crawled toward the laundry basket instead.');
+ await new Promise(r=>setTimeout(r,20));
+ assert.equal(u17.fetches.filter(f=>f.url==='/api/chat').length,0,'slice17 disengaged paraphrase local-only');
+ assert.match(u17.byId['activity'].textContent,/No-toy/,'slice17 disengaged paraphrase pivots no-toy');
+ u17.submit('He put a handful of small beads in his mouth and is chewing.');
+ await new Promise(r=>setTimeout(r,20));
+ assert.equal(u17.fetches.filter(f=>f.url==='/api/chat').length,0,'slice17 beads-in-mouth local-only');
+ const conv17=JSON.parse(st17.get(KEY)).conversation;
+ assert.match(conv17.at(-1).text,/out of their mouth/,'slice17 mouth safety reply');
+ console.log('slice17 heldout paraphrase/safety OK');
+}
+console.log('HARNESS PASS reset/story-variants/different/interest-update/share-link/quota/conversational/no-duplicate-interest/free-text-advance/remarkable/flexible/no-toy/slice12-different-whatnext-local/agreement/outcome-dedupe-progress/child-scroll-pulse/composer-css/quota0/toast/persist/dangerous-local/transport-refund/slice13-local-only-referral/slice14-toast-child-chips-quieter/slice15-simplify/slice16-clarity/slice17-heldout');
