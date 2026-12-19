@@ -1,1 +1,1 @@
-{"compilerOptions":{"target":"ES2022","module":"ESNext","moduleResolution":"bundler","jsx":"react-native","strict":true,"esModuleInterop":true,"skipLibCheck":true,"types":["react","react-native"]},"include":["App.tsx","src"]}
+{"compilerOptions": {"esModuleInterop": true, "jsx": "react-native", "module": "ESNext", "moduleResolution": "bundler", "skipLibCheck": true, "strict": true, "target": "ES2022", "types": ["react", "react-native"], "allowImportingTsExtensions": true, "noEmit": true}, "include": ["App.tsx", "src", "expo-env.d.ts"]}
