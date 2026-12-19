@@ -1,5 +1,12 @@
 # AGENTS.md — PlayAlong
 
+## Git Workflow — Direct to `main` ONLY (NO Pull Requests)
+- **NEVER open pull requests (draft or ready) in this repository.**
+- After local tests pass, commit and push verified slices directly to `main` (`git push origin main`).
+- If `origin/main` moved while you worked, `git pull --rebase origin main`, re-run tests, and `git push origin main`.
+- Never force-push (`--force`) or `git reset --hard`.
+- This section overrides the older standing-merge-for-PRs note below: there are no PRs to merge anymore.
+
 Owner: Muse drives jleechanorg/play-along end to end (Jeffrey, 2026-12-18).
 Standing merge approved for PlayAlong (Jeffrey, 2026-12-18): Muse may merge PlayAlong PRs without per-PR MERGE APPROVED. This does not extend to other repos.
 Deploy: Cloud Run service playalong, GCP project play-trails-demo, live https://playalong-nuf24ayg7a-uc.a.run.app/ — verify live after deploy, report revision.
