@@ -22,6 +22,17 @@ bd-slotbound-step6-playalong-no-install-share-link-pljf).
   operator action), operations/IaC notes in `docs/operations.md`.
 - Evals expanded to parent/child/memory/safety/quota/share/control.
 
+## Slice 9 conversational chat (bead bd-playalong-conversational-chat-lh6v)
+
+- Every outcome tap and free-text message appends a user bubble, a new
+  assistant reply (live guest coach via POST /api/chat, deterministic
+  fallback never silence), and the next game inline under that reply.
+- Composer textarea + Send always enabled, including while pending;
+  Different/Quieter/interest updates also get live replies.
+- Intake interest answer seeds the thread so first game is inline.
+- Responsive conversational layout desktop 1280 / mobile 390, sticky
+  composer. G1-G7 live evidence still owed after deploy.
+
 ## Next
 
 1. Shared quota store (Firestore/Memorystore) before raising Cloud
