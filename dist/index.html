@@ -83,7 +83,9 @@ main{padding-bottom:calc(var(--composer-height) + 32px + env(safe-area-inset-bot
 /* Slice16 clarity: visible prompt, neutral outcomes, composer clearance */
 .outcome-prompt{font-weight:750;margin:16px 0 8px}.choices button[aria-pressed="false"]{background:#fff;color:var(--ink,#35244e)}
 html{scroll-padding-bottom:calc(var(--composer-height) + 28px + env(safe-area-inset-bottom))}
-#more-actions,.suggested-wrap,#quota-status{scroll-margin-bottom:calc(var(--composer-height) + 24px)}
+#more-actions,.suggested-wrap,#quota-status,.choices,#outcome-prompt{scroll-margin-bottom:calc(var(--composer-height) + 24px)}
+.suggested-wrap{margin-bottom:calc(var(--composer-height) + 16px)}
+.choices{margin-bottom:18px}
 .composer button:disabled{opacity:.45;cursor:not-allowed}
 </style>
 <main>
@@ -408,6 +410,12 @@ function render(){
       room=document.createElement('div');room.className='reply';li.append(avatar,room);lastAssistant=room;
     }
     const words=document.createElement('p');words.textContent=turn.text;room.append(words);
+    if(turn.cardSnapshot&&turn!==conversation(s).filter(r=>r.role==='assistant').at(-1)){
+      const kept=document.createElement('div');kept.className='preserved-card';
+      const kt=document.createElement('strong');kt.textContent='Earlier game: '+turn.cardSnapshot.title;
+      const ks=document.createElement('p');ks.textContent=turn.cardSnapshot.setup+' Say: '+turn.cardSnapshot.script;
+      kept.append(kt,ks);room.append(kept);
+    }
     if(turn.card){
       const variation=document.createElement('p');variation.className='coach-variation';
       variation.textContent='Variation for '+(turn.gameTitle||'the game below')+': '+turn.card.play+' Watch for: '+turn.card.watch_for;
@@ -493,7 +501,8 @@ function conversation(state){
   if(!row||!['user','assistant'].includes(row.role)||typeof row.text!=='string'||!row.text.trim())return [];
   const card=row.role==='assistant'?cleanCard(row.card):null;
   const gameTitle=row.role==='assistant'&&typeof row.gameTitle==='string'?row.gameTitle.slice(0,120):null;
-  return [{role:row.role,text:row.text.slice(0,650),...(card?{card}:{}),...(gameTitle?{gameTitle}:{})}];
+  const snap=row.role==='assistant'&&row.cardSnapshot&&typeof row.cardSnapshot.title==='string'?{title:row.cardSnapshot.title.slice(0,120),setup:String(row.cardSnapshot.setup||'').slice(0,300),script:String(row.cardSnapshot.script||'').slice(0,300)}:null;
+  return [{role:row.role,text:row.text.slice(0,650),...(card?{card}:{}),...(gameTitle?{gameTitle}:{}),...(snap?{cardSnapshot:snap}:{})}];
  });
 }
 function persistConversation(rows){
@@ -546,9 +555,9 @@ function adaptation(message,state){
  if(/\b(?:pours?|pouring|spills?)\b/i.test(m))return 'Pouring is the game. Put a towel under the cups, use a little cool water, and narrate: “Pour… spill! Wipe together.”';
  if(/\b(?:spins?|spinning)\b/i.test(m))return 'Spinning is fun vestibular play. Clear a soft safe space, spin together, then stop and sit when dizzy.';
  if(/\bthrow\w* food\b|\bfood\b[^.]*\bhighchair\b/i.test(m))return 'Throwing food is cause-and-effect learning. Stay calm, offer a small choice — “food on the tray or all done?” — and end the meal kindly if throwing continues.';
- if(/\bstomp\w*\b/i.test(m))return 'Big stomps! Make them soft feet together: stomp, stomp, freeze — then tiptoe slow and quiet so the neighbors hear a mouse instead.';
- if(/\b(?:threw|throwing|throws|thrown|tossed)\b/i.test(m))return 'Swap the hard toy for a rolled sock. Follow their interest in tossing it before gently trying the game.';
  if(/\b(?:quiet|quieter|noisy|noise|loud)\b/i.test(m))return state?.flex?.mode==='no-toy'?'Keep it no-toy and soft: turn down background sound, whisper the script, and slow every move down.':'Turn down the background sound, slow down, and whisper the script instead of narrating at full volume.';
+ if(/\bstomp\w*\b/i.test(m))return 'Stomping is big-body play. Make soft feet: stomp, stomp, freeze — then tiptoe slow and quiet, like a mouse.';
+ if(/\b(?:threw|throwing|throws|thrown|tossed)\b/i.test(m))return 'Swap the hard toy for a rolled sock. Follow their interest in tossing it before gently trying the game.';
  return '';
 }
 function caregiverScaffold(track,age){
@@ -618,9 +627,10 @@ function recordTurn(result,note=''){
  composerDraft='';s={...updated,awaitingSetup:false};
  if(disengagedSignal(note)){const pivot=flexibleGame({...s,flex:{mode:'no-toy',interest:s.intake?.interest}},'',0);s={...s,track:pivot.track,override:pivot,flex:pivot.flex};}
  lastOutcome={result,at:now,historyLength:s.history.length};
- const game=currentGame(s),utterance=labels[result]+(note&&!sensitive?'. Parent observed: '+note:'')+(before.intake?.interest?'. Child likes '+interestItems(before.intake.interest).join(', '):'');
+ const game=currentGame(s),utterance=labels[result]+(note&&!sensitive?'. Parent observed: '+note:'');
  const reply={alone:'Nice. They found their own way.',help:'Your help gave them a way in. Give them a little more time before the next hint.',tried:'Trying is part of play. You can model it once, then wait.',unknown:'No need to push it. See what catches their attention next.'}[result];
- const receipt='✓ Recorded: '+labels[result]+'. '+reply+' '+(localOnlySignal(note)?localCoachReply(s,note):game.why+' Next: '+game.title+'.');
+ const rungBefore=next(before).r,rungAfter=next(s).r,easier=rungAfter<rungBefore?' We stepped to an easier rung on purpose — that is progress, not lost progress: an easier win rebuilds momentum.':'';
+ const receipt='✓ Recorded: '+labels[result]+'. '+reply+easier+' '+(localOnlySignal(note)?localCoachReply(s,note):game.why+' Next: '+game.title+'.');
  coachTurn(utterance,receipt,s,true,localOnlySignal(note));
  requestAnimationFrame(()=>{
   outcomeFrameBusy=false;
@@ -642,7 +652,7 @@ function coachTurn(message,fallback,context=s,isOutcome=false,localOnly=false,ad
  const gameNow=context.intake?.stage==='play'?currentGame(context):null;
  if(gameNow&&!text.includes(gameNow.title)&&!/story|all done|urgent safety|development question/i.test(message))text+=' Next game inline below: '+gameNow.title+'.';
  if(quotaPaused&&!localByRule)text+=' (Live coach paused today, so this is a local reply — suggested games still work.)';
- const assistant={role:'assistant',text,...(gameNow?{gameTitle:gameNow.title}:{})};
+ const assistant={role:'assistant',text,...(gameNow?{gameTitle:gameNow.title,cardSnapshot:{title:gameNow.title,setup:gameNow.setup,script:gameNow.script}}:{})};
  const rows=persistConversation([...(s.conversation??[]),{role:'user',text:message},assistant]);
  if(!localByRule&&!quotaPaused&&rows.includes(assistant)){
   const game=currentGame(context);
@@ -692,7 +702,7 @@ async function drainCoach(){
     showQuota(data.quota);const card=cleanCard(data.card),prefix=job.isOutcome?job.assistant.text+' ':'';
     const exactTitle=currentGame(s).title;
     const replyText=data.reply.includes(exactTitle)?data.reply:data.reply+' Next game inline below: '+exactTitle+'.';
-    persistConversation(s.conversation.map(row=>row===job.assistant?{role:'assistant',
+    persistConversation(s.conversation.map(row=>row===job.assistant?{...row,role:'assistant',
      text:(prefix+replyText+(job.advance?' Variation to try: tap Different game to swap in another game.':'')).slice(0,650),gameTitle:exactTitle,...(card?{card}:{})}:row));
     render();
    }catch{failCoachJob(job);}

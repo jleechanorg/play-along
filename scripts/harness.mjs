@@ -488,4 +488,26 @@ console.log('slice14 toast/child-story/chips/quieter-no-toy OK');
  assert.match(conv17.at(-1).text,/out of their mouth/,'slice17 mouth safety reply');
  console.log('slice17 heldout paraphrase/safety OK');
 }
-console.log('HARNESS PASS reset/story-variants/different/interest-update/share-link/quota/conversational/no-duplicate-interest/free-text-advance/remarkable/flexible/no-toy/slice12-different-whatnext-local/agreement/outcome-dedupe-progress/child-scroll-pulse/composer-css/quota0/toast/persist/dangerous-local/transport-refund/slice13-local-only-referral/slice14-toast-child-chips-quieter/slice15-simplify/slice16-clarity/slice17-heldout');
+{
+ // slice18 browser defects: composer clearance, copy, quieter, regression, preserved card, echo, synthetic bubble
+ assert.ok(html.includes('.suggested-wrap{margin-bottom:calc(var(--composer-height)'),'slice18 composer does not obscure chips');
+ assert.ok(html.includes('.choices,#outcome-prompt{scroll-margin-bottom:calc(var(--composer-height)'),'slice18 composer does not obscure outcomes');
+ assert.ok(!html.includes('soft feet together'),'slice18 garbled soft-feet copy gone');
+ assert.ok(html.indexOf('quiet|quieter|noisy')<html.indexOf('Stomping is big-body'),'slice18 quiet checked before stomps');
+ assert.ok(html.includes('stepped to an easier rung on purpose'),'slice18 progress regression explained');
+ assert.ok(html.includes('Earlier game: '),'slice18 earlier card preserved');
+ assert.ok(!html.includes("'. Child likes '"),'slice18 interest echo removed from outcome utterance');
+ const st18=seed();const u18=boot(st18,'?play=1&age=36&interest='+encodeURIComponent('dinosaurs,blocks,pretend soup'));
+ await new Promise(r=>setTimeout(r,10));
+ u18.outcomes().find(b=>b.dataset.result==='help').onclick({preventDefault(){}});
+ await new Promise(r=>setTimeout(r,20));
+ const conv18=JSON.parse(st18.get(KEY)).conversation;
+ assert.equal(conv18.filter(r=>r.role==='user').at(-1).text,'Did it with help','slice18 outcome bubble is plain label, not synthetic');
+ assert.ok(conv18.some(r=>r.cardSnapshot&&r.cardSnapshot.title),'slice18 card snapshot persisted');
+ u18.submit('Something quieter please, they are stomping loudly');
+ await new Promise(r=>setTimeout(r,20));
+ const conv18b=JSON.parse(st18.get(KEY)).conversation;
+ assert.doesNotMatch(conv18b.at(-1).text,/Big stomps/,'slice18 quieter has no big-stomps contradiction');
+ console.log('slice18 composer/copy/quieter/regression/preserved-card/echo/bubble OK');
+}
+console.log('HARNESS PASS reset/story-variants/different/interest-update/share-link/quota/conversational/no-duplicate-interest/free-text-advance/remarkable/flexible/no-toy/slice12-different-whatnext-local/agreement/outcome-dedupe-progress/child-scroll-pulse/composer-css/quota0/toast/persist/dangerous-local/transport-refund/slice13-local-only-referral/slice14-toast-child-chips-quieter/slice15-simplify/slice16-clarity/slice17-heldout/slice18-browser-defects');
