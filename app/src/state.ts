@@ -72,3 +72,37 @@ export function sessionProgress(turns: number): string {
   return turns <= 0 ? 'Session: first game ready. Play, then tap what happened — or type anything.'
     : `Session: ${turns} turn${turns === 1 ? '' : 's'} played · next game is ready below.`;
 }
+
+// Native persistence with fallback: an async backend (AsyncStorage on
+// iOS/Android, included in Expo Go) behind the sync KV interface the rest
+// of the app uses. Reads serve from an in-memory cache hydrated at launch;
+// writes update the cache immediately and write through async. Any backend
+// failure (unavailable, quota, private mode) degrades to memory-only for
+// the session instead of crashing or losing the current session.
+export interface AsyncKV {
+  getItem(k: string): Promise<string | null>;
+  setItem(k: string, v: string): Promise<void>;
+  removeItem(k: string): Promise<void>;
+}
+export interface ResilientStore extends KV {
+  hydrate(keys?: string[]): Promise<'backend' | 'memory'>;
+  readonly kind: () => 'backend' | 'memory';
+}
+export function createResilientStore(backend: AsyncKV | null): ResilientStore {
+  const cache = new Map<string, string>();
+  let degraded = backend == null;
+  const fire = (p: Promise<unknown>) => { p.catch(() => { degraded = true; }); };
+  return {
+    kind: () => degraded ? 'memory' : 'backend',
+    async hydrate(keys = [GUEST_KEY, SESSION_KEY]) {
+      if (!backend) return 'memory';
+      try {
+        for (const k of keys) { const v = await backend.getItem(k); if (typeof v === 'string') cache.set(k, v); }
+        return 'backend';
+      } catch { degraded = true; return 'memory'; }
+    },
+    getItem: k => cache.get(k) ?? null,
+    setItem: (k, v) => { cache.set(k, v); if (backend && !degraded) fire(backend.setItem(k, v)); },
+    removeItem: k => { cache.delete(k); if (backend && !degraded) fire(backend.removeItem(k)); },
+  };
+}
