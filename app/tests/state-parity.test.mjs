@@ -1,5 +1,5 @@
 import test from 'node:test'; import assert from 'node:assert';
-import { loadGuestId, validGuestId, loadSession, saveSession, sanitizeSession, boundConversation, enterChildMode, childTap, exitChildMode, sessionProgress, createResilientStore, parseShareLink, sharePlayLink } from '../src/state.ts';
+import { loadGuestId, validGuestId, loadSession, saveSession, sanitizeSession, boundConversation, enterChildMode, childTap, exitChildMode, sessionProgress, createResilientStore, parseShareLink, sharePlayLink, shareMessage, shareBaseUrl, LIVE_BASE_URL } from '../src/state.ts';
 import { createPlayAlongTransport, updateSession } from '../src/transport.ts';
 const mem=()=>{const m=new Map();return{getItem:k=>m.get(k)??null,setItem:(k,v)=>m.set(k,v),removeItem:k=>m.delete(k)}};
 test('guest id persists and validates',()=>{const s=mem();const a=loadGuestId(s,()=>'expo-abcdefghijklmnop');assert.ok(validGuestId(a));assert.equal(loadGuestId(s,()=>'expo-zzzzzzzzzzzzzzzz'),a);s.setItem('playalong:guest-id','bad!');assert.ok(validGuestId(loadGuestId(s,()=>'expo-abcdefghijklmnop')));});
@@ -46,4 +46,16 @@ test('share link parity: recipient age/interest applied, hostile params clamped'
   const link=sharePlayLink({ageMonths:18,track:'memory',rung:2,interest:'pretend soup'},'https://example.test/');
   assert.equal(link,'https://example.test/?play=1&age=18&interest=pretend%20soup');
   assert.equal(parseShareLink(link.slice(link.indexOf('?')),base).interest,'pretend soup'); // round-trip
+});
+
+test('share button: message carries a round-trip link; native shares live web round',()=>{
+  const sess={ageMonths:24,track:'social_pretend',rung:4,interest:'trains, balls'};
+  const web=shareMessage(sess,shareBaseUrl('web','https://example.test'));
+  assert.equal(web.url,'https://example.test/?play=1&age=24&interest=trains%2C%20balls');
+  assert.match(web.text,/24 months/); assert.match(web.text,/trains, balls/);
+  assert.equal(parseShareLink(web.url.slice(web.url.indexOf('?')),sess).interest,'trains, balls');
+  assert.equal(shareBaseUrl('ios'),LIVE_BASE_URL);
+  assert.equal(shareBaseUrl('android',''),LIVE_BASE_URL);
+  assert.equal(shareBaseUrl('web',''),LIVE_BASE_URL); // no origin: still a working link
+  assert.ok(shareMessage(sess,shareBaseUrl('ios')).url.startsWith(LIVE_BASE_URL+'?play=1'));
 });
