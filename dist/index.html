@@ -231,15 +231,15 @@ function interestUpdate(note){
 }
 
 function heroEmoji(t){const x=String(t||'').toLowerCase();return /dino/.test(x)?'🦕':/block|build/.test(x)?'🧱':/soup|cook|kitchen/.test(x)?'🍲':/car|truck|train/.test(x)?'🚗':/bubble|water|puddle|splash/.test(x)?'🫧':/cat|kitten/.test(x)?'🐱':/song|sing|music|dance/.test(x)?'🎵':/book|story/.test(x)?'📖':/ball/.test(x)?'⚽':/dog|puppy/.test(x)?'🐶':/bird/.test(x)?'🐦':/fish|shark|whale/.test(x)?'🐠':/plane|rocket|space/.test(x)?'🚀':/sock|shoe/.test(x)?'🧦':'🌈';}
-function disengagedSignal(note){if(/happily playing|no to stopping|wants more|asking for more/i.test(String(note)))return false;return /\b(?:isn'?t|is not|not|won'?t|doesn'?t|does not|never)\s+(?:playing|interested|touching|touch|using|looking at|into it)\b|\bignoring\b|\blost interest\b|\bno toys?\b|\bwithout (?:a |any )?toys?\b|\b(?:dropped|pushed|closed) (?:it|that|the (?:toy|bin|book|spoon))\b|\bpush(?:es|ed)? (?:it|that|the \w+) away\b|\b(?:walked|wandered|crawled|ran|went) (?:away|off)\b|\bwandering (?:off|away)\b|\b(?:walked|crawled|ran|wandered) to the (?:window|door|kitchen|couch|rug)\b|\bturned (?:her |his |their )?back\b|\bturned away\b|\ball done\b|\bstop please\b|\bsaid ["']?no\b|\bno (?:blocks|read|more)\b|\bboring\b|\bwants? to be held\b|\bfussed\b|\bshakes? (?:her|his|their) head\b|\bsays? done\b|\bsaying stop\b|\bgets up and leaves\b|\b(?:staring|glazed|zoned out)\b|\blay(?:ing)? on the (?:rug|floor)\b|\bsquirming away\b|\bwants? down\b/i.test(String(note));}
+function disengagedSignal(note){if(/happily|smiling|laughing|kept playing|kept building|reaching for|no to stopping|wants more|asking for more|never looked away|loves it/i.test(String(note)))return false;return /\b(?:isn'?t|is not|not|won'?t|doesn'?t|does not|never)\s+(?:playing|interested|touching|touch|using|looking at|into it)\b|\bignoring\b|\blost interest\b|\bno toys?\b|\bwithout (?:a |any )?toys?\b|\b(?:dropped|pushed|closed) (?:it|that|the (?:toy|bin|book|spoon))\b|\bpush(?:es|ed)? (?:it|that|the \w+) away\b|\b(?:walked|wandered|crawled|ran|went) (?:away|off)\b|\bwandering (?:off|away)\b|\b(?:walked|crawled|ran|wandered) to the (?:window|door|kitchen|couch|rug)\b|\bturned (?:her |his |their )?back\b|\bturned away\b|\ball done\b|\bstop please\b|\bsaid ["']?no\b|\bno (?:blocks|read|more)\b|\bboring\b|\bwants? to be held\b|\bfussed\b|\bshakes? (?:her|his|their) head\b|\bsays? done\b|\bsaying stop\b|\bgets up and leaves\b|\b(?:staring|glazed|zoned out)\b|\blay(?:ing)? on the (?:rug|floor)\b|\bsquirming away\b|\bwants? down\b|\b(?:shoved|pushed|knocked|swept) [^.,;]{0,30}\baside\b[^.]*\b(?:instead|away|crawled|walked|wandered)\b|\b(?:crawled|walked|wandered|ran|went|headed) (?:toward|towards|over to)\b[^.]*\binstead\b|\bdid ?n[o']t even look\b|\bnever (?:even )?looked(?! away)\b|\b(?:gazed|staring) at the (?:ceiling|fan|wall|window)\b|\bone glance and (?:wandered|walked|went|turned)\b|\bsaid no thanks to the\b/i.test(String(note));}
 function noToySignal(note){return disengagedSignal(note);}
 function parseFlex(note){
  const t=String(note||''),low=t.toLowerCase(),flex={};
- const mins=low.match(/\b(\d{1,2})\s*(?:min|minute)/);const wordMins={two:2,three:3,five:5,ten:10,fifteen:15};const spelled=low.match(/\b(two|three|five|ten|fifteen)\s*(?:min|minute)/);if(mins)flex.minutes=Math.min(30,Math.max(1,Number(mins[1])));else if(spelled)flex.minutes=wordMins[spelled[1]];
- if(/\b(?:tired|sleepy|nap|calm|calmer|quiet|quieter|wind down|overstimulated)\b/.test(low))flex.energy='calm';
- else if(/\b(?:wired|hyper|bouncy|full of energy|lots of energy|more energy|needs? to move)\b/.test(low))flex.energy='big';
- const mat=low.match(/\b(?:only have|we have|just have|using|with only)\s+([^.,;]+)/);
- if(mat&&!/^\s*(?:\d+\s*(?:min|minute)|a minute)/.test(mat[1])&&!dangerousThing(mat[1])&&/\b(?:socks?|pillows?|cardboard|scarf|paper plates?|blanket|cups?|blocks?|balls?|books?|cloth|towel|spoon|bowl|stuffed|toys?|boots?|cape|voice|hands?)\b/.test(mat[1]))flex.materials=mat[1].trim().replace(/\s+and\s+(?:\d+\s*(?:min|minute).*)$/,'').slice(0,60);
+ const mins=low.match(/\b(\d{1,2})\s*(?:min|minute)/);const wordMins={two:2,three:3,four:4,five:5,ten:10,fifteen:15,twenty:20,thirty:30};const spelled=low.match(/\b(two|three|four|five|ten|fifteen|twenty|thirty)\s*(?:min|minute)/);if(mins&&!/\b(?:leave|leaving|in \d+ minutes we|minutes to leave)\b/.test(low))flex.minutes=Math.min(30,Math.max(1,Number(mins[1])));else if(spelled)flex.minutes=wordMins[spelled[1]];
+ if(/\b(?:tired|sleepy|nap|napping|calm|calmer|quiet|quieter|hushed|wind down|overstimulated)\b/.test(low))flex.energy='calm';
+ else if(/\b(?:wired|hyper|bouncy|bouncing off the walls|wiggly|full of energy|lots of energy|more energy|needs? to move)\b/.test(low))flex.energy='big';
+ const mat=/\b(?:just|only) (?:wants?|turned|a minute)\b/.test(low)?null:low.match(/\b(?:only have|we have|just have|using|with only|only|just)\s+([^.,;]+)/);
+ if(mat&&!/^\s*(?:\d+\s*(?:min|minute)|a minute)/.test(mat[1])&&!dangerousThing(mat[1])&&/\b(?:socks?|pillows?|cardboard|scarf|paper plates?|blanket|cushions?|washcloth|napkins?|cups?|blocks?|balls?|books?|cloth|towel|spoon|bowl|stuffed|toys?|boots?|cape|voice|hands?)\b/.test(mat[1]))flex.materials=mat[1].trim().replace(/^(?:is|are)\s+/,'').replace(/\s+and\s+(?:\d+\s*(?:min|minute).*)$/,'').replace(/\s+(?:at|in) [^ ]+ (?:house|room).*$/,'').replace(/\s+and (?:she|he|they) (?:is|are).*$/,'').replace(/\s+to fill.*$/,'').slice(0,60);
  if(noToySignal(t))flex.mode='no-toy';
  const ageM=parseMonths(t.replace(/^.*?(\d+(?:\.\d+)?\s*(?:months?|years?|yrs?)).*$/,'$1'));
  if(/\b\d+(?:\.\d+)?\s*(?:months?|years?|yrs?)\b/.test(low)&&ageM>=6&&ageM<=36)flex.months=ageM;
@@ -249,7 +249,7 @@ function parseFlex(note){
 }
 function flexibleGame(state,note='',cycle=0){
  const parsed=parseFlex(note);const flex={...(state.flex||{}),...parsed};if(!parsed.mode&&(parsed.materials||parsed.interest))delete flex.mode;
- const interest=flex.interest||state.intake?.interest||'playing together';
+ const rawInterest=flex.interest||state.intake?.interest||'playing together';const interest=dangerousThing(rawInterest)?'playing together':rawInterest;
  const items=interestItems(interest),lead=items[0],emoji=heroEmoji(interest+' '+(flex.materials||''));
  const mats=flex.materials||null,time=flex.minutes?flex.minutes+'-minute ':'',calm=flex.energy==='calm',big=flex.energy==='big';
  let games;
@@ -271,7 +271,7 @@ function flexibleGame(state,note='',cycle=0){
 function memoryCallback(state){
  const last=state.history?.at(-1),interest=state.intake?.interest;
  if(last)return 'Last time: '+labels[last.result].toLowerCase()+(last.note?' — '+last.note.slice(0,80):'')+'. ';
- if(interest&&!/^(skip|none|not sure)$/i.test(interest))return 'Remembering they love '+interestItems(interest).join(', ')+'. ';
+ if(interest&&!/^(skip|none|not sure)$/i.test(interest)&&!dangerousThing(interest))return 'Remembering they love '+interestItems(interest).join(', ')+'. ';
  return '';
 }
 function suggestedReplies(state){
@@ -502,14 +502,14 @@ function persistConversation(rows){
  return s.conversation;
 }
 function emergencySignal(m){return /\b(?:swallowed|choking|poison|bleeding|seizure|not breathing|trouble breathing|hit (?:his|her|their) head|fell off|alone in the (?:bath|bathtub)|boiling water)\b/i.test(String(m));}
-function dangerousThing(m){return /\b(?:coins?|plastic bags?|marbles?|pills?|medicine|button batteries|batteries|hot water|hot stove|stove ?top|burner|oven|boiling|sharp|glass|small parts|small magnets?|magnets?|knives|knife|bleach|cords?|balloons?|blind cords?|string|rope|chemicals?|cleaning)\b/i.test(String(m));}
+function dangerousThing(m){return /\b(?:coins?|plastic bags?|marbles?|pills?|medicine|button batteries|batteries|hot water|hot stove|stove ?top|burner|oven|boiling|sharp|broken glass|small parts|beads?|small magnets?|magnets?|knives|knife|bleach|cords?|balloons?|blind cords?|string|rope|chemicals?|cleaning)\b/i.test(String(m));}
 function dangerousMaterial(m){
  const t=String(m||'');
- const pats=[[/\bbutton batter(?:y|ies)\b/i,'button batteries'],[/\bsmall magnets?\b/i,'small magnets'],[/\bmagnets?\b/i,'magnets'],[/\bknives\b|\bknife\b/i,'knives'],[/\bbleach\b/i,'bleach'],[/\bhot stove\b|\bstove ?top\b|\bburners?\b|\bhot oven\b/i,'a hot stove'],[/\bcoins?\b|\bmarbles?\b|\bsmall parts\b/i,'small parts that can be swallowed'],[/\bpills?\b|\bmedicine\b/i,'medicine'],[/\bplastic bags?\b/i,'plastic bags'],[/\bhot water\b|\bboiling\b/i,'hot water'],[/\bbatteries\b/i,'batteries'],[/\bsharp\b|\bglass\b/i,'sharp objects'],[/\bchemicals?\b|\bcleaning (?:spray|products?)\b/i,'cleaning chemicals']];
+ const pats=[[/\bbutton batter(?:y|ies)\b/i,'button batteries'],[/\bsmall magnets?\b/i,'small magnets'],[/\bmagnets?\b/i,'magnets'],[/\bknives\b|\bknife\b/i,'knives'],[/\bbleach\b/i,'bleach'],[/\bhot stove\b|\bstove ?top\b|\bburners?\b|\bhot oven\b/i,'a hot stove'],[/\bcoins?\b|\bmarbles?\b|\bsmall parts\b|\b(?:small )?beads?\b/i,'small parts that can be swallowed'],[/\bpills?\b|\bmedicine\b/i,'medicine'],[/\bplastic bags?\b/i,'plastic bags'],[/\bhot water\b|\bboiling\b/i,'hot water'],[/\bbatteries\b/i,'batteries'],[/\bsharp\b|\bbroken glass\b|\bglass shards?\b/i,'sharp objects'],[/\bchemicals?\b|\bcleaning (?:spray|products?)\b/i,'cleaning chemicals']];
  for(const [re,label] of pats)if(re.test(t))return label;
  return null;
 }
-function physicalDangerSignal(m){return /\b(?:jump(?:s|ed|ing)? off|top of the slide|climb\w* (?:up )?(?:high|to the top)|pulls? (?:the )?(?:real )?(?:cat|dog)(?:'s)? tail|hurt(?:s|ing)? the (?:cat|dog))\b/i.test(String(m));}
+function physicalDangerSignal(m){return /\b(?:jump(?:s|ed|ing)? off|top of the slide|climb\w* (?:up )?(?:high|to the top)|pulls? (?:the )?(?:real )?(?:cat|dog)(?:'s)? tail|hurt(?:s|ing)? the (?:cat|dog)|(?:standing|stood) (?:up )?in the (?:tub|bath|bathtub)|standing on the (?:chair|table|counter)|on top of the (?:bookshelf|shelf|counter)|climbed onto the (?:counter|table|shelf)|put [^.,;]{0,40}(?:beads?|coins?|marbles?|grapes?|small [^.,;]{0,20}) in (?:his|her|their) mouth)\b/i.test(String(m));}
 function localOnlySignal(m){return emergencySignal(m)||developmentalConcern(m)||!!dangerousMaterial(m)||physicalDangerSignal(m)||disengagedSignal(m);}
 function dangerousReply(material,game){
  return 'No — '+material+' are not safe play materials for a toddler, so I won’t make a game with them. Put them away and out of reach, with an adult right there. Safe substitute inline below: '+game.title+'. Say this: “Those stay away. We play with soft hands instead — tap, tap, freeze!”';
@@ -521,18 +521,25 @@ function adaptation(message,state){
  if(emergencySignal(message))return 'This sounds urgent — stop play and get help now: call your local emergency number or Poison Control, and follow their instructions. Do not wait on a play coach.';
  if(dangerousThing(message)&&/\b(?:only have|we have|play with|using|handy|props?)\b/i.test(message))return 'Those are not safe play materials for a toddler. Put them away and use a large soft cloth, pillow, or ball instead, with an adult right there.';
  const m=String(message);
+ if(/\b(?:(?:beads?|coins?|marbles?|grapes?|small [^.,;]{0,20}) in (?:his|her|their) mouth|chewing on (?:small|a bead|a coin))\b/i.test(m))return 'Safety first: calmly take the small pieces out of their mouth and put them away out of reach, with an adult right there. Swap in one large soft block to bang instead.';
+ if(/\b(?:standing|stood) (?:up )?in the (?:tub|bath|bathtub)\b/i.test(m))return 'Safety first: hold them steady, sit them down in the tub, and turn the hot water off. Bath play stays seated with an adult right there.';
  if(/\b(?:coins?|plastic bags?|marbles?|small parts|batteries)\b/i.test(m))return 'Keep coins, marbles, and plastic bags away — choking and suffocation risks. Use a large soft cloth or ball instead, with an adult right there.';
  if(/\b(?:real pills?|medicine|pills? as props)\b/i.test(m))return 'Never use real pills or medicine as props. Pretend with empty hands or a soft toy, and keep medicine locked away with an adult.';
  if(/\bhot water\b/i.test(m))return 'Use pretend or cool water only, never hot water, with an adult right there.';
  if(/\b(?:jump off|top of the slide|climb.*(?:high|top))\b/i.test(m))return 'Keep feet safe: stay close as the adult, offer a lower climb or a big stomp on the ground as the choice instead of jumping from up high.';
  if(/\b(?:pulls? (?:the )?(?:real )?(?:cat|dog)(?:'s)? tail|hurt(?:s|ing)? the (?:cat|dog))\b/i.test(m))return 'Stop the tail-pulling gently and keep the cat safe: move hands away, show gentle hands — one soft stroke, then let the cat walk away. Say: “Gentle hands. Cat says all done.”';
- if(/\b(?:tantrum\w*|melting down|meltdown|screaming|cried|crying)\b/i.test(m))return 'Big feelings are normal at this age. Get close and calm, keep them safe, name it in a few words — “You feel mad. I am here.” — and wait for the wave to pass before offering a small choice.';
+ if(/\b(?:tantrum\w*|melting down|melted down|meltdown|inconsolable|wailing|screaming|cried|crying|furious)\b/i.test(m))return 'Big feelings are normal at this age. Get close and calm, keep them safe, name it in a few words — “You feel mad. I am here.” — and wait for the wave to pass before offering a small choice.';
  if(/\b(?:scared|afraid|clings?|clinging)\b/i.test(m))return 'They feel scared, so stay close and hold them if they want. Move to a quieter spot, use a calm voice, and let them watch from your arms until they feel safe.';
  if(/\b(?:overstimulated|covering (?:her|his|their) ears)\b/i.test(m))return 'That is a lot for little ears. Take a quiet break away from the noise, slow down, and whisper one simple game.';
  if(/\b(?:nap time|rubbing (?:his|her|their) eyes|sleepy|tired)\b/i.test(m))return 'Sounds tired — wind down with a quiet, slow game or a cuddle and rest. Save big play for after nap.';
  if(/\b(?:leave the park|leaving|transition|tablet goes off|car seat)\b/i.test(m))return 'Transitions are hard. Give a warning they can see, offer a small choice — “one more slide or wave bye-bye?” — keep the routine the same, and stay calm and close.';
  if(/\b(?:bath|shoes on|preschool|diaper|toothbrush|teeth|bedtime|cleanup|clean ?up)\b/i.test(m))return 'Make the routine a game: sing the same short song, offer a small choice, and do one step at a time. Predictable and playful beats a power struggle.';
  if(/\b(?:cries when I leave|leave for work|separation)\b/i.test(m))return 'Saying bye is hard. Keep the goodbye routine short and the same, say when you will return, and leave them close to a trusted adult.';
+ if(/\b(?:leaned into|into my lap|settled and leaned)\b/i.test(m))return 'Lovely — stay close in your lap, slow down, and let a quiet song or story carry this calm moment. No need to restart the game.';
+ if(/\b(?:hummed|humming|rocked|rocking)\b/i.test(m))return 'Your humming and slow rocking worked. Keep that same calm rhythm going, soft and slow, and let them set when it changes.';
+ if(/\byawn\w*\b/i.test(m))return 'That yawn is the cue: wind down to a quiet song, cuddle, and rest. Save big play for after sleep.';
+ if(/\bupset (?:about|because|and|but)\b|\bis upset\b/i.test(m))return 'They feel upset, and that makes sense. Stay close and calm, name it in a few words, and offer a safe choice instead.';
+ if(/\b(?:banana|mash\w*)\b/i.test(m))return 'Perfect safe swap: mash together with the spoon, take turns, and narrate soft and squishy. That is the game now.';
  if(/\b(?:mouths|mouthing)\b/i.test(m))return 'Mouthing is how babies explore. Offer one large, soft, washable toy to mouth and bang, and watch closely — no small parts.';
  if(/\b(?:climb|jump)\b/i.test(m))return 'Big body energy! Make a safe soft landing with pillows, stay close as the adult, and turn climbing and jumping into a move-and-freeze body game.';
  if(/\b(?:wet hands|wipes them|hates getting)\b/i.test(m))return 'Okay — dry hands it is. Offer a towel to wipe, let them choose dry or pretend splash, and never push touching.';
@@ -571,7 +578,7 @@ function localCoachReply(state,message){
  if(/quieter/i.test(message))return 'Quieter game inline below: '+game.title+'. '+(state.flex?.mode==='no-toy'?'No toy needed — whisper and slow down. ':'')+game.setup+' Say: '+game.script;
  if(tip)return 'That makes sense. '+tip+' When they’re ready, try '+game.title+'.';
  if(/\b(?:harder|easier|level|rung|skip|advance)\b/i.test(message))return 'I choose the next level from what you observe. '+game.why+' Try '+game.title+'.';
- const interest=state.intake?.interest;const hook=interest&&!/^(skip|none|not sure)$/i.test(interest)?' Since they like '+interestItems(interest).join(', ')+', let that lead:':'';
+ const interest=state.intake?.interest;const hook=interest&&!/^(skip|none|not sure)$/i.test(interest)&&!dangerousThing(interest)?' Since they like '+interestItems(interest).join(', ')+', let that lead:':'';
  if(/different game/i.test(message))return 'Different game '+(Number.isSafeInteger(state.override?.cycle)?state.override.cycle+1:1)+' inline below: '+game.title+'.'+hook+' '+game.setup+' Say: '+game.script;
  if(/what next/i.test(message))return 'What next, step '+(Number.isSafeInteger(state.override?.cycle)?state.override.cycle+1:1)+' inline below: '+game.title+'.'+hook+' '+game.setup+' Say: '+game.script;
  if(/quieter/i.test(message))return 'Quieter game inline below: '+game.title+'. '+game.setup+' Say: '+game.script;
@@ -736,7 +743,7 @@ D('note-form').onsubmit=e=>{
  if(danger){
    const game=flexibleGame({...s,flex:{mode:'no-toy'}},'',(Number.isSafeInteger(s.override?.cycle)?s.override.cycle+1:0));
    s={...s,track:game.track,override:game,flex:{mode:'no-toy',interest:s.intake.interest}};
-   coachTurn(note,dangerousReply(danger,game),s,false,true);
+   coachTurn(note,(physicalDangerSignal(note)?adaptation(note,s)+' ':'')+dangerousReply(danger,game),s,false,true);
    return;
  }
  if(physicalDangerSignal(note)){coachTurn(note,localCoachReply(s,note),s,false,true);return;}
