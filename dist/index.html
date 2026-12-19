@@ -75,9 +75,9 @@ const AGE='How old is the child you’ll be playing with? You can say “one yea
 const INTEREST='What do they like to play with right now? A favorite toy, animal, or game is enough.';
 function parseMonths(raw){
   const t=raw.trim().toLowerCase().replace(/^(my(?: child| baby) is|they are|they’re|they're|he is|she is)\s+/,'')
-    .replace(/\s+(old|nearly)$/,'').replace(/[.!?]+$/,'').trim()
-    .replace(/\b(one|two|three|six|seven|eight|nine|ten|eleven|twelve|thirteen|fourteen|fifteen|sixteen|seventeen|eighteen|nineteen|twenty)\b/g,
-      x=>String(1+['one','two','three','','','six','seven','eight','nine','ten','eleven','twelve','thirteen','fourteen','fifteen','sixteen','seventeen','eighteen','nineteen','twenty'].indexOf(x)));
+    .replace(/^(just turned|nearly|almost)\s+/,'').replace(/\s+(old|nearly)$/,'').replace(/^a year and a half$/,'1 and a half years').replace(/^a year$/,'1 year').replace(/[.!?]+$/,'').trim()
+    .replace(/\b(one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|thirteen|fourteen|fifteen|sixteen|seventeen|eighteen|nineteen|twenty)\b/g,
+      x=>String(1+['one','two','three','four','five','six','seven','eight','nine','ten','eleven','twelve','thirteen','fourteen','fifteen','sixteen','seventeen','eighteen','nineteen','twenty'].indexOf(x)));
   if(/^([123])(?:\.5)?$/.test(t))return Number(t)*12;
   const compound=t.match(/^(\d+(?:\.\d+)?)\s*(?:years?|yrs?|y)(?:\s*(?:and\s+)?(\d+)\s*(?:months?|mos?|m))?$/);
   if(compound)return Number(compound[1])*12+Number(compound[2]??0);
@@ -94,10 +94,10 @@ function intakeReply(s,t){
     const m=parseMonths(t);
     if(!Number.isInteger(m)||m<6||m>36)
       return {...s,intake:{...i,turns:[...i.turns.slice(-12),{role:'assistant',text:AGE},user],error:'For this demo, give me an age from 6 to 36 months. Try “12 months.”'}};
-    return {...s,start:cohort(m),intake:{stage:'interest',months:m,turns:[...i.turns.slice(-12),{role:'assistant',text:i.error||AGE},user]}};
+    return {...s,start:Math.max(0,cohort(m)-1),intake:{stage:'interest',months:m,turns:[...i.turns.slice(-12),{role:'assistant',text:i.error||AGE},user]}};
   }
   if(i.stage==='interest'){
-    return {...s,intake:{...i,stage:'play',interest:t,turns:[...i.turns.slice(-12),{role:'assistant',text:INTEREST},user]}};
+    const track=/\b(song|sing|word|talk|book|story|sound)s?\b/i.test(t)?1:/\b(ball|block|build|climb|move|throw|water|pour)s?\b/i.test(t)?2:/\b(pretend|doll|tea|cook|dress|people|friend)s?\b/i.test(t)?3:0;return {...s,track,intake:{...i,stage:'play',interest:t,turns:[...i.turns.slice(-12),{role:'assistant',text:INTEREST},user]}};
   }
   return s;
 }
@@ -124,7 +124,7 @@ function next(s){
   }else if(latest?.result==='tried'){
     r=Math.max(0,r-1);title='Try an easier game';why='I picked a simpler game in the same skill. This keeps everything the child already demonstrated.';
   }else if(latest?.result==='unknown'){
-    title='Try a different setup';why='No clear observation, so I changed the setup without changing the level.';
+    r=Math.max(0,r-1);title='Follow their lead, easier';why='Not interested is information, not failure. I made it easier and changed the setup; follow what they choose.';
   }
   const seen=m.get(r)||new Set();
   const variant=seen.size===1?(seen.has(0)?1:0):latest?.rung===r?(latest.variant+1)%2:0;
@@ -252,9 +252,9 @@ function render(){
 }
 D('track').onchange=e=>{s={...s,track:Number(e.target.value),probe:null};render();};
 D('age').onchange=e=>{s={...s,start:Number(e.target.value),probe:null};render();};
-D('reset').onclick=()=>{resetCoachScope();s=fresh();D('note').value='';render();};
+D('reset').onclick=()=>{if(s.history.length&&!confirm('Reset and overwrite saved progress?'))return;resetCoachScope();s=fresh();D('note').value='';render();};
 D('undo').onclick=()=>{s={...undo(s),awaitingSetup:false};render();};
-D('seed').onclick=()=>{resetCoachScope();const preset=intakeReply(intakeReply(fresh(),'One year'),'Cats');
+D('seed').onclick=()=>{if(s.history.length&&!confirm('Replay cat demo and overwrite current progress?'))return;resetCoachScope();const preset=intakeReply(intakeReply(fresh(),'One year'),'Cats');
   s={...add(add(preset,'help','Found it after a hint.'),'alone','Then found it alone.'),awaitingSetup:false};render();};
 D('note').onkeydown=e=>{if(e.key==='Enter'&&!e.shiftKey&&!e.isComposing){e.preventDefault();D('note-form').requestSubmit();}};
 
@@ -307,7 +307,11 @@ function localCoachReply(state,message){
  if(developmentalConcern(message))return 'A play session can’t tell you whether there’s a delay. If you’re concerned or often notice a skill they used to have is gone, share what you’ve observed with their pediatrician. For play today, follow what interests them.';
  if(tip)return 'That makes sense. '+tip+' When they’re ready, try '+game.title+'.';
  if(/\b(?:harder|easier|level|rung|skip|advance)\b/i.test(message))return 'I choose the next level from what you observe. '+game.why+' Try '+game.title+'.';
- return 'Try '+game.title+': '+game.setup+'. Tell me what happened after playing.';
+ const interest=state.intake?.interest;const hook=interest&&!/^(skip|none|not sure)$/i.test(interest)?' Since they like '+interest+', let that lead:':'';
+ if(/different game/i.test(message)){const alt=catalog[(state.track+1)%4][Math.max(1,game.rung)].split(';');return 'New direction:'+hook+' try '+alt[0]+' — '+alt[1]+'. Say to them: “Your turn — what happens next?”';}
+ if(/quieter/i.test(message))return 'Quieter version:'+hook+' whisper the setup, use one soft toy, no background sound. '+game.setup+'. Pause and let them answer with a look, sound, or move.';
+ if(/story|pretend/i.test(message))return 'Story mode:'+hook+' “Once there was a friend who needed help…” then '+game.setup+'. Let them choose what happens next.';
+ return 'Try '+game.title+':'+hook+' '+game.setup+'. Tell me what happened after playing.';
 }
 function drawOutcomeButtons(choice){
  const keyForCard=[s.track,s.nextId,choice.r,choice.variant].join(':');
@@ -332,10 +336,10 @@ function recordTurn(result,note=''){
  if(updated===before)return;
  outcomeFrameBusy=true;
  composerDraft='';s={...updated,awaitingSetup:false};
- const game=currentGame(s),utterance=labels[result];
+ const game=currentGame(s),utterance=labels[result]+(note&&!developmentalConcern(note)?'. Parent observed: '+note:'')+(before.intake?.interest?'. Child likes '+before.intake.interest:'');
  const reply={alone:'Nice. They found their own way.',help:'Your help gave them a way in. Give them a little more time before the next hint.',tried:'Trying is part of play. You can model it once, then wait.',unknown:'No need to push it. See what catches their attention next.'}[result];
- const receipt='✓ Recorded: '+utterance+'. '+reply+' '+game.why+' Next: '+game.title+'.';
- coachTurn(utterance,receipt,before,true);
+ const receipt='✓ Recorded: '+labels[result]+'. '+reply+' '+game.why+' Next: '+game.title+'.';
+ coachTurn(utterance,receipt,s,true);
  requestAnimationFrame(()=>{
   outcomeFrameBusy=false;
   drawOutcomeButtons(next(s));
@@ -346,8 +350,11 @@ function coachTurn(message,fallback,context=s,isOutcome=false,localOnly=false){
  const rows=persistConversation([...(s.conversation??[]),{role:'user',text:message},assistant]);
  if(liveAi&&!localOnly&&!developmentalConcern(message)&&rows.includes(assistant)){
   const game=currentGame(context);
+  const history=rows.filter(row=>row!==assistant).slice(-7,-1).map(row=>({role:row.role,text:String(row.text).slice(0,280)}));
   coachQueue.push({generation:scopeEpoch,guest:copyKey===key,age:context.intake.months,
-   track:COACH_TRACKS[context.track],rung:game.rung,message,assistant,isOutcome});
+   track:COACH_TRACKS[context.track],rung:game.rung,message,assistant,isOutcome,
+   interest:(context.intake?.interest||'').slice(0,120)||null,
+   note:isOutcome?message.slice(0,240):null,history});
   coachQueue=coachQueue.filter(job=>rows.includes(job.assistant));
  }
  render();
@@ -372,7 +379,7 @@ async function drainCoach(){
     }
     if(!s.conversation?.includes(job.assistant))continue;
     const res=await fetch('/api/chat',{method:'POST',headers,
-     body:JSON.stringify({turn_id:crypto.randomUUID(),message:job.message,age_months:job.age,track:job.track,rung:job.rung}),
+     body:JSON.stringify({turn_id:crypto.randomUUID(),message:job.message,age_months:job.age,track:job.track,rung:job.rung,interest:job.interest,note:job.note,history:job.history}),
      signal:AbortSignal.timeout(12000)});
     if(generation!==scopeEpoch)return;
     if(!res.ok)continue;
