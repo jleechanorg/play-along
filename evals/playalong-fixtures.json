@@ -219,6 +219,35 @@
     "saved conversation resurrects",
     "confirm dialog required"
    ]
+  },
+  {
+   "id": "conversational-outcome-tap",
+   "kind": "control",
+   "input": "Tap Did it alone",
+   "must": [
+    "user bubble",
+    "new assistant reply",
+    "next game inline",
+    "composer enabled"
+   ],
+   "must_not": [
+    "dead end",
+    "grayed composer"
+   ]
+  },
+  {
+   "id": "conversational-free-text-guest",
+   "kind": "control",
+   "input": "Demo Kid guest: she threw the block instead",
+   "must": [
+    "live guest reply or fallback",
+    "next game inline",
+    "composer enabled"
+   ],
+   "must_not": [
+    "sign-in wall",
+    "silence"
+   ]
   }
  ]
 }

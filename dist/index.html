@@ -25,6 +25,10 @@ button.primary{background:#503771;color:#fff;border-color:#503771}button.primary
 #ai-history #game-card{display:block;margin:8px 0 0}#ai-history #game-card>.avatar{display:none}
 #ai-history .coach-variation{color:#533b63;font-size:.92rem;margin-top:8px}
 @media(max-width:435px){#ai-history .assistant{gap:7px}#ai-history .assistant .avatar{width:27px;height:27px}.composer{position:static;bottom:auto}}
+/* Conversational chat G7: desktop 1280 / mobile 390, composer always reachable */
+.chat{width:min(760px,100%)}#game-area{min-width:0}.composer{position:sticky;bottom:10px}.composer-row{min-width:0}.composer textarea{min-width:0;flex:1}.composer button{min-width:72px}
+#ai-history .assistant .reply{max-width:100%}#game-card{max-width:100%}.coach-quick button{flex:0 1 auto}
+@media(max-width:435px){main{padding:14px 12px 28px}.choices{grid-template-columns:1fr 1fr}.composer{bottom:6px;padding:10px}.composer button{min-width:64px;padding:10px}.intake-log li{max-width:94%}.child-taps{grid-template-columns:1fr 1fr}}
 </style>
 <main>
 <header><strong class="brand">PlayAlong</strong><span class="tag">Fictional demo</span></header>
@@ -98,7 +102,7 @@ function intakeReply(s,t){
     return {...s,start:Math.max(0,cohort(m)-2),intake:{stage:'interest',months:m,turns:[...i.turns.slice(-12),{role:'assistant',text:i.error||AGE},user]}};
   }
   if(i.stage==='interest'){
-    const track=/\b(song|sing|word|talk|book|story|sound)s?\b/i.test(t)?1:/\b(ball|block|build|climb|move|throw|water|pour)s?\b/i.test(t)?2:/\b(pretend|doll|tea|cook|dress|people|friend)s?\b/i.test(t)?3:0;return {...s,track,override:interestGame(t,s.start,track),intake:{...i,stage:'play',interest:t,turns:[...i.turns.slice(-12),{role:'assistant',text:INTEREST},user]}};
+    const track=/\b(song|sing|word|talk|book|story|sound)s?\b/i.test(t)?1:/\b(ball|block|build|climb|move|throw|water|pour)s?\b/i.test(t)?2:/\b(pretend|doll|tea|cook|dress|people|friend)s?\b/i.test(t)?3:0;const game=interestGame(t,s.start,track);return {...s,track,override:game,conversation:[...(s.conversation??[]),{role:'user',text:t},{role:'assistant',text:'Lovely — let’s start with '+interestItems(t).join(', ')+'. Here’s your first game.'}],intake:{...i,stage:'play',interest:t,turns:[...i.turns.slice(-12),{role:'assistant',text:INTEREST},user]}};
   }
   return s;
 }
@@ -302,7 +306,7 @@ function render(){
     thread.append(li);
   }
   if(playing&&lastAssistant&&!childMode)lastAssistant.append(currentCard);
-  D('add-note').disabled=false;D('coach-typing').hidden=!aiPending;
+  D('add-note').disabled=false;D('note').disabled=false;D('coach-typing').hidden=!aiPending;
   D('age').value=Number.isInteger(i.months)?Math.min(5,cohort(i.months)):s.start;D('track').value=c.track??s.track;
   D('step').textContent=trail[0]+' · Rung '+(c.r+1)+' of 6 · Game '+(c.variant+1)+' of 2';
   D('activity').textContent=parts[0];D('prompt').textContent=parts[c.variant+1]+'.';const lastParent=conversation(s).filter(row=>row.role==='user').at(-1)?.text??'';const tip=adaptation(lastParent);if(tip)D('prompt').textContent=tip+' '+D('prompt').textContent;
@@ -421,7 +425,7 @@ function drawOutcomeButtons(choice){
    prior.replaceWith(button);
   }
  }
- for(const b of document.querySelectorAll('[data-result]'))b.disabled=outcomeFrameBusy||s.nextId>=Number.MAX_SAFE_INTEGER;
+ for(const b of document.querySelectorAll('[data-result]'))b.disabled=s.nextId>=Number.MAX_SAFE_INTEGER;
 }
 function recordTurn(result,note=''){
  if(outcomeFrameBusy)return;
@@ -441,11 +445,11 @@ function recordTurn(result,note=''){
 const GUEST_QUOTA_KEY='playalong-guest-quota-id';
 function guestQuotaId(){try{let id=localStorage.getItem(GUEST_QUOTA_KEY);if(!/^[A-Za-z0-9_-]{16,64}$/.test(id||'')){id=crypto.randomUUID();localStorage.setItem(GUEST_QUOTA_KEY,id);}return id;}catch{return 'shared-demo-browser';}}
 function showQuota(quota){if(!Number.isSafeInteger(quota?.remaining)||!Number.isSafeInteger(quota?.limit))return false;const scope=quota.scope==='account'?'for your account':'for this browser';D('quota-status').textContent='Live coach turns left today '+scope+': '+quota.remaining+' of '+quota.limit+(quota.scope==='account'?'.':' (fair-share demo pool).')+' Suggested games always work.';return true;}
-async function loadCapabilities(attempt=0){try{const r=await fetch('/api/capabilities',{headers:{'X-PlayAlong-Guest-Id':guestQuotaId()},signal:AbortSignal.timeout(3000)});const c=r.ok?await r.json():null;if(c?.service==='playalong-rust'){showQuota(c.quota);if(c.live_ai===true&&!liveAi){liveAi=true;render();}return true;}}catch{}if(attempt<1){await new Promise(resolve=>setTimeout(resolve,800));return loadCapabilities(attempt+1);}D('quota-status').textContent='Live coach turns: could not check yet — suggested games always work.';return false;}
+async function loadCapabilities(attempt=0){try{const r=await fetch('/api/capabilities',{headers:{'X-PlayAlong-Guest-Id':guestQuotaId()},signal:AbortSignal.timeout(3000)});const c=r.ok?await r.json():null;if(c?.service==='playalong-rust'){showQuota(c.quota);if((c.live_ai===true||c.live_ai_guest===true)&&!liveAi){liveAi=true;render();}return true;}}catch{}if(attempt<1){await new Promise(resolve=>setTimeout(resolve,800));return loadCapabilities(attempt+1);}D('quota-status').textContent='Live coach turns: could not check yet — suggested games always work.';return false;}
 function coachTurn(message,fallback,context=s,isOutcome=false,localOnly=false){
  const assistant={role:'assistant',text:fallback};
  const rows=persistConversation([...(s.conversation??[]),{role:'user',text:message},assistant]);
- if(liveAi&&!localOnly&&!developmentalConcern(message)&&rows.includes(assistant)){
+ if(!localOnly&&!developmentalConcern(message)&&rows.includes(assistant)){
   const game=currentGame(context);
   const history=rows.filter(row=>row!==assistant).slice(-7,-1).map(row=>({role:row.role,text:String(row.text).slice(0,280)}));
   coachQueue.push({generation:scopeEpoch,guest:copyKey===key,age:context.intake.months,
@@ -454,7 +458,7 @@ function coachTurn(message,fallback,context=s,isOutcome=false,localOnly=false){
    note:isOutcome?message.slice(0,240):null,history});
   coachQueue=coachQueue.filter(job=>rows.includes(job.assistant));
  }
- render();
+ aiPending=coachQueue.length>0;render();
  void drainCoach();
 }
 async function drainCoach(){
@@ -507,7 +511,7 @@ for(const button of document.querySelectorAll('[data-coach-quick]'))button.oncli
  const prompt=button.dataset.coachQuick;if(s.intake?.stage!=='play')return;
  if(/different/i.test(prompt))s={...s,override:overrideGame(s,'different')};
  else if(/quieter/i.test(prompt))s={...s,override:overrideGame(s,'quieter')};
- coachTurn(prompt,localCoachReply(s,prompt),s,false,/different|quieter/i.test(prompt));
+ coachTurn(prompt,localCoachReply(s,prompt),s,false,false);
 };
 D('note').oninput=()=>{composerDraft=D('note').value.slice(0,240);};
 D('note-form').onsubmit=e=>{
@@ -524,11 +528,11 @@ D('note-form').onsubmit=e=>{
  if(updatedInterest){
   const game=interestGame(updatedInterest,s.start,s.track,0);
   s={...s,track:game.track,override:game,intake:{...s.intake,interest:updatedInterest}};
-  coachTurn(note,'Updated — led by '+interestItems(updatedInterest).join(', ')+' now. Main card: '+game.title+'. '+game.prompt,s,false,true);
+  coachTurn(note,'Updated — led by '+interestItems(updatedInterest).join(', ')+' now. Main card: '+game.title+'. '+game.prompt,s,false,false);
   return;
  }
  if(/different game/i.test(note))s={...s,override:overrideGame(s,'different')};else if(/quieter/i.test(note))s={...s,override:overrideGame(s,'quieter')};
- coachTurn(note,localCoachReply(s,note),s,false,/different game|quieter|story|pretend/i.test(note));
+ coachTurn(note,localCoachReply(s,note),s,false,false);
 };
 
 

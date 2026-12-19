@@ -51,12 +51,13 @@ function boot(storage,search=''){
  const copied=[],fetches=[];const window={scrollTo(){}};const location={search,origin:'https://playalong-nuf24ayg7a-uc.a.run.app',pathname:'/'};const navigator={clipboard:{writeText:async v=>copied.push(v)}};
  const sandbox={document,window,location,navigator,localStorage,console,setTimeout,clearTimeout,
   requestAnimationFrame:fn=>fn(),confirm:()=>false, // automation dismisses dialogs
-  URLSearchParams,fetch:(url,opts={})=>{fetches.push({url,headers:opts.headers||{}});
-   return Promise.resolve({ok:true,json:async()=>({service:'playalong-rust',live_ai:true,
+  URLSearchParams,fetch:(url,opts={})=>{fetches.push({url,headers:opts.headers||{},body:opts.body?JSON.parse(opts.body):null});
+   if(url==='/api/chat')return Promise.resolve({ok:true,json:async()=>({reply:'Live coach reply — lovely turn together.',card:{title:'Live variation',play:'Try it once more together.',watch_for:'A look, gesture, or word.'},quota:{used:2,limit:10,remaining:8,scope:'browser'}})});
+   return Promise.resolve({ok:true,json:async()=>({service:'playalong-rust',live_ai:true,live_ai_guest:true,
     quota:{used:1,limit:10,remaining:9,scope:'browser',service_remaining:119}})});},
   crypto,AbortSignal,URL,Blob};
  vm.createContext(sandbox);vm.runInContext(script,sandbox);
- return {byId,body,gameArea,aiHistory,gameCard,childTaps,quick,copied,fetches,
+ return {byId,body,gameArea,aiHistory,gameCard,childTaps,quick,copied,fetches,outcomes:()=>walk(gameCard).filter(e=>'result' in e.dataset),
   submit(text){byId['note'].value=text;
    byId['note-form'].onsubmit({preventDefault(){}});}};
 }
@@ -82,6 +83,28 @@ const soup1=card();ui.quick[1].click();
 assert.notEqual(card(),soup1,'Different after soup update changes content');
 console.log('interest update OK:',soup1,'->',card());
 
+// Conversational G1-G5: outcome tap + free text -> new assistant reply, next game inline, composer enabled, guest live
+const rowsBefore=JSON.parse(storage.get(KEY)).conversation.length;
+ui.outcomes().find(b=>b.dataset.result==='alone').click();
+await new Promise(r=>setTimeout(r,20));
+let conv=JSON.parse(storage.get(KEY)).conversation;
+assert.ok(conv.length>=rowsBefore+2,'outcome tap appends user+assistant');
+assert.match(conv.at(-2).text,/Did it alone/,'outcome user bubble');
+assert.match(conv.at(-1).text,/Recorded: Did it alone/,'assistant receipt/next game reply');
+assert.match(conv.at(-1).text,/Live coach reply/,'guest live reply merged');
+assert.equal(ui.gameCard.parentNode.textContent.includes('Live coach reply'),true,'next game inline under latest assistant');
+assert.equal(ui.byId['note'].disabled,false,'composer textarea always enabled');
+assert.equal(ui.byId['add-note'].disabled,false,'composer send always enabled');
+let chatFetch=ui.fetches.filter(f=>f.url==='/api/chat').at(-1);
+assert.equal(chatFetch.headers['X-PlayAlong-Mode'],'demo','Demo Kid guest live path');
+assert.ok(chatFetch.headers['X-PlayAlong-Guest-Id'],'guest id header');
+ui.submit('What next?');
+await new Promise(r=>setTimeout(r,20));
+conv=JSON.parse(storage.get(KEY)).conversation;
+assert.equal(conv.at(-2).text,'What next?','free-text user bubble');
+assert.match(conv.at(-1).text,/Live coach reply/,'free-text live assistant reply');
+assert.equal(ui.byId['note'].disabled,false,'composer enabled after free text');
+console.log('conversational outcome+free-text guest live OK:',conv.at(-1).text);
 ui.byId['child-mode-on'].click();
 ui.childTaps[1].click(); // Story please -> coachTurn -> render()
 assert.ok(ui.body.classList.contains('child-mode'));
@@ -126,4 +149,4 @@ assert.match(capFetch.headers['X-PlayAlong-Guest-Id'],/^[A-Za-z0-9_-]{16,64}$/,'
 assert.equal(friendStorage.get('playalong-guest-quota-id'),capFetch.headers['X-PlayAlong-Guest-Id'],
  'guest quota id persisted per browser');
 console.log('quota before first turn OK:',friend.byId['quota-status'].textContent);
-console.log('HARNESS PASS reset/story/different/interest-update/share-link/quota');
+console.log('HARNESS PASS reset/story/different/interest-update/share-link/quota/conversational');
