@@ -103,6 +103,7 @@ await new Promise(r=>setTimeout(r,20));
 conv=JSON.parse(storage.get(KEY)).conversation;
 assert.equal(conv.at(-2).text,'What next?','free-text user bubble');
 assert.match(conv.at(-1).text,/Live coach reply/,'free-text live assistant reply');
+assert.match(conv.at(-1).text,/Next game inline below: .+\. Variation to try: .+tap Different game/,'free-text advances/variation inline clearer');
 assert.equal(ui.byId['note'].disabled,false,'composer enabled after free text');
 console.log('conversational outcome+free-text guest live OK:',conv.at(-1).text);
 ui.byId['child-mode-on'].click();
@@ -110,7 +111,11 @@ ui.childTaps[1].click(); // Story please -> coachTurn -> render()
 assert.ok(ui.body.classList.contains('child-mode'));
 assert.equal(ui.gameCard.parentNode,ui.gameArea,'game card stays out of hidden #ai-history in child mode');
 assert.equal(ui.byId['child-story'].hidden,false,'child story visible');
-assert.match(ui.byId['child-story'].textContent,/Once there was/,'child story text present');
+assert.match(ui.byId['child-story'].textContent,/little soup/,'child story text present');
+const story1=ui.byId['child-story'].textContent;ui.childTaps[1].click();
+assert.notEqual(ui.byId['child-story'].textContent,story1,'Story please retap changes story variant');
+const story2=ui.byId['child-story'].textContent;ui.childTaps[1].click();
+assert.notEqual(ui.byId['child-story'].textContent,story2,'Story please third tap changes again');
 console.log('child Story please OK:',ui.byId['child-story'].textContent);
 
 ui.byId['reset'].click();
@@ -134,6 +139,8 @@ assert.match(friend.byId['activity'].textContent,/Dino soup/,'share link interes
 assert.match(friend.byId['script'].textContent,/dino soup/i,'share link Say this script');
 const friendSaved=JSON.parse(friendStorage.get(KEY));
 assert.equal(friendSaved.intake.stage,'play');assert.equal(friendSaved.intake.months,36);
+const interestBubbles=[...friend.byId['intake-log'].children,...friend.byId['ai-history'].children].filter(e=>e.textContent==='dinosaurs,blocks,pretend soup').length;
+assert.equal(interestBubbles,1,'duplicate interest bubble removed');
 await friend.byId['share-play'].onclick();
 assert.equal(friend.copied.length,1,'Share button copies link');
 assert.match(friend.copied[0],/play=1&age=36&interest=/,'copied link carries play/age/interest');
@@ -149,4 +156,4 @@ assert.match(capFetch.headers['X-PlayAlong-Guest-Id'],/^[A-Za-z0-9_-]{16,64}$/,'
 assert.equal(friendStorage.get('playalong-guest-quota-id'),capFetch.headers['X-PlayAlong-Guest-Id'],
  'guest quota id persisted per browser');
 console.log('quota before first turn OK:',friend.byId['quota-status'].textContent);
-console.log('HARNESS PASS reset/story/different/interest-update/share-link/quota/conversational');
+console.log('HARNESS PASS reset/story-variants/different/interest-update/share-link/quota/conversational/no-duplicate-interest/free-text-advance');

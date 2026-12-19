@@ -102,7 +102,7 @@ function intakeReply(s,t){
     return {...s,start:Math.max(0,cohort(m)-2),intake:{stage:'interest',months:m,turns:[...i.turns.slice(-12),{role:'assistant',text:i.error||AGE},user]}};
   }
   if(i.stage==='interest'){
-    const track=/\b(song|sing|word|talk|book|story|sound)s?\b/i.test(t)?1:/\b(ball|block|build|climb|move|throw|water|pour)s?\b/i.test(t)?2:/\b(pretend|doll|tea|cook|dress|people|friend)s?\b/i.test(t)?3:0;const game=interestGame(t,s.start,track);return {...s,track,override:game,conversation:[...(s.conversation??[]),{role:'user',text:t},{role:'assistant',text:'Lovely — let’s start with '+interestItems(t).join(', ')+'. Here’s your first game.'}],intake:{...i,stage:'play',interest:t,turns:[...i.turns.slice(-12),{role:'assistant',text:INTEREST},user]}};
+    const track=/\b(song|sing|word|talk|book|story|sound)s?\b/i.test(t)?1:/\b(ball|block|build|climb|move|throw|water|pour)s?\b/i.test(t)?2:/\b(pretend|doll|tea|cook|dress|people|friend)s?\b/i.test(t)?3:0;const game=interestGame(t,s.start,track);return {...s,track,override:game,conversation:[...(s.conversation??[]),{role:'assistant',text:'Lovely — let’s start with '+interestItems(t).join(', ')+'. Here’s your first game.'}],intake:{...i,stage:'play',interest:t,turns:[...i.turns.slice(-12),{role:'assistant',text:INTEREST},user]}};
   }
   return s;
 }
@@ -170,7 +170,7 @@ function interestUpdate(note){
  const interest=m[1].trim().replace(/[.!?]+$/,'').slice(0,120);
  return interest&&!/^(it|that|this|playing|the game)$/i.test(interest)?interest:null;
 }
-function storyText(state){const x=interestItems(state.intake?.interest)[0].replace(/^(?:pretend|making)\s+/,'').replace(/s$/,'');return 'Once there was a little '+x+'. Tap, tap, tap — it was looking for a friend. “Hello!” said the friend. They played together, then snuggled down. The end. Again?';}
+function storyText(state,variant=state.storyVariant||0){const x=interestItems(state.intake?.interest)[0].replace(/^(?:pretend|making)\s+/,'').replace(/s$/,'');const stories=['Once there was a little '+x+'. Tap, tap, tap — it was looking for a friend. “Hello!” said the friend. They played together, then snuggled down. The end. Again?','One sunny morning, the little '+x+' went pat, pat, pat to find a snack. It shared the snack with a friend, did a happy wiggle, and waved bye-bye. The end. Again?','Shhh… the little '+x+' heard a tiny sound. Peek! It was a friend hiding nearby. They laughed, played peekaboo, and snuggled down. The end. Again?'];return stories[Math.abs(variant)%stories.length];}
 function score(history,c){
   const m=new Map();for(const a of history)if(a.track===c&&a.result==='alone'){
     if(!m.has(a.rung))m.set(a.rung,new Set());m.get(a.rung).add(a.variant);
@@ -281,7 +281,7 @@ function render(){
   D('intake').hidden=playing;
   D('intake-prompt').textContent=i.stage==='interest'?INTEREST:i.error||AGE;
   D('game-card').hidden=!playing;D('chat-history').hidden=true;
-  D('intake-log').replaceChildren();for(const turn of i.turns){const li=document.createElement('li');li.className=turn.role==='user'?'user':'assistant';li.textContent=turn.text;D('intake-log').append(li);}
+  D('intake-log').replaceChildren();const intakeTurns=playing&&conversation(s).some(r=>r.role==='user'&&r.text===i.interest)?i.turns.filter((turn,idx)=>!(turn.role==='user'&&turn.text===i.interest&&idx===i.turns.length-1)):i.turns;for(const turn of intakeTurns){const li=document.createElement('li');li.className=turn.role==='user'?'user':'assistant';li.textContent=turn.text;D('intake-log').append(li);}
   D('note').placeholder=i.stage==='age'?'e.g. One year':i.stage==='interest'?'e.g. Cats and peekaboo':'Tell me what happened, or ask anything…';
   D('composer-hint').textContent=playing?'Quick note, then back to play. Don’t include names or medical details.':'Press Enter to send.';
   const thread=D('ai-history'),currentCard=D('game-card');
@@ -300,7 +300,7 @@ function render(){
     const words=document.createElement('p');words.textContent=turn.text;room.append(words);
     if(turn.card){
       const variation=document.createElement('p');variation.className='coach-variation';
-      variation.textContent='Optional variation: '+turn.card.title+'. '+turn.card.play+' Watch for: '+turn.card.watch_for;
+      variation.textContent='Variation to try inline: '+turn.card.title+'. '+turn.card.play+' Watch for: '+turn.card.watch_for;
       room.append(variation);
     }
     thread.append(li);
@@ -408,7 +408,7 @@ function localCoachReply(state,message){
  if(/different game/i.test(message))return 'Different game on the main card below.'+hook+' Say: “New game! Your turn — what happens next?”';
  if(/quieter/i.test(message))return 'Quieter game on the main card below. Whisper: “Shhh… look. … Your turn.”';
  if(/story|pretend/i.test(message))return storyText(state);
- return 'Try '+game.title+':'+hook+' '+game.setup+'. Tell me what happened after playing.';
+ const variation=overrideGame(state,'different');return 'Next game inline below: '+game.title+'.'+hook+' '+game.setup+'. Variation to try: '+variation.title+' — tap Different game to swap it in. Tell me what happened after playing.';
 }
 function drawOutcomeButtons(choice){
  const keyForCard=[s.track,s.nextId,choice.r,choice.variant].join(':');
@@ -446,7 +446,7 @@ const GUEST_QUOTA_KEY='playalong-guest-quota-id';
 function guestQuotaId(){try{let id=localStorage.getItem(GUEST_QUOTA_KEY);if(!/^[A-Za-z0-9_-]{16,64}$/.test(id||'')){id=crypto.randomUUID();localStorage.setItem(GUEST_QUOTA_KEY,id);}return id;}catch{return 'shared-demo-browser';}}
 function showQuota(quota){if(!Number.isSafeInteger(quota?.remaining)||!Number.isSafeInteger(quota?.limit))return false;const scope=quota.scope==='account'?'for your account':'for this browser';D('quota-status').textContent='Live coach turns left today '+scope+': '+quota.remaining+' of '+quota.limit+(quota.scope==='account'?'.':' (fair-share demo pool).')+' Suggested games always work.';return true;}
 async function loadCapabilities(attempt=0){try{const r=await fetch('/api/capabilities',{headers:{'X-PlayAlong-Guest-Id':guestQuotaId()},signal:AbortSignal.timeout(3000)});const c=r.ok?await r.json():null;if(c?.service==='playalong-rust'){showQuota(c.quota);if((c.live_ai===true||c.live_ai_guest===true)&&!liveAi){liveAi=true;render();}return true;}}catch{}if(attempt<1){await new Promise(resolve=>setTimeout(resolve,800));return loadCapabilities(attempt+1);}D('quota-status').textContent='Live coach turns: could not check yet — suggested games always work.';return false;}
-function coachTurn(message,fallback,context=s,isOutcome=false,localOnly=false){
+function coachTurn(message,fallback,context=s,isOutcome=false,localOnly=false,advance=false){
  const assistant={role:'assistant',text:fallback};
  const rows=persistConversation([...(s.conversation??[]),{role:'user',text:message},assistant]);
  if(!localOnly&&!developmentalConcern(message)&&rows.includes(assistant)){
@@ -454,7 +454,7 @@ function coachTurn(message,fallback,context=s,isOutcome=false,localOnly=false){
   const history=rows.filter(row=>row!==assistant).slice(-7,-1).map(row=>({role:row.role,text:String(row.text).slice(0,280)}));
   coachQueue.push({generation:scopeEpoch,guest:copyKey===key,age:context.intake.months,
    track:COACH_TRACKS[context.track],rung:game.rung,message,assistant,isOutcome,
-   interest:(context.intake?.interest||'').slice(0,120)||null,
+   advance:advance?{title:game.title,variation:overrideGame(context,'different').title}:null,interest:(context.intake?.interest||'').slice(0,120)||null,
    note:isOutcome?message.slice(0,240):null,history});
   coachQueue=coachQueue.filter(job=>rows.includes(job.assistant));
  }
@@ -489,7 +489,7 @@ async function drainCoach(){
     if(typeof data?.reply!=='string'||!data.reply.trim()||!s.conversation?.includes(job.assistant))continue;
     showQuota(data.quota);const card=cleanCard(data.card),prefix=job.isOutcome?job.assistant.text+' ':'';
     persistConversation(s.conversation.map(row=>row===job.assistant?{role:'assistant',
-     text:(prefix+data.reply).slice(0,650),...(card?{card}:{})}:row));
+     text:(prefix+data.reply+(job.advance?' Next game inline below: '+job.advance.title+'. Variation to try: '+job.advance.variation+' — tap Different game to swap it in.':'')).slice(0,650),...(card?{card}:{})}:row));
     render();
    }catch{/* The already-visible conversational fallback remains. */}
   }
@@ -506,7 +506,7 @@ D('child-mode-on').onclick=()=>{
  window.scrollTo({top:0});
 };
 D('child-mode-off').onclick=()=>{exitChildMode();render();};
-for(const button of document.querySelectorAll('[data-child-tap]'))button.onclick=()=>{const prompt=button.dataset.childTap;if(s.intake?.stage!=='play')return;const story=/story/i.test(prompt)?storyText(s):/all done/i.test(prompt)?'All done. Bye-bye!':s.override?.script||'Again! Your turn.';D('child-story').textContent=story;D('child-story').hidden=false;coachTurn(prompt,localCoachReply(s,prompt),s,false,true);};
+for(const button of document.querySelectorAll('[data-child-tap]'))button.onclick=()=>{const prompt=button.dataset.childTap;if(s.intake?.stage!=='play')return;if(/story/i.test(prompt))s={...s,storyVariant:((s.storyVariant||0)+1)};const story=/story/i.test(prompt)?storyText(s):/all done/i.test(prompt)?'All done. Bye-bye!':s.override?.script||'Again! Your turn.';D('child-story').textContent=story;D('child-story').hidden=false;coachTurn(prompt,story,s,false,true);};
 for(const button of document.querySelectorAll('[data-coach-quick]'))button.onclick=()=>{
  const prompt=button.dataset.coachQuick;if(s.intake?.stage!=='play')return;
  if(/different/i.test(prompt))s={...s,override:overrideGame(s,'different')};
@@ -528,11 +528,11 @@ D('note-form').onsubmit=e=>{
  if(updatedInterest){
   const game=interestGame(updatedInterest,s.start,s.track,0);
   s={...s,track:game.track,override:game,intake:{...s.intake,interest:updatedInterest}};
-  coachTurn(note,'Updated — led by '+interestItems(updatedInterest).join(', ')+' now. Main card: '+game.title+'. '+game.prompt,s,false,false);
+  coachTurn(note,'Updated — led by '+interestItems(updatedInterest).join(', ')+' now. Next game inline below: '+game.title+'. '+game.prompt,s,false,false,true);
   return;
  }
  if(/different game/i.test(note))s={...s,override:overrideGame(s,'different')};else if(/quieter/i.test(note))s={...s,override:overrideGame(s,'quieter')};
- coachTurn(note,localCoachReply(s,note),s,false,false);
+ coachTurn(note,localCoachReply(s,note),s,false,false,true);
 };
 
 
