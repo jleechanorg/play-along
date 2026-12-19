@@ -117,7 +117,7 @@ await new Promise(r=>setTimeout(r,20));
 conv=JSON.parse(storage.get(KEY)).conversation;
 assert.match(conv.at(-1).text,/Live coach reply/,'free-text live assistant reply');
 assert.ok(conv.at(-1).text.includes(ui.byId['activity'].textContent),'live reply names exact card title shown below');
-assert.match(conv.at(-1).text,/Variation to try: tap Different game/,'free-text variation inline clearer');
+assert.match(conv.at(-1).text,/Variation to try: type “different game”/,'free-text variation inline clearer');
 assert.ok(ui.aiHistory.textContent.includes('Variation for '+ui.byId['activity'].textContent),'inline variation agrees with card title');
 assert.ok(!ui.aiHistory.textContent.includes('Live variation'),'server card title does not mismatch main card');
 assert.equal(ui.byId['note'].disabled,false,'composer enabled after free text');
@@ -162,22 +162,23 @@ assert.equal(friend.copied.length,1,'Share button copies link');
 assert.match(friend.copied[0],/play=1&age=36&interest=/,'copied link carries play/age/interest');
 assert.match(friend.byId['share-status'].textContent,/no install or account/,'share status explains no install/account');
 console.log('share link second-browser OK:',friend.copied[0]);
-// Slice8: real quota visible before first coach turn, per-browser fair share
+// Slice8/19: real quota tracked before first turn, but line hidden from main flow
 await new Promise(r=>setTimeout(r,20));
-assert.equal(friend.byId['quota-status'].textContent,'9 live replies left today.',
- 'quota real before first turn: '+friend.byId['quota-status'].textContent);
+assert.equal(friend.byId['quota-status'].hidden,true,'slice19 quota line hidden when remaining>0');
+assert.equal(friend.byId['quota-status'].textContent,'','slice19 no quota count text in main flow');
+assert.equal(friend.byId['quota-banner'].hidden,true,'slice19 quota banner hidden when remaining>0');
 const capFetch=friend.fetches.find(f=>f.url==='/api/capabilities');
 assert.ok(capFetch,'capabilities fetched on load');
 assert.match(capFetch.headers['X-PlayAlong-Guest-Id'],/^[A-Za-z0-9_-]{16,64}$/,'guest quota id sent');
 assert.equal(friendStorage.get('playalong-guest-quota-id'),capFetch.headers['X-PlayAlong-Guest-Id'],
  'guest quota id persisted per browser');
-console.log('quota before first turn OK:',friend.byId['quota-status'].textContent);
+console.log('quota tracked, line hidden before first turn OK');
 
 // Slice11 remarkable + flexible + no-toy pivot
 assert.match(friend.byId['interest-hero'].textContent,/🦕/,'visual interest hero emoji');
 assert.match(friend.byId['interest-hero'].textContent,/dinosaurs/,'hero interest chips');
-assert.ok(friend.byId['suggested-replies'].children.length===3,'suggested reply chips rendered');
-assert.match(friend.byId['suggested-replies'].textContent,/ignoring the toy/,'suggested no-toy reply');
+assert.ok(!html.includes('suggested-replies'),'slice20 no chips row in primary');
+assert.match(friend.byId['note'].placeholder,/Type anything/,'slice20 free-form placeholder');
 const chatBeforeNoToy=friend.fetches.filter(f=>f.url==='/api/chat').length;
 friend.submit("She isn't playing with the toy at all");
 await new Promise(r=>setTimeout(r,20));
@@ -375,9 +376,8 @@ assert.equal(chatCount(u12),1,'slice13 engaged play still live (no over-routing)
 console.log('slice13 disengaged/concern/dangerous local-only + referral OK');
 
 
-// slice14: toast duplication/occlusion, child story refresh, chips hidden in child mode,
-// chip overflow affordance, quieter no-toy copy
-for(const needle of ['#toast{top:calc(10px + env(safe-area-inset-top));bottom:auto;pointer-events:none','#toast-close{pointer-events:auto}','.child-mode #suggested-replies','.child-mode .suggested-wrap{display:none!important}','scroll-snap-type:x proximity','mask-image:linear-gradient(to right,#000 86%,transparent 100%)','.suggested-wrap::after{content:"›"','aria-label="Suggested replies"'])
+// slice14: toast duplication/occlusion, child story refresh, quieter no-toy copy
+for(const needle of ['#toast{top:calc(10px + env(safe-area-inset-top));bottom:auto;pointer-events:none','#toast-close{pointer-events:auto}'])
  assert.ok(html.includes(needle),'slice14 CSS: '+needle);
 // share: exactly one visible copy (toast), status line stays hidden, toast short (no URL occlusion)
 st12=seed();u12=boot(st12);await new Promise(r=>setTimeout(r,10));
@@ -386,12 +386,9 @@ assert.equal(u12.byId['toast'].hidden,false,'slice14 share toast visible');
 assert.equal(u12.byId['share-status'].hidden,true,'slice14 share status not duplicated on screen');
 assert.equal(u12.byId['toast-text'].textContent,'Play link copied — no install or account needed.','slice14 share toast short, URL not occluding card');
 assert.match(u12.byId['share-status'].textContent,/no install or account/,'slice14 share status text retained for record');
-// child mode: suggested chips hidden+unbuilt, toast hidden, story box refreshes from state on re-render
-assert.equal(u12.byId['suggested-replies'].children.length,3,'slice15 chips max 3 in grown-up view');
+// child mode: toast hidden, story box refreshes from state on re-render
 u12.window.playTrails.showToast('grown-up toast',60000);
 u12.byId['child-mode-on'].click();
-assert.equal(u12.byId['suggested-replies'].hidden,true,'slice14 suggested chips hidden in child mode');
-assert.equal(u12.byId['suggested-replies'].children.length,0,'slice14 suggested chips not built in child mode');
 assert.equal(u12.byId['toast'].hidden,true,'slice14 toast does not occlude child mode');
 assert.equal(u12.byId['child-story'].hidden,false,'slice14 child story box visible on enter');
 const s14story1=u12.byId['child-story'].textContent;
@@ -405,8 +402,6 @@ assert.match(u12.byId['child-story'].textContent,/Again/,'slice14 Again text in 
 const s14again=u12.byId['child-story'].textContent;
 u12.byId['child-story'].textContent='STALE2';
 u12.byId['child-mode-off'].click();
-assert.equal(u12.byId['suggested-replies'].hidden,false,'slice14 chips restored in grown-up view');
-assert.equal(u12.byId['suggested-replies'].children.length,3,'slice15 chips rebuilt max 3');
 u12.byId['child-mode-on'].click();
 assert.match(u12.byId['child-story'].textContent,/little|Once|Shhh/,'slice14 re-enter child mode refreshes story box to a story');
 assert.notEqual(u12.byId['child-story'].textContent,s14again,'slice14 re-enter does not leave stale Again text');
@@ -428,13 +423,13 @@ const s14reply=lastReply(st12);
 assert.ok(s14reply.includes(u12.byId['activity'].textContent),'slice14 quieter reply names exact card');
 assert.match(s14reply,/No toy needed — whisper and slow down/,'slice14 quieter reply copy');
 assert.doesNotMatch(s14reply,/one soft toy|without narrating aloud/,'slice14 quieter reply no contradiction');
-// quieter via suggested-chip text after no-toy also stays quiet+no-toy
+// quieter via free-form text after no-toy also stays quiet+no-toy
 u12.submit('Calmer / quieter please');await new Promise(r=>setTimeout(r,5));
 assert.match(u12.byId['activity'].textContent,/^Quiet no-toy/,'slice14 chip quieter keeps quiet no-toy card');
 assert.doesNotMatch(u12.byId['prompt'].textContent,/one soft toy|without narrating aloud/,'slice14 chip quieter prompt no contradiction');
-console.log('slice14 toast/child-story/chips/quieter-no-toy OK');
+console.log('slice14 toast/child-story/quieter-no-toy OK');
 
-// slice15 simplify: primary card+Say this+3 outcomes+composer; secondary under More; chips max3
+// slice15/20 simplify: primary card+Say this+3 outcomes+composer; secondary in settings More
 {
  const choices=html.match(/<div class="choices"[\s\S]*?<\/div>/)[0];
  assert.equal((choices.match(/data-result=/g)||[]).length,3,'slice15 exactly 3 primary outcomes');
@@ -449,9 +444,8 @@ console.log('slice14 toast/child-story/chips/quieter-no-toy OK');
  assert.ok(!html.includes('>What next?</button>'),'slice15 What next button removed');
  st12=seed();u12=boot(st12);await new Promise(r=>setTimeout(r,10));
  assert.equal(u12.outcomes().length,3,'slice15 harness outcomes=3');
- assert.equal(u12.byId['suggested-replies'].children.length,3,'slice15 suggested chips=3');
- assert.deepEqual(u12.byId['suggested-replies'].children.map(b=>b.textContent),['They’re ignoring the toy','We only have 5 minutes','Calmer / quieter please']);
- console.log('slice15 simplify primary/More/chips-max3 OK');
+ assert.ok(!html.includes('suggested-replies'),'slice20 no chips row');
+ console.log('slice15 simplify primary/settings-More OK');
 }
 // slice16 clarity fixes
 {
@@ -465,14 +459,14 @@ console.log('slice14 toast/child-story/chips/quieter-no-toy OK');
  st12=seed();u12=boot(st12,'?play=1&age=36&interest='+encodeURIComponent('dinosaurs,blocks,pretend soup'));await new Promise(r=>setTimeout(r,10));
  assert.doesNotMatch(u12.byId['prompt'].textContent,/spoonful\.\./,'slice16 spoonful single period: '+u12.byId['prompt'].textContent);
  assert.match(u12.byId['interest-hero'].textContent,/dinosaurs, blocks, pretend soup/,'slice16 interest spaces normalized');
- assert.equal(u12.byId['suggested-replies'].children[0].textContent,'They’re ignoring the toy','slice16 gender-neutral chip');
+ assert.match(u12.byId['note'].placeholder,/Type anything/,'slice20 free-form placeholder in play');
  assert.equal(u12.byId['add-note'].disabled,true,'slice16 empty Send disabled in play');
  u12.byId['note'].value='   ';u12.byId['note-form'].onsubmit({preventDefault(){}});
  assert.match(u12.byId['composer-hint'].textContent,/Type a reply first/,'slice16 empty Send feedback');
  u12.byId['note'].value='They smiled';u12.byId['note'].oninput();
  assert.equal(u12.byId['add-note'].disabled,false,'slice16 Send enables with text');
  for(const b of u12.outcomes())assert.equal(b['aria-pressed'],'false','slice16 outcome not preselected');
- console.log('slice16 prompt/outcome/send/spoonful/interest/chip/quota/composer OK');
+ console.log('slice16 prompt/outcome/send/spoonful/interest/quota/composer OK');
 }
 {
  // slice17 held-out paraphrase signals (full suite: node scripts/heldout.mjs)
@@ -490,7 +484,7 @@ console.log('slice14 toast/child-story/chips/quieter-no-toy OK');
 }
 {
  // slice18 browser defects: composer clearance, copy, quieter, regression, preserved card, echo, synthetic bubble
- assert.ok(html.includes('.suggested-wrap{margin-bottom:calc(var(--composer-height)'),'slice18 composer does not obscure chips');
+ assert.ok(!html.includes('suggested-wrap'),'slice20 no chips row to obscure');
  assert.ok(html.includes('.choices,#outcome-prompt{scroll-margin-bottom:calc(var(--composer-height)'),'slice18 composer does not obscure outcomes');
  assert.ok(!html.includes('soft feet together'),'slice18 garbled soft-feet copy gone');
  assert.ok(html.indexOf('quiet|quieter|noisy')<html.indexOf('Stomping is big-body'),'slice18 quiet checked before stomps');
@@ -510,4 +504,43 @@ console.log('slice14 toast/child-story/chips/quieter-no-toy OK');
  assert.doesNotMatch(conv18b.at(-1).text,/Big stomps/,'slice18 quieter has no big-stomps contradiction');
  console.log('slice18 composer/copy/quieter/regression/preserved-card/echo/bubble OK');
 }
-console.log('HARNESS PASS reset/story-variants/different/interest-update/share-link/quota/conversational/no-duplicate-interest/free-text-advance/remarkable/flexible/no-toy/slice12-different-whatnext-local/agreement/outcome-dedupe-progress/child-scroll-pulse/composer-css/quota0/toast/persist/dangerous-local/transport-refund/slice13-local-only-referral/slice14-toast-child-chips-quieter/slice15-simplify/slice16-clarity/slice17-heldout/slice18-browser-defects');
+{
+ // slice19: quota line never in main flow; quota=0 banner only
+ assert.ok(!html.includes('live replies left'),'slice19 no quota count copy in page');
+ assert.ok(!html.includes('Checking live replies'),'slice19 no checking-quota copy in page');
+ assert.ok(html.includes('id="quota-status" class="muted" role="status" hidden'),'slice19 quota-status starts hidden');
+ const st19=seed();const u19=boot(st19,'',{quotaRemaining:10});await new Promise(r=>setTimeout(r,20));
+ assert.equal(u19.byId['quota-status'].hidden,true,'slice19 full quota: line hidden');
+ assert.equal(u19.byId['quota-banner'].hidden,true,'slice19 full quota: banner hidden');
+ const st19z=seed();const u19z=boot(st19z,'',{quotaRemaining:0});await new Promise(r=>setTimeout(r,20));
+ assert.equal(u19z.byId['quota-status'].hidden,true,'slice19 quota0: line still hidden');
+ assert.equal(u19z.byId['quota-banner'].hidden,false,'slice19 quota0: banner is the only quota surface');
+ console.log('slice19 quota-line-hidden/banner-only OK');
+}
+{
+ // slice20 mock1: one decision row only; secondary in settings; free-form composer
+ const gameCardHtml=html.slice(html.indexOf('id="game-card"'),html.indexOf('id="share-status"'));
+ assert.equal((gameCardHtml.match(/data-result=/g)||[]).length,3,'slice20 exactly 3 outcomes in primary card');
+ assert.ok(!gameCardHtml.includes('more-actions'),'slice20 no More row in primary card');
+ assert.ok(!html.includes('suggested-replies')&&!html.includes('suggested-wrap'),'slice20 no chips row anywhere');
+ const settingsHtml=html.slice(html.indexOf('<details id="settings">'),html.indexOf('Explore the library'));
+ assert.ok(settingsHtml.includes('id="more-actions"'),'slice20 More options inside settings');
+ for(const label of ['Different game','Quieter','Share','Child mode','Story'])assert.ok(settingsHtml.includes('>'+label+'</button>'),'slice20 '+label+' accessible in settings');
+ assert.ok(html.indexOf('id="more-actions"')>html.indexOf('<details id="settings">'),'slice20 More after settings start, not primary');
+ assert.match(html,/placeholder="Type anything — what happened, or ask for a different game, quieter, a story…"/,'slice20 placeholder tells free-form');
+ const st20=seed();const u20=boot(st20);await new Promise(r=>setTimeout(r,10));
+ assert.equal(u20.outcomes().length,3,'slice20 harness outcomes=3');
+ assert.match(u20.byId['note'].placeholder,/^Type anything/,'slice20 rendered placeholder free-form');
+ assert.match(u20.byId['composer-hint'].textContent,/You can type anything in your own words/,'slice20 hint tells free-form');
+ assert.equal(u20.byId['quota-status'].hidden,true,'slice20 quota line still hidden');
+ // secondary actions still work free-form: different, quieter, story typed in own words
+ const before20=u20.byId['activity'].textContent;
+ u20.submit('different game please');await new Promise(r=>setTimeout(r,20));
+ assert.notEqual(u20.byId['activity'].textContent,before20,'slice20 typed different game changes card');
+ u20.submit('calmer / quieter please');await new Promise(r=>setTimeout(r,20));
+ assert.match(u20.byId['activity'].textContent,/Quiet/,'slice20 typed quieter adapts card');
+ u20.submit('tell me a story please');await new Promise(r=>setTimeout(r,20));
+ assert.match(lastReply(st20),/little|Once|Shhh/,'slice20 typed story reply');
+ console.log('slice20 one-decision-row/settings-secondary/free-form OK');
+}
+console.log('HARNESS PASS reset/story-variants/different/interest-update/share-link/quota/conversational/no-duplicate-interest/free-text-advance/remarkable/flexible/no-toy/slice12-different-whatnext-local/agreement/outcome-dedupe-progress/child-scroll-pulse/composer-css/quota0/toast/persist/dangerous-local/transport-refund/slice13-local-only-referral/slice14-toast-child-quieter/slice15-simplify/slice16-clarity/slice17-heldout/slice18-browser-defects/slice19-quota-hidden/slice20-one-row');
