@@ -1,5 +1,5 @@
 import test from 'node:test'; import assert from 'node:assert';
-import { loadGuestId, validGuestId, loadSession, saveSession, sanitizeSession, boundConversation, enterChildMode, childTap, exitChildMode, sessionProgress, createResilientStore } from '../src/state.ts';
+import { loadGuestId, validGuestId, loadSession, saveSession, sanitizeSession, boundConversation, enterChildMode, childTap, exitChildMode, sessionProgress, createResilientStore, parseShareLink, sharePlayLink } from '../src/state.ts';
 import { createPlayAlongTransport, updateSession } from '../src/transport.ts';
 const mem=()=>{const m=new Map();return{getItem:k=>m.get(k)??null,setItem:(k,v)=>m.set(k,v),removeItem:k=>m.delete(k)}};
 test('guest id persists and validates',()=>{const s=mem();const a=loadGuestId(s,()=>'expo-abcdefghijklmnop');assert.ok(validGuestId(a));assert.equal(loadGuestId(s,()=>'expo-zzzzzzzzzzzzzzzz'),a);s.setItem('playalong:guest-id','bad!');assert.ok(validGuestId(loadGuestId(s,()=>'expo-abcdefghijklmnop')));});
@@ -32,4 +32,18 @@ test('native persistence fallback: backend failure degrades to memory, no crash'
   const none=createResilientStore(null);
   assert.equal(await none.hydrate(),'memory');
   assert.ok(validGuestId(loadGuestId(none,()=>'expo-abcdefghijklmnop')));
+});
+
+test('share link parity: recipient age/interest applied, hostile params clamped',()=>{
+  const base={ageMonths:36,track:'social_pretend',rung:4,interest:'dinosaurs'};
+  assert.deepEqual(parseShareLink('?play=1&age=24&interest=trains%2C%20balls',base),
+    {ageMonths:24,track:'social_pretend',rung:4,interest:'trains, balls',note:undefined});
+  assert.equal(parseShareLink('?age=24&interest=trains',base),null); // no play=1: saved session untouched
+  assert.equal(parseShareLink('',base),null);
+  const hostile=parseShareLink('?play=1&age=999&interest='+encodeURIComponent('<script>"cats"'),base);
+  assert.equal(hostile.ageMonths,36); assert.equal(hostile.interest,'scriptcats');
+  assert.equal(parseShareLink('?play=1&age=abc',base).ageMonths,24); // dist default
+  const link=sharePlayLink({ageMonths:18,track:'memory',rung:2,interest:'pretend soup'},'https://example.test/');
+  assert.equal(link,'https://example.test/?play=1&age=18&interest=pretend%20soup');
+  assert.equal(parseShareLink(link.slice(link.indexOf('?')),base).interest,'pretend soup'); // round-trip
 });
