@@ -4,7 +4,7 @@ import AsyncStorage from '@react-native-async-storage/async-storage';
 import { ChatView, useChat, ChatThemeProvider } from 'react-native-ai-chat-kit';
 import { createPlayAlongTransport, type Session } from './src/transport';
 import { GameCard } from './src/GameCard';
-import { CHILD_TAPS, childTap, enterChildMode, exitChildMode, loadGuestId, loadSession, saveSession, sessionProgress, type ChildState, createResilientStore, type KV } from './src/state';
+import { CHILD_TAPS, childTap, enterChildMode, exitChildMode, loadGuestId, loadSession, saveSession, sessionProgress, parseShareLink, type ChildState, createResilientStore, type KV } from './src/state';
 
 const API_BASE = process.env.EXPO_PUBLIC_API_BASE ?? (Platform.OS === 'web' ? '' : 'https://playalong-nuf24ayg7a-uc.a.run.app');
 // Web: localStorage (guest id + session survive reload, dist parity).
@@ -18,6 +18,14 @@ const startInChild = Platform.OS === 'web' && typeof location !== 'undefined' &&
 
 export default function App() {
   const session = useRef<Session>(loadSession(store));
+  // Inbound share link (?play=1&age=&interest=) overrides age/interest once,
+  // matching dist; the result is persisted so a reload keeps playing it.
+  if (Platform.OS === 'web' && typeof location !== 'undefined') {
+    const shared = parseShareLink(location.search, session.current);
+    if (shared && (shared.ageMonths !== session.current.ageMonths || shared.interest !== session.current.interest)) {
+      session.current = shared; saveSession(store, shared);
+    }
+  }
   const [guestId, setGuestId] = useState(() => loadGuestId(store, () => 'expo-' + Math.random().toString(36).slice(2) + Date.now().toString(36)));
   const [ready, setReady] = useState(Platform.OS === 'web');
   useEffect(() => { // native: hydrate cache, then adopt persisted guest/session
