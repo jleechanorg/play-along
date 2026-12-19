@@ -99,7 +99,7 @@ assert.match(conv.at(-1).text,/Recorded: Did it alone/,'assistant receipt/next g
 assert.match(conv.at(-1).text,/Live coach reply/,'guest live reply merged');
 assert.equal(ui.gameCard.parentNode.textContent.includes('Live coach reply'),true,'next game inline under latest assistant');
 assert.equal(ui.byId['note'].disabled,false,'composer textarea always enabled');
-assert.equal(ui.byId['add-note'].disabled,false,'composer send always enabled');
+assert.equal(ui.byId['add-note'].disabled,true,'empty composer Send disabled with feedback path');
 let chatFetch=ui.fetches.filter(f=>f.url==='/api/chat').at(-1);
 assert.equal(chatFetch.headers['X-PlayAlong-Mode'],'demo','Demo Kid guest live path');
 assert.ok(chatFetch.headers['X-PlayAlong-Guest-Id'],'guest id header');
@@ -155,7 +155,7 @@ assert.match(friend.byId['activity'].textContent,/Dino soup/,'share link interes
 assert.match(friend.byId['script'].textContent,/dino soup/i,'share link Say this script');
 const friendSaved=JSON.parse(friendStorage.get(KEY));
 assert.equal(friendSaved.intake.stage,'play');assert.equal(friendSaved.intake.months,36);
-const interestBubbles=[...friend.byId['intake-log'].children,...friend.byId['ai-history'].children].filter(e=>e.textContent==='dinosaurs,blocks,pretend soup').length;
+const interestBubbles=[...friend.byId['intake-log'].children,...friend.byId['ai-history'].children].filter(e=>e.textContent==='dinosaurs, blocks, pretend soup').length;
 assert.equal(interestBubbles,1,'duplicate interest bubble removed');
 await friend.byId['share-play'].onclick();
 assert.equal(friend.copied.length,1,'Share button copies link');
@@ -164,7 +164,7 @@ assert.match(friend.byId['share-status'].textContent,/no install or account/,'sh
 console.log('share link second-browser OK:',friend.copied[0]);
 // Slice8: real quota visible before first coach turn, per-browser fair share
 await new Promise(r=>setTimeout(r,20));
-assert.match(friend.byId['quota-status'].textContent,/for this browser: 9 of 10 \(fair-share demo pool\)/,
+assert.equal(friend.byId['quota-status'].textContent,'9 live replies left today.',
  'quota real before first turn: '+friend.byId['quota-status'].textContent);
 const capFetch=friend.fetches.find(f=>f.url==='/api/capabilities');
 assert.ok(capFetch,'capabilities fetched on load');
@@ -277,9 +277,10 @@ console.log('slice12 toast OK');
 // 6 quota=0 banner, composer enabled, local replies, no fetch
 st12=seed();u12=boot(st12,'',{quotaRemaining:0});await new Promise(r=>setTimeout(r,20));
 assert.equal(u12.byId['quota-banner'].hidden,false,'quota=0 banner visible');
-assert.match(u12.byId['quota-banner'].textContent,/Live coach paused today.*Suggested games still work/,'quota=0 banner copy');
+assert.match(u12.byId['quota-banner'].textContent,/Live replies are paused for today\. Games and local replies still work\./,'quota=0 banner copy');
+assert.equal(u12.byId['quota-status'].hidden,true,'quota=0 status deduped behind banner');
 assert.equal(u12.byId['note'].disabled,false,'quota=0 composer textarea enabled');
-assert.equal(u12.byId['add-note'].disabled,false,'quota=0 composer send enabled');
+assert.equal(u12.byId['add-note'].disabled,true,'quota=0 empty Send disabled until text entered');
 u12.submit('She smiled and clapped with me');await new Promise(r=>setTimeout(r,10));
 assert.equal(chatCount(u12),0,'quota=0 sends nothing to live coach');
 assert.match(lastReply(st12),/Live coach paused today.*local reply/,'quota=0 reply explains local fallback, no silent failure');
@@ -449,7 +450,28 @@ console.log('slice14 toast/child-story/chips/quieter-no-toy OK');
  st12=seed();u12=boot(st12);await new Promise(r=>setTimeout(r,10));
  assert.equal(u12.outcomes().length,3,'slice15 harness outcomes=3');
  assert.equal(u12.byId['suggested-replies'].children.length,3,'slice15 suggested chips=3');
- assert.deepEqual(u12.byId['suggested-replies'].children.map(b=>b.textContent),['She’s ignoring the toy','We only have 5 minutes','Calmer / quieter please']);
+ assert.deepEqual(u12.byId['suggested-replies'].children.map(b=>b.textContent),['They’re ignoring the toy','We only have 5 minutes','Calmer / quieter please']);
  console.log('slice15 simplify primary/More/chips-max3 OK');
 }
-console.log('HARNESS PASS reset/story-variants/different/interest-update/share-link/quota/conversational/no-duplicate-interest/free-text-advance/remarkable/flexible/no-toy/slice12-different-whatnext-local/agreement/outcome-dedupe-progress/child-scroll-pulse/composer-css/quota0/toast/persist/dangerous-local/transport-refund/slice13-local-only-referral/slice14-toast-child-chips-quieter/slice15-simplify');
+// slice16 clarity fixes
+{
+ assert.ok(html.includes('<p class="outcome-prompt" id="outcome-prompt">What happened?</p>'),'slice16 visible What happened prompt');
+ assert.ok(!html.includes('class="primary" data-result='),'slice16 outcome not preselected by primary styling');
+ assert.equal((html.match(/aria-pressed="false" data-result=/g)||[]).length,3,'slice16 outcomes aria-pressed false');
+ assert.ok(html.includes('id="add-note" disabled'),'slice16 empty Send initially disabled');
+ assert.ok(html.includes('html{scroll-padding-bottom:calc(var(--composer-height)'),'slice16 composer scroll clearance');
+ assert.ok(!html.includes('<span class="tag">Fictional demo</span>'),'slice16 duplicate demo banner removed');
+ assert.ok(!html.includes('fair-share demo pool'),'slice16 quota jargon removed');
+ st12=seed();u12=boot(st12,'?play=1&age=36&interest='+encodeURIComponent('dinosaurs,blocks,pretend soup'));await new Promise(r=>setTimeout(r,10));
+ assert.doesNotMatch(u12.byId['prompt'].textContent,/spoonful\.\./,'slice16 spoonful single period: '+u12.byId['prompt'].textContent);
+ assert.match(u12.byId['interest-hero'].textContent,/dinosaurs, blocks, pretend soup/,'slice16 interest spaces normalized');
+ assert.equal(u12.byId['suggested-replies'].children[0].textContent,'They’re ignoring the toy','slice16 gender-neutral chip');
+ assert.equal(u12.byId['add-note'].disabled,true,'slice16 empty Send disabled in play');
+ u12.byId['note'].value='   ';u12.byId['note-form'].onsubmit({preventDefault(){}});
+ assert.match(u12.byId['composer-hint'].textContent,/Type a reply first/,'slice16 empty Send feedback');
+ u12.byId['note'].value='They smiled';u12.byId['note'].oninput();
+ assert.equal(u12.byId['add-note'].disabled,false,'slice16 Send enables with text');
+ for(const b of u12.outcomes())assert.equal(b['aria-pressed'],'false','slice16 outcome not preselected');
+ console.log('slice16 prompt/outcome/send/spoonful/interest/chip/quota/composer OK');
+}
+console.log('HARNESS PASS reset/story-variants/different/interest-update/share-link/quota/conversational/no-duplicate-interest/free-text-advance/remarkable/flexible/no-toy/slice12-different-whatnext-local/agreement/outcome-dedupe-progress/child-scroll-pulse/composer-css/quota0/toast/persist/dangerous-local/transport-refund/slice13-local-only-referral/slice14-toast-child-chips-quieter/slice15-simplify/slice16-clarity');
