@@ -1,0 +1,8 @@
+target/
+.env
+.env.*
+*.pem
+*.key
+*service-account*.json
+*serviceAccount*.json
+.DS_Store

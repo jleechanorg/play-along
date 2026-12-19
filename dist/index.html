@@ -1,0 +1,423 @@
+<!doctype html>
+<html lang="en"><meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>PlayAlong | Demo Kid</title>
+<style>
+:root{font-family:system-ui,sans-serif;color:#221d2a;background:#faf9fc;color-scheme:light;--ink:#241936;--plum:#4b356c;--mint:#d9eee0;--line:#d9cce8}
+*{box-sizing:border-box}body{margin:0}main{max-width:970px;margin:auto;padding:22px clamp(16px,4vw,48px) 40px}header{display:flex;justify-content:space-between;align-items:center;gap:10px;margin:0 auto 20px;max-width:760px}strong.brand{font-size:1.3rem;letter-spacing:-.035em}
+.tag{background:#e7def2;color:#422c62;border-radius:30px;padding:7px 12px;font-size:.88rem;font-weight:700}
+.hero{background:#35244e;color:white;border-radius:24px;padding:clamp(18px,4vw,38px);display:grid;grid-template-columns:1fr 155px;align-items:center;gap:12px;overflow:hidden}
+h1,h2,p{margin:0}h1{font-size:clamp(2.25rem,6.8vw,4rem);letter-spacing:-.065em;line-height:1.03}h2{letter-spacing:-.03em}.hero p{margin-top:10px;max-width:47ch;line-height:1.5;color:#ebe0f6}.hero svg{width:100%;height:auto}
+.pickers{display:flex;flex-wrap:wrap;gap:14px;align-items:end;margin:22px 0 15px}.pickers label{display:grid;gap:5px;font-weight:700}.pickers label:first-child{flex:1}.pickers label:nth-child(2){flex:2}
+button,select,textarea{font:inherit}select,textarea{padding:10px 12px;min-height:44px;border:1px solid var(--line);background:white;border-radius:10px;color:var(--ink);width:100%}
+button{cursor:pointer;border:1px solid var(--line);background:#fff;color:#39264e;min-height:44px;padding:10px 14px;border-radius:12px;font-weight:650}button:hover{border-color:#745399;background:#f7f0ff}button:focus-visible,select:focus-visible,textarea:focus-visible,summary:focus-visible{outline:3px solid #9d64ca;outline-offset:3px}
+button.primary{background:#503771;color:#fff;border-color:#503771}button.primary:hover{background:#38224f}button:disabled{opacity:.5;cursor:default}
+.grid{display:grid;grid-template-columns:minmax(0,1.4fr) minmax(0,1fr);gap:16px}.box{background:white;border:1px solid var(--line);border-radius:18px;padding:clamp(14px,3vw,24px)}.box p{line-height:1.5}
+.eyebrow{color:#5f477a;font-size:.9rem;font-weight:700;margin-bottom:6px}.tip{background:var(--mint);padding:13px 14px;border-radius:12px;margin-top:14px}
+.choices{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin:14px 0}.foot{display:flex;flex-wrap:wrap;gap:8px;margin-top:12px}.reason{margin-top:8px}.muted{color:#614e73;font-size:.96rem}.journal{padding-left:1.25rem;line-height:1.5;margin-bottom:0}.journal li{margin-bottom:6px}details{margin-top:16px;background:#fff;border:1px solid var(--line);border-radius:15px;padding:13px 16px}summary{cursor:pointer;font-weight:700}.library{columns:2;column-gap:28px;margin-top:10px}.library p{break-inside:avoid;margin-bottom:9px}
+@media(max-width:650px){.grid{grid-template-columns:1fr}.hero{grid-template-columns:1fr 70px}.library{columns:1}.pickers label{min-width:130px}}
+@media(max-width:360px){.hero svg{display:none}.hero{grid-template-columns:1fr}.choices{grid-template-columns:1fr}}
+.chat{max-width:760px;margin:auto}.assistant-row{display:flex;align-items:flex-start;gap:12px;margin:17px 0}.avatar{width:35px;height:35px;border-radius:50%;background:#503771;color:#fff;display:grid;place-items:center;font-weight:750;flex:none}.assistant-row h1{font-size:clamp(1.6rem,4.8vw,2.65rem);margin:0 0 7px}.reply{flex:1;min-width:0}.reply>h2{font-size:1.23rem}.game{margin-top:12px}.game .evidence{margin-top:10px}.conversation{list-style:none;display:flex;flex-direction:column;gap:7px;align-items:flex-end;padding:0;margin:12px 0}.conversation li{background:#e7def2;border-radius:18px 18px 4px 18px;padding:9px 13px;max-width:91%;overflow-wrap:anywhere}.composer{margin:18px 0;border:1px solid var(--line);background:white;border-radius:20px;padding:12px 14px}.composer label{display:block;font-weight:700;margin-bottom:7px}.composer-row{display:flex;gap:8px}.composer textarea{resize:vertical}.composer button{flex:none}.composer .muted{margin-top:6px}@media(max-width:435px){.assistant-row{gap:7px}.avatar{width:27px;height:27px}.box.game{padding:12px}} 
+[hidden]{display:none!important}.sr-only{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap}.chat{min-height:min(76vh,830px);display:flex;flex-direction:column;padding-bottom:10px}.chat #game-area{display:flex;flex:1;flex-direction:column}.intake-log{display:flex;flex-direction:column;gap:16px;list-style:none;margin:0;padding:0}.intake-log li{max-width:87%;line-height:1.6;overflow-wrap:anywhere}.intake-log .user{align-self:flex-end;padding:10px 15px;background:#ece7f5;border-radius:19px 19px 4px 19px}.intake-log .assistant{align-self:flex-start;padding-left:47px}.intake-bubble{font-size:1.12rem;line-height:1.6;padding-top:5px}.composer{margin-top:auto;position:static;z-index:1;box-shadow:0 6px 24px #35244e15}.composer .muted{font-size:.88rem}.conversation{margin:14px 0}.reply>h2{font-size:1.12rem}@media(max-width:435px){.intake-log .assistant{padding-left:34px}}
+#ai-history .assistant{display:flex;gap:12px;padding-left:0;max-width:100%;width:100%}
+#ai-history .assistant>.reply{min-width:0}.recorded-hint{color:#4f2c66}
+.game .coach-quick{display:flex;gap:6px;flex-wrap:wrap;margin-top:10px}.coach-quick button{font-size:.85rem;padding:7px 10px}
+#ai-history #game-card{display:block;margin:8px 0 0}#ai-history #game-card>.avatar{display:none}
+#ai-history .coach-variation{color:#533b63;font-size:.92rem;margin-top:8px}
+@media(max-width:435px){#ai-history .assistant{gap:7px}#ai-history .assistant .avatar{width:27px;height:27px}.composer{position:static;bottom:auto}}
+</style>
+<main>
+<header><strong class="brand">PlayAlong</strong><span class="tag">Fictional demo</span></header>
+<section class="chat" aria-label="PlayAlong conversation">
+  <h1 class="sr-only">PlayAlong conversation</h1>
+  <ol id="intake-log" class="intake-log" aria-label="Conversation"></ol>
+  <div id="intake" class="assistant-row"><div class="avatar" aria-hidden="true">P</div><div class="reply intake-bubble" id="intake-prompt" aria-live="polite"></div></div>
+  <section id="game-area">
+    <ol id="chat-history" class="conversation" aria-label="Recent observations"></ol>
+    <ol id="ai-history" class="intake-log" aria-label="PlayAlong coaching"></ol>
+    <div id="game-card" class="assistant-row"><div class="avatar" aria-hidden="true">P</div><div class="reply">
+      <h2 id="next" aria-live="polite"></h2><p id="why" class="reason"></p>
+      <section class="box game" aria-labelledby="activity"><p class="eyebrow" id="step"></p><h2 id="activity"></h2><p id="prompt" class="reason"></p>
+      <p class="tip"><strong>Watch for:</strong> <span id="watch"></span></p><p class="muted" id="return-cue"></p>
+      <p class="evidence muted" id="evidence"></p><p class="reason" id="top" hidden>You’ve practiced the highest game level in this trail.</p>
+      <div class="choices" aria-label="What happened?">
+        <button class="primary" data-result="alone">Did it alone</button><button data-result="help">Did it with help</button>
+        <button data-result="tried">Tried, not yet</button><button data-result="unknown">Not interested / unsure</button>
+      </div><div class="coach-quick" aria-label="Quick chat suggestions"><button type="button" data-coach-quick="Try something quieter">Something quieter</button><button type="button" data-coach-quick="Give me a different game">Different game</button><button type="button" data-coach-quick="What next?">What next?</button></div></section>
+    </div></div>
+    <p id="coach-typing" class="muted" role="status" hidden>PlayAlong is thinking…</p><form id="note-form" class="composer"><label for="note" class="sr-only" id="composer-label">Reply to PlayAlong</label>
+      <div class="composer-row"><textarea id="note" rows="1" maxlength="240" placeholder="They lifted the cloth without a hint…"></textarea><button type="submit" id="add-note">Send</button></div><p id="composer-hint" class="muted"></p>
+    </form>
+  </section>
+</section>
+<details><summary>Demo settings, journal and saved progress</summary>
+  <div class="pickers"><label>Starting age <select id="age"></select></label><label>Skill trail <select id="track"></select></label><button id="reset">Reset demo</button></div>
+  <div class="foot"><button id="undo">Undo last observation</button><button id="seed">Replay our cat demo</button></div>
+  <ol class="journal" id="journal"></ol>
+  <p id="cloud-status" role="status" class="reason">This browser saves demo progress. Connect Google to back it up.</p>
+  <section id="guest-recovery-tools" hidden aria-labelledby="guest-recovery-title">
+    <h2 id="guest-recovery-title">Original browser copy kept</h2>
+    <p>Download a local recovery file. Nothing will be uploaded or deleted.</p>
+    <button type="button" id="guest-recovery-export">Download recovery copy</button>
+    <p id="guest-recovery-result" role="status"></p>
+  </section>
+  <div class="foot"><button id="google-in" disabled>Sign in with Google</button><button id="google-out" hidden>Sign out</button><button id="cloud-retry" hidden>Retry cloud save</button><button id="cloud-load" hidden>Load cloud copy</button><button id="cloud-delete" hidden>Delete saved progress</button></div>
+</details>
+<details><summary>Explore the library: 24 skills, 48 games</summary><div class="library" id="library"></div></details>
+<p class="muted" style="margin-top:16px">Fictional demo. Play ideas, not a developmental assessment. Please don’t enter names, dates of birth, or medical details.</p>
+</main>
+<script>
+'use strict';
+const catalog=[["Memory and prediction","Follow the scarf;Move a bright scarf slowly across view;Follow a large toy as it rolls a short distance","Find the peekaboo toy;Leave part of a soft toy under a cloth;Hide a soft toy partway inside a basket","Find the Cat;Hide a stuffed cat under a cloth while they watch;Hide a different toy inside an openable container while they watch","Remember a place;Put the toy in its usual basket, then sing a short line;Put the toy on a familiar shelf, pause for a short wave, then ask where it went","Predict the next step;Repeat a tap-tap-pause pattern and see what follows;Pause before the last action in a familiar puppet routine","Notice who saw;Let one puppet watch a toy move while another faces away;Let a helper enter after a toy is put away and act out what they missed"],["Communication","Trade sounds;Copy a sound and pause for a reply;Say a familiar playful sound during a smile and wait","Share attention;Look and gesture toward a toy and notice whether they look back;Offer a picture book and pause over one picture","Make a choice;Offer a ball and a stuffed toy and wait for a clear choice;Offer two familiar songs and invite a gesture or word","Combine ideas;Pause during play for a word or gesture that adds an idea;Let them ask for help with an object using words, signs or gestures","Describe an action;Make a puppet jump and invite them to describe it;Roll a ball up and down and invite them to tell what happened","Tell a short sequence;Act out a toy getting wet then drying off;Pack a bag with a toy and ask what happened first and next"],["Problem-solving","Make it happen again;Offer a large textured toy that makes a sound when touched;Tap a safe wide surface together and see whether they repeat it","Put in and take out;Offer a large block and an open box;Offer a soft toy and an empty wide basket","Get the toy;Place a toy on a reachable cloth with the toy just out of reach;Put a toy behind a low barrier they can reach around","Put two steps together;Slide a lid off a loose box and retrieve a toy;Pull a basket closer and lift out a soft toy","Sort one way;Group big and small soft toys;Match pairs of familiar large objects","Try another way;Invite a different route around a soft obstacle;Sort the same large items by size and then by type"],["Social and pretend","Trade a playful turn;Copy an expression and wait for their turn;Trade a gentle tap on a soft surface","Offer and receive;Roll a soft ball back and forth;Hand back a large toy they have offered","Copy a useful action;Pretend to wipe a table then offer a cloth;Brush a stuffed animal then offer the brush","Care for a toy;Pretend to give a stuffed cat a drink;Tuck a doll into a soft blanket","Make one thing stand for another;Use a large block as pretend food;Use a cardboard tube as a pretend telescope","Build a pretend scene;Run a café with an order, food and a goodbye;Play a bus ride with boarding, traveling and arriving"]],bands=['6–9','9–12','12–18','18–24','24–30','30–36'];
+const labels={alone:'Did it alone',help:'Did it with help',tried:'Tried, not yet',unknown:'Not interested / unsure'};
+const key='play-trails-fictional-v1';
+const fresh=(start=2)=>({start,track:0,history:[],nextId:1,intake:{stage:'age',turns:[]}});
+const AGE='How old is the child you’ll be playing with? You can say “one year” or “18 months.”';
+const INTEREST='What do they like to play with right now? A favorite toy, animal, or game is enough.';
+function parseMonths(raw){
+  const t=raw.trim().toLowerCase().replace(/^(my(?: child| baby) is|they are|they’re|they're|he is|she is)\s+/,'')
+    .replace(/\s+(old|nearly)$/,'').replace(/[.!?]+$/,'').trim()
+    .replace(/\b(one|two|three|six|seven|eight|nine|ten|eleven|twelve|thirteen|fourteen|fifteen|sixteen|seventeen|eighteen|nineteen|twenty)\b/g,
+      x=>String(1+['one','two','three','','','six','seven','eight','nine','ten','eleven','twelve','thirteen','fourteen','fifteen','sixteen','seventeen','eighteen','nineteen','twenty'].indexOf(x)));
+  if(/^([123])(?:\.5)?$/.test(t))return Number(t)*12;
+  const compound=t.match(/^(\d+(?:\.\d+)?)\s*(?:years?|yrs?|y)(?:\s*(?:and\s+)?(\d+)\s*(?:months?|mos?|m))?$/);
+  if(compound)return Number(compound[1])*12+Number(compound[2]??0);
+  const half=t.match(/^(\d) and a half(?: years?)?$/);
+  if(half)return Number(half[1])*12+6;
+  const month=t.match(/^(\d+)(?:\s*(?:months?|mos?|m))?$/);
+  return month?Number(month[1]):null;
+}
+function cohort(m){return [9,12,18,24,30,37].findIndex(end=>m<end);}
+function intakeReply(s,t){
+  const i=s.intake??{stage:'age',turns:[]};
+  const user={role:'user',text:t};
+  if(i.stage==='age'){
+    const m=parseMonths(t);
+    if(!Number.isInteger(m)||m<6||m>36)
+      return {...s,intake:{...i,turns:[...i.turns.slice(-12),{role:'assistant',text:AGE},user],error:'For this demo, give me an age from 6 to 36 months. Try “12 months.”'}};
+    return {...s,start:cohort(m),intake:{stage:'interest',months:m,turns:[...i.turns.slice(-12),{role:'assistant',text:i.error||AGE},user]}};
+  }
+  if(i.stage==='interest'){
+    return {...s,intake:{...i,stage:'play',interest:t,turns:[...i.turns.slice(-12),{role:'assistant',text:INTEREST},user]}};
+  }
+  return s;
+}
+function score(history,c){
+  const m=new Map();for(const a of history)if(a.track===c&&a.result==='alone'){
+    if(!m.has(a.rung))m.set(a.rung,new Set());m.get(a.rung).add(a.variant);
+  }return m;
+}
+function next(s){
+  const m=score(s.history,s.track);
+  let mastered=-1;for(const [r,v] of m)if(v.size>=2&&r>mastered)mastered=r;
+  const rows=s.history.filter(a=>a.track===s.track),latest=rows.at(-1),previous=rows.at(-2);
+  let r=latest?.rung??s.start, title='Try the first game';
+  let why='Age gives us a starting point. What you observe selects the next game.';
+  if(latest?.result==='alone'){
+    const passed=(m.get(latest.rung)?.size??0)>=2;
+    if(passed){r=Math.min(5,Math.max(latest.rung,mastered)+1);title=mastered===5?'Top rung demonstrated':'Move ahead in this skill';why='Two different setups were solved independently. '+(mastered===5?'You reached the highest demo rung.':'I picked a harder game; the other trails are unchanged.');}
+    else{title='Try a stretch variation';why='One independent example. I picked a different setup to see if the skill carries over.';}
+  }else if(latest?.result==='help'){
+    const repeated=previous?.result==='help'&&previous.rung===latest.rung;
+    if(repeated)r=Math.max(0,r-1);
+    title=repeated?'Try an easier game':'Try a simpler version';
+    why=repeated?'Two attempts needed help, so I picked an easier game in the same skill.':'Use a familiar toy and fewer distractions. The task stays at the same level, and the hint doesn’t count toward moving ahead.';
+  }else if(latest?.result==='tried'){
+    r=Math.max(0,r-1);title='Try an easier game';why='I picked a simpler game in the same skill. This keeps everything the child already demonstrated.';
+  }else if(latest?.result==='unknown'){
+    title='Try a different setup';why='No clear observation, so I changed the setup without changing the level.';
+  }
+  const seen=m.get(r)||new Set();
+  const variant=seen.size===1?(seen.has(0)?1:0):latest?.rung===r?(latest.variant+1)%2:0;
+  return {r,variant,mastered,seen:seen.size,title,why};
+}
+function add(s,result,note='',attemptId=s.nextId){
+  if(!Object.hasOwn(labels,result)||attemptId!==s.nextId
+    ||!Number.isSafeInteger(attemptId)||attemptId<1||attemptId>=Number.MAX_SAFE_INTEGER)return s;
+  const c=next(s);
+  return {...s,probe:s.probe!=null&&result==='alone'&&c.seen===1?null:s.probe,
+    nextId:attemptId+1,draftNote:'',history:[...s.history,{id:attemptId,track:s.track,rung:c.r,variant:c.variant,result,note:String(note).slice(0,240)}]};
+}
+function undo(s){return {...s,probe:null,history:s.history.slice(0,-1)};}
+const D=id=>document.getElementById(id);
+let s=fresh(),copyKey=key,scopeEpoch=0,liveAi=false,aiPending=false;
+const COACH_TRACKS=['memory','communication','problem_solving','social_pretend'],MAX_CHAT_ROWS=12;
+let cardToken=null,outcomeFrameBusy=false,coachQueue=[],coachRunning=false,composerDraft="";
+function resetCoachScope(){scopeEpoch++;aiPending=false;coachRunning=false;coachQueue=[];outcomeFrameBusy=false;cardToken=null;composerDraft="";}
+function validGuestCopy(state){
+  const inside=(n,min,max)=>Number.isSafeInteger(n)&&n>=min&&n<=max;
+  if(!state||!inside(state.nextId,1,Number.MAX_SAFE_INTEGER)||!inside(state.start,0,5)
+    ||!inside(state.track,0,3)||!Array.isArray(state.history))return false;
+  const ids=new Set();
+  for(const row of state.history){
+    if(!row||!inside(row.id,1,state.nextId-1)||ids.has(row.id)
+      ||!inside(row.track,0,3)||!inside(row.rung,0,5)||!inside(row.variant,0,1)
+      ||!['alone','help','tried','unknown'].includes(row.result)
+      ||typeof row.note!=='string'||row.note.length>240)return false;
+    ids.add(row.id);
+  }
+  return true;
+}
+let guestRecovery=false,guestReadFailed=false;
+try{
+  const raw=localStorage.getItem(key);
+  if(raw!==null){
+    guestRecovery=true;
+    const saved=JSON.parse(raw);
+    if(validGuestCopy(saved)){s=saved.intake?saved:{...saved,intake:{stage:'age',turns:[]}};composerDraft=typeof s.draftNote==='string'?s.draftNote.slice(0,240):'';s={...s,draftNote:'',awaitingSetup:false,conversation:conversation(s)};guestRecovery=false;}
+  }
+}catch{if(!guestRecovery){guestRecovery=true;guestReadFailed=true;}}
+if(guestReadFailed)D('cloud-status').textContent='Browser storage could not be read. Reload before saving or importing this browser copy.';
+else if(guestRecovery)D('cloud-status').textContent='Original demo progress was kept for recovery. New signed-out changes won’t be saved.';
+let recoverySnapshot=null;
+const canExportRecovery=()=>guestRecovery&&!guestReadFailed&&copyKey===key;
+function refreshGuestRecovery(){
+  const enabled=canExportRecovery();
+  D('guest-recovery-tools').hidden=!enabled;
+  D('guest-recovery-result').textContent='';
+  recoverySnapshot=null;
+  if(enabled){try{recoverySnapshot=localStorage.getItem(key);}catch{}}
+  D('guest-recovery-export').disabled=recoverySnapshot===null;
+}
+D('guest-recovery-export').onclick=()=>{
+  if(!canExportRecovery()||recoverySnapshot===null)return;
+  let current;
+  try{current=localStorage.getItem(key);}catch{D('guest-recovery-result').textContent='Could not read the browser copy.';return;}
+  if(current!==recoverySnapshot){
+    D('guest-recovery-result').textContent='The browser copy changed. Reload or sign out again before downloading.';
+    D('guest-recovery-export').disabled=true;
+    return;
+  }
+  const data=JSON.stringify({format:'playalong-guest-recovery-v1',raw:recoverySnapshot});
+  const url=URL.createObjectURL(new Blob([data],{type:'application/json'}));
+  const link=document.createElement('a');
+  link.href=url;link.download='PlayAlong-browser-recovery.json';document.body.append(link);link.click();link.remove();
+  setTimeout(()=>URL.revokeObjectURL(url),1000);
+  D('guest-recovery-result').textContent='Recovery download started. The browser copy was not changed.';
+};
+refreshGuestRecovery();
+function option(select,v,label){const o=document.createElement('option');o.value=v;o.textContent=label;select.append(o);}
+bands.forEach((a,i)=>option(D('age'),i,a+' months'));catalog.forEach((a,i)=>option(D('track'),i,a[0]));
+catalog.forEach((trail)=>{const p=document.createElement('p');const b=document.createElement('strong');b.textContent=trail[0]+': ';p.append(b,trail.slice(1).map(x=>x.split(';')[0]).join(' · '));D('library').append(p);});
+function render(){
+  const i=s.intake??{stage:'age',turns:[]},playing=i.stage==='play';
+  const c=next(s),trail=catalog[s.track],parts=trail[c.r+1].split(';');
+  D('intake').hidden=playing;
+  D('intake-prompt').textContent=i.stage==='interest'?INTEREST:i.error||AGE;
+  D('game-card').hidden=!playing;D('chat-history').hidden=true;
+  D('intake-log').replaceChildren();for(const turn of i.turns){const li=document.createElement('li');li.className=turn.role==='user'?'user':'assistant';li.textContent=turn.text;D('intake-log').append(li);}
+  D('note').placeholder=i.stage==='age'?'e.g. One year':i.stage==='interest'?'e.g. Cats and peekaboo':'Tell me what happened, or ask anything…';
+  D('composer-hint').textContent=playing?'Quick note, then back to play. Don’t include names or medical details.':'Press Enter to send.';
+  const thread=D('ai-history'),currentCard=D('game-card');
+  if(currentCard.parentNode!==D('game-area'))D('game-area').insertBefore(currentCard,D('coach-typing'));
+  thread.replaceChildren();
+  let lastAssistant=null;
+  for(const turn of conversation(s)){
+    const li=document.createElement('li');li.className=turn.role;
+    let room=li;
+    if(turn.role==='assistant'){
+      const avatar=document.createElement('div');avatar.className='avatar';avatar.textContent='P';avatar.setAttribute('aria-hidden','true');
+      room=document.createElement('div');room.className='reply';li.append(avatar,room);lastAssistant=room;
+    }
+    const words=document.createElement('p');words.textContent=turn.text;room.append(words);
+    if(turn.card){
+      const variation=document.createElement('p');variation.className='coach-variation';
+      variation.textContent='Optional variation: '+turn.card.title+'. '+turn.card.play+' Watch for: '+turn.card.watch_for;
+      room.append(variation);
+    }
+    thread.append(li);
+  }
+  if(playing&&lastAssistant)lastAssistant.append(currentCard);
+  D('add-note').disabled=false;D('coach-typing').hidden=!aiPending;
+  D('age').value=s.start;D('track').value=s.track;
+  D('step').textContent=trail[0]+' · Rung '+(c.r+1)+' of 6 · Game '+(c.variant+1)+' of 2';
+  D('activity').textContent=parts[0];D('prompt').textContent=parts[c.variant+1]+'.';const lastParent=conversation(s).filter(row=>row.role==='user').at(-1)?.text??'';const tip=adaptation(lastParent);if(tip)D('prompt').textContent=tip+' '+D('prompt').textContent;
+  const scaffold=caregiverScaffold(s.track,i.months);
+  D('watch').textContent=scaffold.watch;
+  D('return-cue').textContent=scaffold.return;
+  D('next').textContent=s.history.length?c.title:'Here’s a game to play together';D('why').textContent=s.history.length?c.why:(i.interest&&!/^(skip|none|not sure)$/i.test(i.interest)?'I’ll keep '+i.interest+' in mind. Start with a simple game for around '+i.months+' months, then I’ll adapt as you play.':c.why);
+  D('evidence').textContent=(c.mastered>=0?'Highest level practiced independently in two setups: '+(c.mastered+1)+'. ':'')+'This game level: '+c.seen+' of 2 independent setups.';
+  D('undo').disabled=!s.history.length;
+  D('note').value=composerDraft;
+  D('chat-history').replaceChildren();for(const a of s.history.slice(-5)){const li=document.createElement('li');li.textContent=labels[a.result]+(a.note?' · '+a.note:'');D('chat-history').append(li);}
+  D('top').hidden=c.mastered!==5;
+  
+  const atLimit=s.nextId>=Number.MAX_SAFE_INTEGER;
+  if(atLimit)D('why').textContent='This journal has reached its observation limit. Existing progress is unchanged.';
+  drawOutcomeButtons(c);
+  D('journal').replaceChildren();for(const a of s.history.slice(-10).reverse()){
+    const li=document.createElement('li');li.textContent=catalog[a.track][0]+' · '+labels[a.result]+(a.note?' — '+a.note:'');D('journal').append(li);
+  }
+  if(copyKey!==key||!guestRecovery){try{localStorage.setItem(copyKey,JSON.stringify(s));}catch{}}
+  if(typeof window!=='undefined')window.playCloudChange?.(s);
+}
+D('track').onchange=e=>{s={...s,track:Number(e.target.value),probe:null};render();};
+D('age').onchange=e=>{s={...s,start:Number(e.target.value),probe:null};render();};
+D('reset').onclick=()=>{resetCoachScope();s=fresh();D('note').value='';render();};
+D('undo').onclick=()=>{s={...undo(s),awaitingSetup:false};render();};
+D('seed').onclick=()=>{resetCoachScope();const preset=intakeReply(intakeReply(fresh(),'One year'),'Cats');
+  s={...add(add(preset,'help','Found it after a hint.'),'alone','Then found it alone.'),awaitingSetup:false};render();};
+D('note').onkeydown=e=>{if(e.key==='Enter'&&!e.shiftKey&&!e.isComposing){e.preventDefault();D('note-form').requestSubmit();}};
+
+function currentGame(state){
+ const c=next(state),parts=catalog[state.track][c.r+1].split(';');
+ return {title:parts[0],setup:parts[c.variant+1],why:c.why,rung:c.r+1};
+}
+function cleanCard(card){
+ if(!card||!['title','play','watch_for'].every(k=>typeof card[k]==='string'&&card[k].trim()))return null;
+ return {title:card.title.slice(0,100),play:card.play.slice(0,400),watch_for:card.watch_for.slice(0,300)};
+}
+function conversation(state){
+ if(!Array.isArray(state.conversation))return [];
+ return state.conversation.slice(-MAX_CHAT_ROWS).flatMap(row=>{
+  if(!row||!['user','assistant'].includes(row.role)||typeof row.text!=='string'||!row.text.trim())return [];
+  const card=row.role==='assistant'?cleanCard(row.card):null;
+  return [{role:row.role,text:row.text.slice(0,650),...(card?{card}:{})}];
+ });
+}
+function persistConversation(rows){
+ s={...s,conversation:rows.slice(-MAX_CHAT_ROWS)};
+ while(s.conversation.length&&JSON.stringify(s).length>79000)s={...s,conversation:s.conversation.slice(2)};
+ return s.conversation;
+}
+function adaptation(message){
+ if(/\b(?:threw|throwing|thrown|tossed)\b/i.test(message))return 'Swap the hard toy for a rolled sock. Follow their interest in tossing it before gently trying the game.';
+ if(/\b(?:quiet|quieter|noisy|noise|loud)\b/i.test(message))return 'Turn down the background sound and use one soft toy. Try the game without narrating aloud.';
+ return '';
+}
+function caregiverScaffold(track,age){
+ const band=Number.isInteger(age)?age<18?0:age<24?1:2:0;
+ const watch=[
+  ['A look or reach toward where the toy went.','A look or reach where the toy was last seen.','A gesture, action, or word showing what they think happens next.'],
+  ['A look, sound, or movement that could be their turn.','A gesture, sound, sign, or word directed at you.','A gesture, word, or phrase that adds something to your turn.'],
+  ['A reach, shake, or repeat of an action to see what happens.','Trying a different way to get or move the object.','Trying a second step or a new way when the first one doesn’t work.'],
+  ['Looking at what you’re looking at, or copying one playful move.','Offering an object, copying one action, or taking a turn.','Using an object in pretend play, or adding their own next step.']
+ ][track]?.[band];
+ return {watch:watch??'A look, gesture, or action they chose.',return:'Pause. Follow what catches their attention, and respond to their next turn.'};
+}
+function developmentalConcern(message){
+ const m=String(message).toLowerCase().replace(/[’‘]/g,"'").replace(/\s+/g," ").trim();
+ const milestone=/\b(?:developmental delay|milestones?|developmental screening|behind for (?:their|her|his) age|diagnos(?:e|is)|autism)\b/;
+ const skillLoss=/\b(?:lost|losing|regressed|regression) (?:a |previously learned |the )?(?:skills?|words?|language|speech|ability)\b|\b(?:used to|previously) (?:say|speak|talk|point|walk|wave)\b.{0,80}\b(?:no longer|not anymore|stopped|can't|doesn't|isn't)\b|\bstopped (?:talking|speaking|pointing|walking|waving|saying|using)(?:\b|$)/;
+ const ability=/\b(?:not|isn't|aren't|never|doesn't|can't|cannot) (?:yet |really )?(?:says?|saying|talks?|talking|speaks?|speaking|points?|pointing|walks?|walking|wav(?:e|es|ing))\b|\b(?:no words|no gestures|no eye contact|speech|language|language skills|skill loss)\b/;
+ const concern=/\b(?:worr(?:y|ied)|concern(?:ed)?|normal|delay|should|never|not yet|no words)\b/;
+ return milestone.test(m)||skillLoss.test(m)||(ability.test(m)&&concern.test(m));
+}
+function localCoachReply(state,message){
+ const game=currentGame(state),tip=adaptation(message);
+ if(developmentalConcern(message))return 'A play session can’t tell you whether there’s a delay. If you’re concerned or often notice a skill they used to have is gone, share what you’ve observed with their pediatrician. For play today, follow what interests them.';
+ if(tip)return 'That makes sense. '+tip+' When they’re ready, try '+game.title+'.';
+ if(/\b(?:harder|easier|level|rung|skip|advance)\b/i.test(message))return 'I choose the next level from what you observe. '+game.why+' Try '+game.title+'.';
+ return 'Try '+game.title+': '+game.setup+'. Tell me what happened after playing.';
+}
+function drawOutcomeButtons(choice){
+ const keyForCard=[s.track,s.nextId,choice.r,choice.variant].join(':');
+ if(!cardToken||cardToken.key!==keyForCard){
+  const token={key:keyForCard};
+  cardToken=token;
+  for(const prior of document.querySelectorAll('[data-result]')){
+   const button=prior.cloneNode(true);
+   button.onclick=e=>{
+    if(e.detail>1||token!==cardToken||!button.isConnected)return;
+    recordTurn(button.dataset.result,D('note').value);
+   };
+   button.onkeydown=e=>{if(e.repeat&&(e.key==='Enter'||e.key===' '))e.preventDefault();};
+   prior.replaceWith(button);
+  }
+ }
+ for(const b of document.querySelectorAll('[data-result]'))b.disabled=outcomeFrameBusy||s.nextId>=Number.MAX_SAFE_INTEGER;
+}
+function recordTurn(result,note=''){
+ if(outcomeFrameBusy)return;
+ const before=s,updated=add(before,result,developmentalConcern(note)?'':note,before.nextId);
+ if(updated===before)return;
+ outcomeFrameBusy=true;
+ composerDraft='';s={...updated,awaitingSetup:false};
+ const game=currentGame(s),utterance=labels[result];
+ const reply={alone:'Nice. They found their own way.',help:'Your help gave them a way in. Give them a little more time before the next hint.',tried:'Trying is part of play. You can model it once, then wait.',unknown:'No need to push it. See what catches their attention next.'}[result];
+ const receipt='✓ Recorded: '+utterance+'. '+reply+' '+game.why+' Next: '+game.title+'.';
+ coachTurn(utterance,receipt,before,true);
+ requestAnimationFrame(()=>{
+  outcomeFrameBusy=false;
+  drawOutcomeButtons(next(s));
+ });
+}
+function coachTurn(message,fallback,context=s,isOutcome=false,localOnly=false){
+ const assistant={role:'assistant',text:fallback};
+ const rows=persistConversation([...(s.conversation??[]),{role:'user',text:message},assistant]);
+ if(liveAi&&!localOnly&&!developmentalConcern(message)&&rows.includes(assistant)){
+  const game=currentGame(context);
+  coachQueue.push({generation:scopeEpoch,guest:copyKey===key,age:context.intake.months,
+   track:COACH_TRACKS[context.track],rung:game.rung,message,assistant,isOutcome});
+  coachQueue=coachQueue.filter(job=>rows.includes(job.assistant));
+ }
+ render();
+ void drainCoach();
+}
+async function drainCoach(){
+ if(coachRunning||!coachQueue.length)return;
+ const generation=scopeEpoch;
+ coachRunning=true;aiPending=true;render();
+ try{
+  while(generation===scopeEpoch&&coachQueue.length){
+   const job=coachQueue.shift();
+   if(job.generation!==generation||!s.conversation?.includes(job.assistant))continue;
+   try{
+    const headers={'content-type':'application/json'};
+    if(job.guest)headers['X-PlayAlong-Mode']='demo';
+    else{
+     const token=await window.playCloudToken?.();
+     if(generation!==scopeEpoch)return;
+     if(!token)continue;
+     headers['X-PlayAlong-Firebase']=token;
+    }
+    if(!s.conversation?.includes(job.assistant))continue;
+    const res=await fetch('/api/chat',{method:'POST',headers,
+     body:JSON.stringify({turn_id:crypto.randomUUID(),message:job.message,age_months:job.age,track:job.track,rung:job.rung}),
+     signal:AbortSignal.timeout(12000)});
+    if(generation!==scopeEpoch)return;
+    if(!res.ok)continue;
+    const data=await res.json();
+    if(generation!==scopeEpoch)return;
+    if(typeof data?.reply!=='string'||!data.reply.trim()||!s.conversation?.includes(job.assistant))continue;
+    const card=cleanCard(data.card),prefix=job.isOutcome?job.assistant.text+' ':'';
+    persistConversation(s.conversation.map(row=>row===job.assistant?{role:'assistant',
+     text:(prefix+data.reply).slice(0,650),...(card?{card}:{})}:row));
+    render();
+   }catch{/* The already-visible conversational fallback remains. */}
+  }
+ }finally{
+  if(generation===scopeEpoch){coachRunning=false;aiPending=false;render();}
+ }
+}
+for(const button of document.querySelectorAll('[data-coach-quick]'))button.onclick=()=>{
+ const prompt=button.dataset.coachQuick;
+ if(s.intake?.stage==='play')coachTurn(prompt,localCoachReply(s,prompt));
+};
+D('note').oninput=()=>{composerDraft=D('note').value.slice(0,240);};
+D('note-form').onsubmit=e=>{
+ e.preventDefault();
+ const note=D('note').value.trim().slice(0,240);if(!note)return;
+ composerDraft='';
+ if(developmentalConcern(note)){
+   coachTurn('Development question (details not saved)',localCoachReply(s,note),s,false,true);
+   return;
+ }
+ if((s.intake?.stage??'age')!=='play'){s={...intakeReply(s,note),draftNote:''};render();return;}
+ s={...s,draftNote:''};
+ coachTurn(note,localCoachReply(s,note));
+};
+
+
+render();
+if(typeof window!=='undefined')window.playTrails={
+  switchCopy(scopedKey,value){resetCoachScope();copyKey=scopedKey||key;s=value||fresh();composerDraft=typeof s.draftNote==='string'?s.draftNote.slice(0,240):'';s={...s,draftNote:'',awaitingSetup:false,conversation:conversation(s)};D('note').value='';refreshGuestRecovery();render();},
+  browserCopy(){if(guestRecovery)return null;try{return JSON.parse(localStorage.getItem(key))||fresh();}catch{return fresh();}},
+  hasGuestRecovery:()=>guestRecovery,
+  hasGuestReadFailure:()=>guestReadFailed,
+  validGuestCopy,
+  localKey:key,
+  clearCopy(scopedKey){try{localStorage.removeItem(scopedKey);}catch{}}
+};
+if(typeof window!=='undefined')fetch('/api/capabilities',{signal:AbortSignal.timeout(2000)})
+  .then(r=>r.ok?r.json():null).then(c=>{if(c?.service==='playalong-rust'&&c.live_ai===true){liveAi=true;render();}}).catch(()=>{});
+</script><script type="module" src="./cloud.mjs"></script></html>
