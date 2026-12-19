@@ -1,33 +1,50 @@
-import React, { useMemo, useRef, useState } from 'react';
-import { SafeAreaView, Platform, Pressable, Text, View } from 'react-native';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { SafeAreaView, Platform, Pressable, ScrollView, Text, View } from 'react-native';
+import AsyncStorage from '@react-native-async-storage/async-storage';
 import { ChatView, useChat, ChatThemeProvider } from 'react-native-ai-chat-kit';
 import { createPlayAlongTransport, type Session } from './src/transport';
 import { GameCard } from './src/GameCard';
-import { CHILD_TAPS, childTap, enterChildMode, exitChildMode, loadGuestId, loadSession, saveSession, sessionProgress, type ChildState, type KV } from './src/state';
+import { CHILD_TAPS, childTap, enterChildMode, exitChildMode, loadGuestId, loadSession, saveSession, sessionProgress, type ChildState, createResilientStore, type KV } from './src/state';
 
 const API_BASE = process.env.EXPO_PUBLIC_API_BASE ?? (Platform.OS === 'web' ? '' : 'https://playalong-nuf24ayg7a-uc.a.run.app');
 // Web: localStorage (guest id + session survive reload, dist parity).
-// Native: in-memory for now — guest/session reset per launch until a native
-// store (AsyncStorage/SecureStore) slice lands; no new native dep here.
-const memory = new Map<string, string>();
-const store: KV = Platform.OS === 'web' && typeof localStorage !== 'undefined' ? localStorage : {
-  getItem: k => memory.get(k) ?? null, setItem: (k, v) => { memory.set(k, v); }, removeItem: k => { memory.delete(k); },
-};
+// Native: AsyncStorage (in Expo Go) behind a resilient sync cache — guest
+// id + session survive relaunch; any backend failure falls back to
+// memory-only for the session instead of crashing.
+const nativeStore = Platform.OS === 'web' ? null : createResilientStore(AsyncStorage);
+const store: KV = Platform.OS === 'web' && typeof localStorage !== 'undefined' ? localStorage : nativeStore!;
+// Share/deep link straight into child mode on web (?child=1).
+const startInChild = Platform.OS === 'web' && typeof location !== 'undefined' && /[?&]child=1\b/.test(location.search);
 
 export default function App() {
   const session = useRef<Session>(loadSession(store));
-  const guestId = useMemo(() => loadGuestId(store, () => 'expo-' + Math.random().toString(36).slice(2) + Date.now().toString(36)), []);
-  const [child, setChild] = useState<ChildState>({ on: false, story: '', storyVariant: 0, againVariant: 0 });
+  const [guestId, setGuestId] = useState(() => loadGuestId(store, () => 'expo-' + Math.random().toString(36).slice(2) + Date.now().toString(36)));
+  const [ready, setReady] = useState(Platform.OS === 'web');
+  useEffect(() => { // native: hydrate cache, then adopt persisted guest/session
+    if (!nativeStore) return;
+    let live = true;
+    nativeStore.hydrate().then(() => {
+      if (!live) return;
+      session.current = loadSession(store);
+      setGuestId(loadGuestId(store, () => guestId));
+      setReady(true);
+    });
+    return () => { live = false; };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+  const [child, setChild] = useState<ChildState>(() => startInChild ? enterChildMode(session.current.interest) : { on: false, story: '', storyVariant: 0, againVariant: 0 });
   const transport = useMemo(
     () => createPlayAlongTransport({ apiBase: API_BASE, guestId, getSession: () => session.current, onSession: s => saveSession(store, s) }),
     [guestId],
   );
   const chat = useChat({ transport, backgroundRecovery: false });
   const turns = chat.messages.filter(m => m.role === 'user').length;
+  if (!ready) return (<ChatThemeProvider colorScheme="auto"><SafeAreaView style={{ flex: 1, padding: 24 }}><Text>PlayAlong…</Text></SafeAreaView></ChatThemeProvider>);
   if (child.on) {
     return (
       <ChatThemeProvider colorScheme="auto">
-        <SafeAreaView style={{ flex: 1, padding: 24, gap: 16 }}>
+        <SafeAreaView style={{ flex: 1 }}>
+        <ScrollView contentContainerStyle={{ padding: 24, gap: 16, maxWidth: 560, width: '100%', alignSelf: 'center' }}>
           <Text style={{ fontSize: 28, lineHeight: 40 }}>{child.story}</Text>
           {CHILD_TAPS.map(t => (
             <Pressable key={t.prompt} accessibilityRole="button" onPress={() => setChild(c => childTap(c, t.prompt, session.current.interest))}
@@ -38,6 +55,7 @@ export default function App() {
           <Pressable accessibilityRole="button" onPress={() => setChild(exitChildMode)} style={{ minHeight: 56, alignItems: 'center', justifyContent: 'center' }}>
             <Text style={{ fontSize: 18 }}>Grown-up view</Text>
           </Pressable>
+        </ScrollView>
         </SafeAreaView>
       </ChatThemeProvider>
     );
