@@ -43,9 +43,9 @@ button.primary{background:#503771;color:#fff;border-color:#503771}button.primary
       <div class="choices" aria-label="What happened?">
         <button class="primary" data-result="alone">Did it alone</button><button data-result="help">Did it with help</button>
         <button data-result="tried">Tried, not yet</button><button data-result="unknown">Not interested / unsure</button>
-      </div><div class="child-taps" id="child-taps" hidden><button type="button" data-child-tap="Again again please!">↻ Again!</button><button type="button" data-child-tap="Tell me a story please!">📖 Story please</button><button type="button" data-child-tap="All done. Stop please.">✋ All done</button><button type="button" id="child-mode-off">Grown-up view</button></div><div class="coach-quick" aria-label="Quick chat suggestions"><button type="button" id="child-mode-on">Child mode</button><button type="button" data-coach-quick="Try something quieter">Something quieter</button><button type="button" data-coach-quick="Give me a different game">Different game</button><button type="button" data-coach-quick="What next?">What next?</button></div></section>
+      </div><div class="child-taps" id="child-taps" hidden><button type="button" data-child-tap="Again again please!">↻ Again!</button><button type="button" data-child-tap="Tell me a story please!">📖 Story please</button><button type="button" data-child-tap="All done. Stop please.">✋ All done</button><button type="button" id="child-mode-off">Grown-up view</button></div><div class="coach-quick" aria-label="Quick chat suggestions"><button type="button" id="child-mode-on">Child mode</button><button type="button" data-coach-quick="Try something quieter">Something quieter</button><button type="button" data-coach-quick="Give me a different game">Different game</button><button type="button" data-coach-quick="What next?">What next?</button><button type="button" id="share-play">🔗 Share play link</button></div></section>
     </div></div>
-    <p id="quota-status" class="muted" role="status">Live coach turns left today: checking… Suggested games always work.</p><p id="coach-typing" class="muted" role="status" hidden>PlayAlong is thinking…</p><form id="note-form" class="composer"><label for="note" class="sr-only" id="composer-label">Reply to PlayAlong</label>
+    <p id="share-status" class="muted" role="status" hidden></p><p id="quota-status" class="muted" role="status">Live coach turns left today: checking… Suggested games always work.</p><p id="coach-typing" class="muted" role="status" hidden>PlayAlong is thinking…</p><form id="note-form" class="composer"><label for="note" class="sr-only" id="composer-label">Reply to PlayAlong</label>
       <div class="composer-row"><textarea id="note" rows="1" maxlength="240" placeholder="They lifted the cloth without a hint…"></textarea><button type="submit" id="add-note">Send</button></div><p id="composer-hint" class="muted"></p>
     </form>
   </section>
@@ -527,6 +527,31 @@ D('note-form').onsubmit=e=>{
  coachTurn(note,localCoachReply(s,note),s,false,/different game|quieter|story|pretend/i.test(note));
 };
 
+
+// Slotbound Step6: no-install share link ?play=1&age=36&interest=dinosaurs,blocks,pretend%20soup
+function sharePlayLink(){
+ const months=Math.min(36,Math.max(6,Math.round(s.intake?.months||24)));
+ const interest=String(s.intake?.interest||'a favorite toy').slice(0,120);
+ const base=(typeof location!=='undefined'&&location.origin&&location.origin!=='null')?location.origin+location.pathname:'https://playalong-nuf24ayg7a-uc.a.run.app/';
+ return base+'?play=1&age='+months+'&interest='+encodeURIComponent(interest);
+}
+function applyShareLink(){
+ try{
+  const q=new URLSearchParams(typeof location!=='undefined'?location.search||'':'');
+  if(q.get('play')!=='1')return false;
+  const age=Math.min(36,Math.max(6,Math.round(Number(q.get('age'))||24)));
+  const interest=String(q.get('interest')||'a favorite toy').replace(/[<>"']/g,'').trim().slice(0,120)||'a favorite toy';
+  s=intakeReply(intakeReply(fresh(),age+' months'),interest);
+  guestRecovery=false;guestReadFailed=false;
+  return true;
+ }catch{return false;}
+}
+D('share-play').onclick=async()=>{
+ const link=sharePlayLink(),st=D('share-status');st.hidden=false;
+ try{await navigator.clipboard.writeText(link);st.textContent='Play link copied — send it to a friend, no install or account needed: '+link;}
+ catch{st.textContent='Copy this play link (no install or account needed): '+link;}
+};
+applyShareLink();
 
 render();
 if(typeof window!=='undefined')window.playTrails={
