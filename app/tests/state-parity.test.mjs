@@ -1,5 +1,5 @@
 import test from 'node:test'; import assert from 'node:assert';
-import { loadGuestId, validGuestId, loadSession, saveSession, sanitizeSession, boundConversation, enterChildMode, childTap, exitChildMode, sessionProgress } from '../src/state.ts';
+import { loadGuestId, validGuestId, loadSession, saveSession, sanitizeSession, boundConversation, enterChildMode, childTap, exitChildMode, sessionProgress, createResilientStore } from '../src/state.ts';
 import { createPlayAlongTransport, updateSession } from '../src/transport.ts';
 const mem=()=>{const m=new Map();return{getItem:k=>m.get(k)??null,setItem:(k,v)=>m.set(k,v),removeItem:k=>m.delete(k)}};
 test('guest id persists and validates',()=>{const s=mem();const a=loadGuestId(s,()=>'expo-abcdefghijklmnop');assert.ok(validGuestId(a));assert.equal(loadGuestId(s,()=>'expo-zzzzzzzzzzzzzzzz'),a);s.setItem('playalong:guest-id','bad!');assert.ok(validGuestId(loadGuestId(s,()=>'expo-abcdefghijklmnop')));});
@@ -8,3 +8,28 @@ test('conversation bounded',()=>{const rows=Array.from({length:60},(_,i)=>({role
 test('child mode taps/story/all-done/exit',()=>{let c=enterChildMode('dinosaurs');assert.ok(c.on&&c.story.length>10);const s1=c.story;c=childTap(c,'Tell me a story please!','dinosaurs');assert.notEqual(c.story,s1);c=childTap(c,'All done. Stop please.');assert.match(c.story,/All done/);c=childTap(c,'Again again please!');assert.match(c.story,/Again/);assert.equal(exitChildMode(c).on,false);});
 test('progress + outcome rung adaptation',()=>{assert.match(sessionProgress(0),/first game/);assert.match(sessionProgress(2),/2 turns/);const s={ageMonths:36,track:'social_pretend',rung:4};updateSession(s,'Did it alone');assert.equal(s.rung,5);updateSession(s,'Not yet / not into it');assert.equal(s.rung,4);});
 test('local-only safety never fetches',async()=>{let fetched=false;const t=createPlayAlongTransport({apiBase:'',guestId:'expo-abcdefghijklmnop',getSession:()=>({ageMonths:36,track:'social_pretend',rung:4,interest:'dinosaurs'}),fetchFn:async()=>{fetched=true;throw new Error('must not fetch')}});const chunks=[];for await(const c of t({messages:[{id:'1',role:'user',content:'he swallowed a coin'}]}))chunks.push(c);assert.equal(fetched,false);assert.ok(chunks.some(c=>c.type==='text-delta'));assert.ok(chunks.some(c=>c.type==='tool-call-start'));});
+
+test('native persistence: guest+session survive relaunch via async backend',async()=>{
+  const disk=new Map();
+  const backend={getItem:async k=>disk.get(k)??null,setItem:async(k,v)=>{disk.set(k,v)},removeItem:async k=>{disk.delete(k)}};
+  const first=createResilientStore(backend);
+  assert.equal(await first.hydrate(),'backend');
+  const id=loadGuestId(first,()=>'expo-abcdefghijklmnop');
+  saveSession(first,{ageMonths:24,track:'communication',rung:3,interest:'trains'});
+  await new Promise(r=>setTimeout(r,0)); // write-through settles
+  const relaunch=createResilientStore(backend);
+  assert.equal(await relaunch.hydrate(),'backend');
+  assert.equal(loadGuestId(relaunch,()=>'expo-zzzzzzzzzzzzzzzz'),id);
+  assert.deepEqual(loadSession(relaunch),{ageMonths:24,track:'communication',rung:3,interest:'trains',note:undefined});
+});
+test('native persistence fallback: backend failure degrades to memory, no crash',async()=>{
+  const broken={getItem:async()=>{throw new Error('unavailable')},setItem:async()=>{throw new Error('unavailable')},removeItem:async()=>{throw new Error('unavailable')}};
+  const s=createResilientStore(broken);
+  assert.equal(await s.hydrate(),'memory'); assert.equal(s.kind(),'memory');
+  const id=loadGuestId(s,()=>'expo-abcdefghijklmnop'); assert.ok(validGuestId(id));
+  saveSession(s,{ageMonths:18,track:'memory',rung:2,interest:'balls'});
+  assert.equal(loadSession(s).interest,'balls'); // cache still serves session
+  const none=createResilientStore(null);
+  assert.equal(await none.hydrate(),'memory');
+  assert.ok(validGuestId(loadGuestId(none,()=>'expo-abcdefghijklmnop')));
+});
