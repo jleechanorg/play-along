@@ -116,13 +116,34 @@ function interestGame(t,start,track,cycle=0){
   {track:3,title:'Dino soup in a block pot',prompt:'Build a little pot from blocks. Put a toy dinosaur beside it, stir pretend soup together, and let them feed the dinosaur a spoonful.',script:'“Block pot ready! Stir, stir the dino soup. Dino, taste it — yum or yuck?”',watch:'Stirring, feeding the dinosaur, adding a block ingredient, or choosing yum/yuck.',why:'Led by dinosaurs, blocks, and pretend soup together — not a generic game with their words tacked on.'},
   {track:2,title:'Dino block tower soup shop',prompt:'Stack blocks into a soup shop counter. The dinosaur orders soup; knock one block down together, rebuild it, and serve the dinosaur.',script:'“Dino wants soup! Build the shop… crash! Build it again. Here, Dino!”',watch:'Stacking, knocking down, rebuilding, or handing soup to the dinosaur.',why:'A different dinosaurs-and-blocks game, still in their pretend-soup world.'},
   {track:1,title:'Dino soup choices',prompt:'Offer two pretend soup ingredients from their blocks or toys. Let them point, gesture, or say which one goes in the dinosaur soup, then stir it in.',script:'“Dino soup needs one more. This one or this one? … In it goes — stir, stir!”',watch:'A point, look, sound, or word choosing an ingredient.',why:'Same beloved soup play, now practicing making a choice.'}];
- else if(has(/soup|cook|kitchen|tea|cafe|café/))games=[{track:3,title:'Pretend soup together',prompt:'Use a bowl or blocks as a pot. Stir pretend soup, add one ingredient they choose, and taste it together.',script:'“Stir the soup. What goes in next? … Taste — yum!”',watch:'Stirring, adding, tasting, or offering you a spoonful.',why:'Starting with their pretend cooking, easier than a catalog game.'}];
- else if(has(/dino/))games=[{track:0,title:'Where is the dinosaur?',prompt:'Hide a toy dinosaur partway behind a block or cloth while they watch. Pause, then let them find it and make it stomp.',script:'“Dino is hiding… where is Dino? … Stomp, stomp, you found Dino!”',watch:'Looking or reaching where the dinosaur went, then stomping it.',why:'A dinosaur hiding game led by what they love.'}];
- else if(has(/block|build|tower/))games=[{track:2,title:'Build, crash, build again',prompt:'Stack two or three blocks together. Pause before the last one, let them add it or knock the tower down, then rebuild.',script:'“Up, up… one more block. Crash! Build it again?”',watch:'Adding a block, knocking down, or asking for again.',why:'A block-building game led by what they love.'}];
- else if(has(/car|truck|train/))games=[{track:2,title:'Car goes, car stops',prompt:'Roll a toy car a short way, stop it with your hand, pause, then let them push it again. Add a block ramp only if they want more.',script:'“Car go… vroom! Stop. Your turn — push!”',watch:'Pushing, stopping, or saying/signaling go again.',why:'A car game led by what they love.'}];
- else if(has(/bubble|water|splash/))games=[{track:2,title:'Bubble pop, bubble again',prompt:'Blow or pretend one bubble at a time. Pause, let them pop it, then wait for their signal for another.',script:'“Bubble… pop! Again?”',watch:'Reaching to pop, or signaling again.',why:'A bubble game led by what they love.'}];
- else if(has(/cat|kitten/))games=[{track:0,title:'Find the cat',prompt:'Hide a stuffed cat partway under a cloth while they watch. Pause, then let them find it.',script:'“Where is the cat? … Meow! You found the cat!”',watch:'Looking or reaching where the cat went.',why:'A cat game led by what they love.'}];
- else games=items.map(item=>({track,title:'Play with '+item,prompt:'Put '+item+' where they can see and reach it. Take one playful turn with '+item+', pause, and copy what they do next.',script:'“Look, '+item+'! Your turn. … Again?”',watch:'A look, reach, sound, or move toward '+item+'.',why:'Starting easier, led by what they already love: '+item+'.'}));
+ else if(has(/soup|cook|kitchen|tea|cafe|café/))games=[
+  {track:3,title:'Pretend soup together',prompt:'Use a bowl or blocks as a pot. Stir pretend soup, add one ingredient they choose, and taste it together.',script:'“Stir the soup. What goes in next? … Taste — yum!”',watch:'Stirring, adding, tasting, or offering you a spoonful.',why:'Starting with their pretend cooking, easier than a catalog game.'},
+  {track:1,title:'Soup ingredient choices',prompt:'Offer two pretend ingredients. Let them point, gesture, or say which goes in the soup, then stir their choice in together.',script:'“Soup needs one more. This one or this one? … In it goes — stir, stir!”',watch:'A point, look, sound, or word choosing an ingredient.',why:'Same pretend soup, now practicing making a choice.'},
+  {track:3,title:'Serve the soup',prompt:'Ladle pretend soup into a cup or bowl for a stuffed friend. Blow on it together, offer a taste, then ask if the friend wants more.',script:'“Hot soup! Blow, blow… taste. More soup?”',watch:'Pouring, blowing, offering, or signaling more.',why:'Same pretend soup, now caring for a friend.'}];
+ else if(has(/dino/))games=[
+  {track:0,title:'Where is the dinosaur?',prompt:'Hide a toy dinosaur partway behind a block or cloth while they watch. Pause, then let them find it and make it stomp.',script:'“Dino is hiding… where is Dino? … Stomp, stomp, you found Dino!”',watch:'Looking or reaching where the dinosaur went, then stomping it.',why:'A dinosaur hiding game led by what they love.'},
+  {track:2,title:'Dino stomps and stops',prompt:'Stomp the dinosaur slowly toward them, stop, pause, and let them stomp it back or signal go again.',script:'“Stomp, stomp… stop! Your turn — stomp Dino!”',watch:'Stomping, pushing Dino, or signaling again.',why:'A different dinosaur game: taking turns stomping.'},
+  {track:3,title:'Feed the dinosaur',prompt:'Offer the dinosaur pretend food, let them choose a bite, and make a big yum or yuck face together.',script:'“Dino is hungry. This bite or this bite? … Yum!”',watch:'Choosing, feeding, or reacting yum/yuck.',why:'A different dinosaur game: pretend feeding.'}];
+ else if(has(/block|build|tower/))games=[
+  {track:2,title:'Build, crash, build again',prompt:'Stack two or three blocks together. Pause before the last one, let them add it or knock the tower down, then rebuild.',script:'“Up, up… one more block. Crash! Build it again?”',watch:'Adding a block, knocking down, or asking for again.',why:'A block-building game led by what they love.'},
+  {track:1,title:'Block choices',prompt:'Offer two blocks. Let them choose one by look, reach, or word, then put their block on the tower together.',script:'“This block or this block? … Up it goes!”',watch:'Choosing a block, then watching it join the tower.',why:'Same blocks, now practicing making a choice.'},
+  {track:3,title:'Block house for a friend',prompt:'Make a little block house, put a stuffed friend inside, knock on the door, and wave hello together.',script:'“Knock, knock. Who is home? Hello, friend!”',watch:'Placing the friend, knocking, or waving.',why:'Same blocks, now pretend play with a friend.'}];
+ else if(has(/car|truck|train/))games=[
+  {track:2,title:'Car goes, car stops',prompt:'Roll a toy car a short way, stop it with your hand, pause, then let them push it again. Add a block ramp only if they want more.',script:'“Car go… vroom! Stop. Your turn — push!”',watch:'Pushing, stopping, or saying/signaling go again.',why:'A car game led by what they love.'},
+  {track:0,title:'Where did the car go?',prompt:'Drive the car partway under a cloth while they watch. Pause, then let them lift the cloth and drive it out.',script:'“Car is hiding… where is the car? … Vroom, there it is!”',watch:'Looking or reaching where the car went.',why:'A different car game: finding the hidden car.'},
+  {track:1,title:'Car wash choices',prompt:'Pretend the car is dirty. Offer a dry cloth or a pretend splash, let them choose, then clean the car together.',script:'“Dirty car! Wipe or splash? … All clean!”',watch:'Choosing wipe or splash, then wiping the car.',why:'A different car game: choosing how to clean it.'}];
+ else if(has(/bubble|water|splash/))games=[
+  {track:2,title:'Bubble pop, bubble again',prompt:'Blow or pretend one bubble at a time. Pause, let them pop it, then wait for their signal for another.',script:'“Bubble… pop! Again?”',watch:'Reaching to pop, or signaling again.',why:'A bubble game led by what they love.'},
+  {track:0,title:'Catch the bubble',prompt:'Float or pretend a bubble slowly toward their hand. Pause just before it lands and let them reach to catch it.',script:'“Bubble coming… catch it! Pop!”',watch:'Reaching, catching, or popping the bubble.',why:'A different bubble game: catching instead of popping.'},
+  {track:1,title:'Bubble up, bubble down',prompt:'Point up as a bubble rises and down as it falls. Pause and let them point, look, or say up or down with you.',script:'“Bubble up, up… bubble down. Up or down?”',watch:'Looking or pointing up and down with the bubble.',why:'A different bubble game: following up and down.'}];
+ else if(has(/cat|kitten/))games=[
+  {track:0,title:'Find the cat',prompt:'Hide a stuffed cat partway under a cloth while they watch. Pause, then let them find it.',script:'“Where is the cat? … Meow! You found the cat!”',watch:'Looking or reaching where the cat went.',why:'A cat game led by what they love.'},
+  {track:3,title:'Feed the cat',prompt:'Offer the stuffed cat pretend food or milk. Let them hold the dish, then make a happy meow together.',script:'“Cat is hungry. Here, Cat… meow, yum!”',watch:'Offering food, holding the dish, or meowing.',why:'A different cat game: pretend feeding.'},
+  {track:1,title:'Cat says, you say',prompt:'Make a soft meow, pause for their sound, then copy their sound back like a cat conversation.',script:'“Meow… your turn. Meow!”',watch:'A sound, smile, or look answering the cat.',why:'A different cat game: trading sounds.'}];
+ else games=items.flatMap(item=>[
+  {track,title:'Play with '+item,prompt:'Put '+item+' where they can see and reach it. Take one playful turn with '+item+', pause, and copy what they do next.',script:'“Look, '+item+'! Your turn. … Again?”',watch:'A look, reach, sound, or move toward '+item+'.',why:'Starting easier, led by what they already love: '+item+'.'},
+  {track:0,title:'Where is '+item+'?',prompt:'Hide '+item+' partway under a cloth while they watch. Pause, then let them find '+item+' and hold it up.',script:'“Where is '+item+'? … You found '+item+'!”',watch:'Looking or reaching where '+item+' went.',why:'A different game with '+item+': finding it.'},
+  {track:1,title:'Choose with '+item,prompt:'Offer '+item+' and one other toy. Let them choose by look, reach, gesture, or word, then play with their choice first.',script:'“'+item+' or this one? … You chose it!”',watch:'Choosing between '+item+' and the other toy.',why:'A different game with '+item+': making a choice.'}]);
  const g=games[Math.abs(cycle)%games.length];
  return {...g,r,variant:Math.abs(cycle)%2,cycle};
 }
@@ -132,18 +153,27 @@ function overrideGame(state,mode){
   const base=state.override&&!/^Quiet /.test(state.override.title)?state.override:interestGame(x,state.start,state.track,state.override?.cycle||0);
   return {...base,title:'Quiet '+base.title.replace(/^Quiet /,''),prompt:'Whisper and slow down, no background sound. '+base.prompt,script:'Whisper: '+base.script,watch:'A quiet look, reach, gesture, or soft sound in '+base.title+'.',why:'Same interest-led game, quieter — this replaced the main card and kept '+interestItems(x).join(', ')+'.'};
  }
- const cycle=(Number.isSafeInteger(state.override?.cycle)?state.override.cycle:-1)+1;
- const g=interestGame(x,state.start,state.track,cycle);
+ let cycle=(Number.isSafeInteger(state.override?.cycle)?state.override.cycle:-1)+1;
+ let g=interestGame(x,state.start,state.track,cycle);
+ if(state.override&&g.title===state.override.title.replace(/^Quiet /,'')){cycle++;g=interestGame(x,state.start,state.track,cycle);}
  return {...g,why:g.why+' Different game '+(cycle+1)+' — tap Different again to cycle to another.'};
 }
-function storyText(state){const x=interestItems(state.intake?.interest)[0].replace(/s$/,'');return 'Once there was a '+x+'. Tap, tap, tap — it was looking for a friend. “Hello!” said the friend. They played together, then snuggled down. The end. Again?';}
+function interestUpdate(note){
+ const m=String(note).trim().match(/^(?:update|change|set)(?:\s+(?:her|his|their))?\s+interest(?:\s+to|\s+is)?\s+(.+)$/i)
+  ||String(note).trim().match(/^(?:she|he|they|my child|my kid)\s+(?:now\s+)?(?:loves?|likes?|is into)\s+(.+)$/i)
+  ||String(note).trim().match(/^(?:now\s+)?(?:loves?|likes?)\s+(.+)$/i);
+ if(!m)return null;
+ const interest=m[1].trim().replace(/[.!?]+$/,'').slice(0,120);
+ return interest&&!/^(it|that|this|playing|the game)$/i.test(interest)?interest:null;
+}
+function storyText(state){const x=interestItems(state.intake?.interest)[0].replace(/^(?:pretend|making)\s+/,'').replace(/s$/,'');return 'Once there was a little '+x+'. Tap, tap, tap — it was looking for a friend. “Hello!” said the friend. They played together, then snuggled down. The end. Again?';}
 function score(history,c){
   const m=new Map();for(const a of history)if(a.track===c&&a.result==='alone'){
     if(!m.has(a.rung))m.set(a.rung,new Set());m.get(a.rung).add(a.variant);
   }return m;
 }
 function next(s){
-  if(s.override)return {...s.override,mastered:-1,seen:0,title:s.override.why};
+  if(s.override)return {...s.override,mastered:-1,seen:0};
   const m=score(s.history,s.track);
   let mastered=-1;for(const [r,v] of m)if(v.size>=2&&r>mastered)mastered=r;
   const rows=s.history.filter(a=>a.track===s.track),latest=rows.at(-1),previous=rows.at(-2);
@@ -251,7 +281,9 @@ function render(){
   D('note').placeholder=i.stage==='age'?'e.g. One year':i.stage==='interest'?'e.g. Cats and peekaboo':'Tell me what happened, or ask anything…';
   D('composer-hint').textContent=playing?'Quick note, then back to play. Don’t include names or medical details.':'Press Enter to send.';
   const thread=D('ai-history'),currentCard=D('game-card');
-  if(currentCard.parentNode!==D('game-area'))D('game-area').insertBefore(currentCard,D('coach-typing'));
+  const childMode=document.body.classList.contains('child-mode');
+  if(childMode){if(currentCard.parentNode!==D('game-area'))D('game-area').insertBefore(currentCard,D('quota-status'));}
+  else if(currentCard.parentNode!==D('game-area'))D('game-area').insertBefore(currentCard,D('coach-typing'));
   thread.replaceChildren();
   let lastAssistant=null;
   for(const turn of conversation(s)){
@@ -269,7 +301,7 @@ function render(){
     }
     thread.append(li);
   }
-  if(playing&&lastAssistant)lastAssistant.append(currentCard);
+  if(playing&&lastAssistant&&!childMode)lastAssistant.append(currentCard);
   D('add-note').disabled=false;D('coach-typing').hidden=!aiPending;
   D('age').value=Number.isInteger(i.months)?Math.min(5,cohort(i.months)):s.start;D('track').value=c.track??s.track;
   D('step').textContent=trail[0]+' · Rung '+(c.r+1)+' of 6 · Game '+(c.variant+1)+' of 2';
@@ -296,11 +328,17 @@ function render(){
 D('track').onchange=e=>{s={...s,track:Number(e.target.value),override:null,probe:null};render();};
 D('age').onchange=e=>{const b=Number(e.target.value),months=[8,11,15,21,27,33][b];s={...s,start:Math.max(0,b-2),override:null,probe:null,intake:{...(s.intake??{stage:'play',turns:[]}),months}};render();};
 function exitChildMode(){document.body.classList.remove('child-mode');D('child-taps').hidden=true;D('child-story').hidden=true;D('child-story').textContent='';}
+let resetArmed=false,resetArmTimer=null;
 D('reset').onclick=()=>{
  const hasState=s.history.length||s.conversation?.length||(s.intake?.stage&&s.intake.stage!=='age');
- if(hasState&&!confirm('Reset demo? This clears the conversation, journal, and game card and starts fresh.'))return;
+ if(hasState&&!resetArmed){
+  resetArmed=true;D('reset').textContent='Tap again to reset demo';
+  clearTimeout(resetArmTimer);resetArmTimer=setTimeout(()=>{resetArmed=false;D('reset').textContent='Reset demo';},5000);
+  return;
+ }
+ resetArmed=false;clearTimeout(resetArmTimer);D('reset').textContent='Reset demo';
  resetCoachScope();exitChildMode();
- try{localStorage.removeItem(copyKey);}catch{}
+ try{for(const k of [copyKey,copyKey+':pending',key,key+':pending'])localStorage.removeItem(k);}catch{}
  guestRecovery=false;guestReadFailed=false;refreshGuestRecovery();
  s=fresh();composerDraft='';D('note').value='';D('settings').open=false;
  D('quota-status').textContent='Live coach turns left today: checking… Suggested games always work.';
@@ -477,7 +515,15 @@ D('note-form').onsubmit=e=>{
    return;
  }
  if((s.intake?.stage??'age')!=='play'){s={...intakeReply(s,note),draftNote:''};render();return;}
- s={...s,draftNote:''};if(/different game/i.test(note))s={...s,override:overrideGame(s,'different')};else if(/quieter/i.test(note))s={...s,override:overrideGame(s,'quieter')};
+ s={...s,draftNote:''};
+ const updatedInterest=interestUpdate(note);
+ if(updatedInterest){
+  const game=interestGame(updatedInterest,s.start,s.track,0);
+  s={...s,track:game.track,override:game,intake:{...s.intake,interest:updatedInterest}};
+  coachTurn(note,'Updated — led by '+interestItems(updatedInterest).join(', ')+' now. Main card: '+game.title+'. '+game.prompt,s,false,true);
+  return;
+ }
+ if(/different game/i.test(note))s={...s,override:overrideGame(s,'different')};else if(/quieter/i.test(note))s={...s,override:overrideGame(s,'quieter')};
  coachTurn(note,localCoachReply(s,note),s,false,/different game|quieter|story|pretend/i.test(note));
 };
 

@@ -1,0 +1,103 @@
+// Simulates reset / interest-update / Different / child Story against dist/index.html
+// with a minimal fake DOM + localStorage. Run: node scripts/harness.mjs
+import {readFileSync} from 'node:fs';
+import vm from 'node:vm';
+import assert from 'node:assert';
+
+const html=readFileSync(new URL('../dist/index.html',import.meta.url),'utf8');
+const script=[...html.matchAll(/<script>([\s\S]*?)<\/script>/g)][0][1];
+const KEY='play-trails-fictional-v1';
+
+class El{
+ constructor(tag='div'){this.tagName=tag.toUpperCase();this.children=[];this.parentNode=null;
+  this.dataset={};this._text='';this.hidden=false;this.disabled=false;this.value='';
+  this.placeholder='';this.open=false;this.isConnected=true;this.id='';
+  const set=new Set();this.classList={add:c=>set.add(c),remove:c=>set.delete(c),contains:c=>set.has(c)};}
+ get textContent(){return this._text+this.children.map(c=>c.textContent).join('');}
+ set textContent(v){this._text=String(v);for(const c of this.children)c.parentNode=null;this.children=[];}
+ setAttribute(k,v){this[k]=v;}
+ append(...nodes){for(const n of nodes){if(typeof n==='string'){this._text+=n;continue;}
+  n.parentNode?.children.splice(n.parentNode.children.indexOf(n),1);n.parentNode=this;this.children.push(n);}}
+ insertBefore(node,ref){node.parentNode?.children.splice(node.parentNode.children.indexOf(node),1);
+  node.parentNode=this;const i=ref?this.children.indexOf(ref):-1;
+  if(i<0)this.children.push(node);else this.children.splice(i,0,node);}
+ replaceChildren(...nodes){for(const c of this.children)c.parentNode=null;this.children=[];this._text='';this.append(...nodes);}
+ replaceWith(node){const p=this.parentNode;if(!p)return;const i=p.children.indexOf(this);
+  p.children[i]=node;node.parentNode=p;this.parentNode=null;}
+ cloneNode(){const e=new El(this.tagName);e.dataset={...this.dataset};e._text=this._text;e.id=this.id;return e;}
+ focus(){} click(){this.onclick?.({detail:1,preventDefault(){}});}
+}
+
+function boot(storage){
+ const byId={};
+ const mk=(id,tag='div')=>{const e=new El(tag);e.id=id;byId[id]=e;return e;};
+ for(const m of html.matchAll(/ id="([^"]+)"/g))if(!byId[m[1]])mk(m[1]);
+ const body=new El('body'),gameArea=byId['game-area'],aiHistory=byId['ai-history'],gameCard=byId['game-card'];
+ body.append(gameArea,byId['settings']);
+ gameArea.append(byId['chat-history'],aiHistory,gameCard,byId['quota-status'],byId['coach-typing'],byId['note-form']);
+ gameCard.append(byId['child-taps'],byId['child-story']);
+ for(const r of ['alone','help','tried','unknown']){const b=new El('button');b.dataset.result=r;gameCard.append(b);}
+ const childTaps=['Again again please!','Tell me a story please!','All done. Stop please.'].map(p=>{
+  const b=new El('button');b.dataset.childTap=p;byId['child-taps'].append(b);return b;});
+ const quick=['Try something quieter','Give me a different game','What next?'].map(p=>{
+  const b=new El('button');b.dataset.coachQuick=p;gameCard.append(b);return b;});
+ const walk=(e,out=[])=>{out.push(e);for(const c of e.children)walk(c,out);return out;};
+ const document={body,getElementById:id=>byId[id]??mk(id),createElement:t=>new El(t),
+  querySelectorAll:sel=>{const attr=sel.match(/\[data-([\w-]+)\]/)[1]
+    .replace(/-(\w)/g,(_,c)=>c.toUpperCase());
+   return walk(body).filter(e=>attr in e.dataset);}};
+ const localStorage={getItem:k=>storage.has(k)?storage.get(k):null,
+  setItem:(k,v)=>storage.set(k,String(v)),removeItem:k=>storage.delete(k)};
+ const window={scrollTo(){}};
+ const sandbox={document,window,localStorage,console,setTimeout,clearTimeout,
+  requestAnimationFrame:fn=>fn(),confirm:()=>false, // automation dismisses dialogs
+  fetch:()=>Promise.resolve({ok:false,json:async()=>null}),crypto,AbortSignal,URL,Blob};
+ vm.createContext(sandbox);vm.runInContext(script,sandbox);
+ return {byId,body,gameArea,aiHistory,gameCard,childTaps,quick,
+  submit(text){byId['note'].value=text;
+   byId['note-form'].onsubmit({preventDefault(){}});}};
+}
+
+const storage=new Map([[KEY,JSON.stringify({start:2,track:3,nextId:2,history:[],
+ intake:{stage:'play',months:36,interest:'dinosaurs, blocks, and making pretend soup',turns:[]},
+ override:{track:3,r:2,variant:0,cycle:0,title:'Dino soup in a block pot',prompt:'Build a little pot from blocks. Stir pretend soup.',script:'Stir!',watch:'Stirring.',why:'Led by dinosaurs, blocks, and pretend soup.'},
+ conversation:[{role:'user',text:'hi'},{role:'assistant',text:'hello'}]})]]);
+let ui=boot(storage);
+const card=()=>ui.byId['activity'].textContent+' | '+ui.byId['prompt'].textContent;
+assert.match(ui.byId['activity'].textContent,/Dino soup in a block pot/,'main card title is game title, not why');
+console.log('interest-led main card OK:',card());
+
+const seen=new Set([card()]);
+for(let i=0;i<2;i++){ui.quick[1].click();
+ assert.ok(!seen.has(card()),'Different changes main card content: '+card());seen.add(card());}
+console.log('Different cycles distinct games OK:',[...seen].map(s=>s.split(' | ')[0]).join(' -> '));
+
+ui.submit('She loves making pretend soup');
+assert.match(ui.byId['activity'].textContent,/soup/i,'interest update puts soup on main card');
+assert.equal(JSON.parse(storage.get(KEY)).intake.interest,'making pretend soup');
+const soup1=card();ui.quick[1].click();
+assert.notEqual(card(),soup1,'Different after soup update changes content');
+console.log('interest update OK:',soup1,'->',card());
+
+ui.byId['child-mode-on'].click();
+ui.childTaps[1].click(); // Story please -> coachTurn -> render()
+assert.ok(ui.body.classList.contains('child-mode'));
+assert.equal(ui.gameCard.parentNode,ui.gameArea,'game card stays out of hidden #ai-history in child mode');
+assert.equal(ui.byId['child-story'].hidden,false,'child story visible');
+assert.match(ui.byId['child-story'].textContent,/Once there was/,'child story text present');
+console.log('child Story please OK:',ui.byId['child-story'].textContent);
+
+ui.byId['reset'].click();
+assert.match(ui.byId['reset'].textContent,/Tap again/,'reset arms inline, no confirm() needed');
+ui.byId['reset'].click();
+assert.equal(ui.byId['game-card'].hidden,true,'reset hides game card');
+assert.match(ui.byId['intake-prompt'].textContent,/How old/,'reset shows age prompt');
+assert.equal(ui.body.classList.contains('child-mode'),false,'reset exits child mode');
+const saved=JSON.parse(storage.get(KEY));
+assert.equal(saved.intake.stage,'age','saved state is fresh, old state gone');
+assert.ok(!saved.conversation?.length&&!saved.history.length,'conversation/journal cleared');
+
+ui=boot(storage); // reload
+assert.match(ui.byId['intake-prompt'].textContent,/How old/,'reload after reset stays fresh');
+console.log('reset + reload OK');
+console.log('HARNESS PASS reset/story/different/interest-update');
