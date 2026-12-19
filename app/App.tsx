@@ -1,10 +1,10 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { SafeAreaView, Platform, Pressable, ScrollView, Text, View } from 'react-native';
+import { SafeAreaView, Platform, Pressable, ScrollView, Share, Text, View } from 'react-native';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { ChatView, useChat, ChatThemeProvider } from 'react-native-ai-chat-kit';
 import { createPlayAlongTransport, type Session } from './src/transport';
 import { GameCard } from './src/GameCard';
-import { CHILD_TAPS, childTap, enterChildMode, exitChildMode, loadGuestId, loadSession, saveSession, sessionProgress, parseShareLink, type ChildState, createResilientStore, type KV } from './src/state';
+import { CHILD_TAPS, childTap, enterChildMode, exitChildMode, loadGuestId, loadSession, saveSession, sessionProgress, parseShareLink, shareMessage, shareBaseUrl, type ChildState, createResilientStore, type KV } from './src/state';
 
 const API_BASE = process.env.EXPO_PUBLIC_API_BASE ?? (Platform.OS === 'web' ? '' : 'https://playalong-nuf24ayg7a-uc.a.run.app');
 // Web: localStorage (guest id + session survive reload, dist parity).
@@ -47,6 +47,20 @@ export default function App() {
   );
   const chat = useChat({ transport, backgroundRecovery: false });
   const turns = chat.messages.filter(m => m.role === 'user').length;
+  const [shareNote, setShareNote] = useState('');
+  const onShare = async () => {
+    const msg = shareMessage(session.current, shareBaseUrl(Platform.OS, Platform.OS === 'web' && typeof location !== 'undefined' ? location.origin : undefined));
+    try {
+      if (Platform.OS === 'web') {
+        const nav = navigator as Navigator & { share?: (d: { title: string; text: string; url: string }) => Promise<void> };
+        if (nav.share) { await nav.share(msg); setShareNote('Shared — they land straight in this round.'); return; }
+        await navigator.clipboard.writeText(msg.url);
+        setShareNote('Link copied — send it to another caregiver; no install needed.');
+        return;
+      }
+      await Share.share({ title: msg.title, message: msg.text + ' ' + msg.url, url: msg.url });
+    } catch { setShareNote(msg.url); } // never dead-end: show the link itself
+  };
   if (!ready) return (<ChatThemeProvider colorScheme="auto"><SafeAreaView style={{ flex: 1, padding: 24 }}><Text>PlayAlong…</Text></SafeAreaView></ChatThemeProvider>);
   if (child.on) {
     return (
@@ -73,10 +87,14 @@ export default function App() {
       <SafeAreaView style={{ flex: 1 }}>
         <View style={{ paddingHorizontal: 16, paddingTop: 8, flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' }}>
           <Text accessibilityLiveRegion="polite" style={{ flex: 1 }}>{sessionProgress(turns)}</Text>
+          <Pressable accessibilityRole="button" accessibilityLabel="Share this round" onPress={onShare} style={{ padding: 10 }}>
+            <Text>Share</Text>
+          </Pressable>
           <Pressable accessibilityRole="button" onPress={() => setChild(enterChildMode(session.current.interest))} style={{ padding: 10 }}>
             <Text>Child mode</Text>
           </Pressable>
         </View>
+        {shareNote ? <Text accessibilityLiveRegion="polite" selectable style={{ paddingHorizontal: 16, paddingBottom: 4 }}>{shareNote}</Text> : null}
         <ChatView
           messages={chat.messages}
           send={chat.send}
