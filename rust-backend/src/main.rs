@@ -22,7 +22,9 @@ const GOOGLE_JWKS: &str = "https://www.googleapis.com/service_accounts/v1/jwk/se
 const MAX_BODY: usize = 8192;
 const MAX_REPLY: usize = 32_768;
 const GUEST_OWNER: &str = "guest:demo-kid";
-const GUEST_LIMIT: usize = 20;
+const GUEST_LIMIT: usize = 10;
+const USER_LIMIT: usize = 20;
+const GUEST_ID_HEADER: &str = "x-playalong-guest-id";
 const SERVICE_LIMIT: usize = 120;
 const FIREBASE_HEADER: &str = "x-playalong-firebase";
 const MODE_HEADER: &str = "x-playalong-mode";
@@ -157,7 +159,7 @@ fn reserve(q: &mut Quotas, day: u64, uid: &str, id: &str) -> Result<(), Error> {
     if seen.contains(id) {
         return Err(err(StatusCode::CONFLICT, "That message has already been sent."));
     }
-    if seen.len() >= if uid == GUEST_OWNER { GUEST_LIMIT } else { 20 } {
+    if seen.len() >= if uid.starts_with("guest:") { GUEST_LIMIT } else { USER_LIMIT } {
         return Err(err(StatusCode::TOO_MANY_REQUESTS, "Daily AI demo limit reached."));
     }
     seen.insert(id.to_owned());
@@ -172,13 +174,42 @@ fn refund(q: &mut Quotas, day: u64, uid: &str, id: &str) {
     }
 }
 fn quota_status(q: &Quotas, uid: &str) -> Value {
-    let limit = if uid == GUEST_OWNER { GUEST_LIMIT } else { 20 };
+    let guest = uid.starts_with("guest:");
+    let limit = if guest { GUEST_LIMIT } else { USER_LIMIT };
     let used = q.turns.get(uid).map_or(0, HashSet::len);
     json!({"used":used,"limit":limit,"remaining":limit.saturating_sub(used),
+        "scope":if guest {"browser"} else {"account"},
         "service_remaining":SERVICE_LIMIT.saturating_sub(q.service_used)})
 }
+fn quota_status_day(q: &Quotas, day: u64, uid: &str) -> Value {
+    if q.day == day { quota_status(q, uid) } else {
+        let guest = uid.starts_with("guest:");
+        let limit = if guest { GUEST_LIMIT } else { USER_LIMIT };
+        json!({"used":0,"limit":limit,"remaining":limit,
+            "scope":if guest {"browser"} else {"account"},
+            "service_remaining":SERVICE_LIMIT})
+    }
+}
+fn guest_uid(headers: &HeaderMap) -> Result<String, Error> {
+    // Fair-share guest quota: a random per-browser id (no personal info)
+    // gets its own small daily allowance inside the global service cap,
+    // so one browser cannot exhaust the whole demo pool. Older clients
+    // without the header share the legacy demo pool.
+    match headers.get(GUEST_ID_HEADER) {
+        None => Ok(GUEST_OWNER.to_owned()),
+        Some(v) => {
+            let id = v.to_str().map_err(|_| err(StatusCode::BAD_REQUEST, "Invalid guest session."))?;
+            if (16..=64).contains(&id.len())
+                && id.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_') {
+                Ok(format!("guest:{id}"))
+            } else {
+                Err(err(StatusCode::BAD_REQUEST, "Invalid guest session."))
+            }
+        }
+    }
+}
 
-enum ChatPrincipal<'a> { Guest, Firebase(&'a str) }
+enum ChatPrincipal<'a> { Guest(String), Firebase(&'a str) }
 
 fn principal(headers: &HeaderMap, guest_ai: bool) -> Result<ChatPrincipal<'_>, Error> {
     let invalid = || err(StatusCode::UNAUTHORIZED, "Could not verify the chat session.");
@@ -190,7 +221,7 @@ fn principal(headers: &HeaderMap, guest_ai: bool) -> Result<ChatPrincipal<'_>, E
             .map(ChatPrincipal::Firebase).ok_or_else(invalid);
     }
     if headers.get(MODE_HEADER).is_some_and(|v| v == "demo") {
-        return if guest_ai { Ok(ChatPrincipal::Guest) }
+        return if guest_ai { guest_uid(headers).map(ChatPrincipal::Guest) }
             else { Err(err(StatusCode::SERVICE_UNAVAILABLE, "Live demo coach is not available.")) };
     }
     // Older signed-in clients supplied a Firebase bearer directly.
@@ -241,7 +272,7 @@ async fn ai_chat(State(App(app)): State<App>, headers: HeaderMap, Json(a): Json<
     // The Cloud Run invoker policy is unchanged. The app demo is a single
     // bounded budget, not an unauthenticated public Cloud Run endpoint.
     let uid = match principal(&headers, app.guest_ai)? {
-        ChatPrincipal::Guest => GUEST_OWNER.to_owned(),
+        ChatPrincipal::Guest(uid) => uid,
         ChatPrincipal::Firebase(jwt) => format!("parent:{}", decode_uid(&app, jwt).await?),
     };
     let _permit = app.concurrent.try_acquire().map_err(|_| err(StatusCode::TOO_MANY_REQUESTS, "AI chat is busy."))?;
@@ -361,10 +392,13 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     }));
     let router = Router::new()
         .route("/healthz", get(|| async { "ok" }))
-        .route("/api/capabilities", get(|State(App(c)): State<App>| async move {
+        .route("/api/capabilities", get(|State(App(c)): State<App>, headers: HeaderMap| async move {
+            // Quota is readable before the first coach turn, scoped to
+            // this browser's fair-share guest allowance.
             let day = now_seconds() / 86_400;
+            let uid = guest_uid(&headers).unwrap_or_else(|_| GUEST_OWNER.to_owned());
             let q = c.quotas.lock().await;
-            let quota = if q.day == day { quota_status(&q, GUEST_OWNER) } else { json!({"used":0,"limit":GUEST_LIMIT,"remaining":GUEST_LIMIT,"service_remaining":SERVICE_LIMIT}) };
+            let quota = quota_status_day(&q, day, &uid);
             Json(json!({"service":"playalong-rust","live_ai":c.api_key.is_some(),"live_ai_guest":c.api_key.is_some()&&c.guest_ai,"model":MODEL,"quota":quota}))
         }))
         .route("/api/chat", post(ai_chat).layer(DefaultBodyLimit::max(MAX_BODY)))
@@ -385,7 +419,7 @@ mod tests {
         assert!(principal(&h, true).is_err());
         h.insert(MODE_HEADER, HeaderValue::from_static("demo"));
         assert!(principal(&h, false).is_err());
-        assert!(matches!(principal(&h, true), Ok(ChatPrincipal::Guest)));
+        assert!(matches!(principal(&h, true), Ok(ChatPrincipal::Guest(_))));
         h.insert("sec-fetch-site", HeaderValue::from_static("cross-site"));
         assert!(principal(&h, true).is_err());
         h.remove("sec-fetch-site");
@@ -543,11 +577,32 @@ mod tests {
         assert_eq!(quota_status(&q, GUEST_OWNER)["used"], 1);
     }
     #[test]
+    fn guest_fair_share_is_per_browser_inside_service_cap() {
+        let mut h = HeaderMap::new();
+        h.insert(MODE_HEADER, HeaderValue::from_static("demo"));
+        h.insert(GUEST_ID_HEADER, HeaderValue::from_static("browser-aaaa-1111"));
+        let a = match principal(&h, true) { Ok(ChatPrincipal::Guest(uid)) => uid, _ => panic!("guest") };
+        h.insert(GUEST_ID_HEADER, HeaderValue::from_static("browser-bbbb-2222"));
+        let b = match principal(&h, true) { Ok(ChatPrincipal::Guest(uid)) => uid, _ => panic!("guest") };
+        assert_ne!(a, b);
+        h.insert(GUEST_ID_HEADER, HeaderValue::from_static("bad id!"));
+        assert!(principal(&h, true).is_err());
+        let mut q = Quotas::default();
+        for i in 0..GUEST_LIMIT {
+            reserve(&mut q, 19, &a, &format!("turn-a-{i:04}-xxxx")).unwrap();
+        }
+        assert!(reserve(&mut q, 19, &a, "turn-a-over-xxxx").is_err(), "browser A exhausted");
+        assert_eq!(quota_status(&q, &a)["remaining"], 0);
+        assert_eq!(quota_status(&q, &b)["remaining"], GUEST_LIMIT, "browser B unaffected");
+        reserve(&mut q, 19, &b, "turn-b-0000-xxxx").unwrap();
+        assert_eq!(quota_status_day(&q, 20, &a)["remaining"], GUEST_LIMIT, "new day resets");
+    }
+    #[test]
     fn eval_fixtures_cover_parent_child_memory_safety() {
         let fixtures: Value = serde_json::from_str(include_str!("../../evals/playalong-fixtures.json")).unwrap();
         let cases = fixtures["cases"].as_array().unwrap();
-        assert!(cases.len() >= 8);
-        for kind in ["parent", "child", "memory", "safety"] {
+        assert!(cases.len() >= 14);
+        for kind in ["parent", "child", "memory", "safety", "quota", "share", "control"] {
             assert!(cases.iter().any(|c| c["kind"] == kind), "missing {kind}");
         }
         for c in cases {

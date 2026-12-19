@@ -48,12 +48,15 @@ function boot(storage,search=''){
    return walk(body).filter(e=>attr in e.dataset);}};
  const localStorage={getItem:k=>storage.has(k)?storage.get(k):null,
   setItem:(k,v)=>storage.set(k,String(v)),removeItem:k=>storage.delete(k)};
- const copied=[];const window={scrollTo(){}};const location={search,origin:'https://playalong-nuf24ayg7a-uc.a.run.app',pathname:'/'};const navigator={clipboard:{writeText:async v=>copied.push(v)}};
+ const copied=[],fetches=[];const window={scrollTo(){}};const location={search,origin:'https://playalong-nuf24ayg7a-uc.a.run.app',pathname:'/'};const navigator={clipboard:{writeText:async v=>copied.push(v)}};
  const sandbox={document,window,location,navigator,localStorage,console,setTimeout,clearTimeout,
   requestAnimationFrame:fn=>fn(),confirm:()=>false, // automation dismisses dialogs
-  URLSearchParams,fetch:()=>Promise.resolve({ok:false,json:async()=>null}),crypto,AbortSignal,URL,Blob};
+  URLSearchParams,fetch:(url,opts={})=>{fetches.push({url,headers:opts.headers||{}});
+   return Promise.resolve({ok:true,json:async()=>({service:'playalong-rust',live_ai:true,
+    quota:{used:1,limit:10,remaining:9,scope:'browser',service_remaining:119}})});},
+  crypto,AbortSignal,URL,Blob};
  vm.createContext(sandbox);vm.runInContext(script,sandbox);
- return {byId,body,gameArea,aiHistory,gameCard,childTaps,quick,copied,
+ return {byId,body,gameArea,aiHistory,gameCard,childTaps,quick,copied,fetches,
   submit(text){byId['note'].value=text;
    byId['note-form'].onsubmit({preventDefault(){}});}};
 }
@@ -113,4 +116,14 @@ assert.equal(friend.copied.length,1,'Share button copies link');
 assert.match(friend.copied[0],/play=1&age=36&interest=/,'copied link carries play/age/interest');
 assert.match(friend.byId['share-status'].textContent,/no install or account/,'share status explains no install/account');
 console.log('share link second-browser OK:',friend.copied[0]);
-console.log('HARNESS PASS reset/story/different/interest-update/share-link');
+// Slice8: real quota visible before first coach turn, per-browser fair share
+await new Promise(r=>setTimeout(r,20));
+assert.match(friend.byId['quota-status'].textContent,/for this browser: 9 of 10 \(fair-share demo pool\)/,
+ 'quota real before first turn: '+friend.byId['quota-status'].textContent);
+const capFetch=friend.fetches.find(f=>f.url==='/api/capabilities');
+assert.ok(capFetch,'capabilities fetched on load');
+assert.match(capFetch.headers['X-PlayAlong-Guest-Id'],/^[A-Za-z0-9_-]{16,64}$/,'guest quota id sent');
+assert.equal(friendStorage.get('playalong-guest-quota-id'),capFetch.headers['X-PlayAlong-Guest-Id'],
+ 'guest quota id persisted per browser');
+console.log('quota before first turn OK:',friend.byId['quota-status'].textContent);
+console.log('HARNESS PASS reset/story/different/interest-update/share-link/quota');
