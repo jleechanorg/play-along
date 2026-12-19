@@ -50,7 +50,7 @@ button.primary{background:#503771;color:#fff;border-color:#503771}button.primary
     </form>
   </section>
 </section>
-<details><summary>Demo settings, journal and saved progress</summary>
+<details id="settings"><summary>Demo settings, journal and saved progress</summary>
   <div class="pickers"><label>Starting age <select id="age"></select></label><label>Skill trail <select id="track"></select></label><button id="reset">Reset demo</button></div>
   <div class="foot"><button id="undo">Undo last observation</button><button id="seed">Replay our cat demo</button></div>
   <ol class="journal" id="journal"></ol>
@@ -103,11 +103,40 @@ function intakeReply(s,t){
   return s;
 }
 function cleanInterest(t){return String(t||'').trim().replace(/[.!?]+$/,'').slice(0,80)||'a favorite toy';}
-function interestGame(t,start,track){const x=cleanInterest(t),r=Math.max(0,Math.min(5,start));return {track,r,variant:0,title:'Play with '+x,prompt:'Put '+x+' where they can see and reach it. Hide it partway, pause, and let them find or choose it.',script:'“Look, '+x+'! Where did it go? … You found it!”',watch:'A look, reach, sound, or move toward '+x+'.',why:'Starting easier, led by what they already love: '+x+'.'};}
-function overrideGame(state,mode){const c=next(state),cur=catalog[state.track][c.r+1].split(';'),x=cleanInterest(state.intake?.interest);
- if(mode==='quieter')return {track:state.track,r:c.r,variant:c.variant,title:'Quiet '+cur[0],prompt:'Whisper, one soft toy, no background sound. '+cur[c.variant+1]+'.',script:'“Shhh… look. … Your turn.”',watch:'A quiet look, reach, or soft sound.',why:'Same game, quieter — this replaced the main card.'};
- const track=(state.track+1)%4,parts=catalog[track][c.r+1].split(';');return {track,r:c.r,variant:0,title:parts[0]+' with '+x,prompt:parts[1]+', using '+x+' if you can.',script:'“New game! Look at '+x+'. Your turn — what happens next?”',watch:'What they choose first in the new game.',why:'Different game — this replaced the main card and will stay until you record what happened.'};}
-function storyText(state){const x=cleanInterest(state.intake?.interest);return 'Once there was '+x+'. Tap, tap, tap — it was looking for a friend. “Hello!” said the friend. They played together, then snuggled down. The end. Again?';}
+function interestItems(t){
+ const cleaned=String(t||'').toLowerCase().replace(/^(she|he|they|my child|my kid)\s+(loves?|likes?|is into)\s+/,'').replace(/^(loves?|likes?)\s+/,'');
+ const items=cleaned.split(/,|\band\b/).map(x=>x.trim().replace(/^(making|playing with|playing)\s+/,'').replace(/[.!?]+$/,'')).filter(x=>x&&!/^(skip|none|not sure)$/.test(x));
+ return [...new Set(items)].slice(0,3).length?[...new Set(items)].slice(0,3):['a favorite toy'];
+}
+function interestGame(t,start,track,cycle=0){
+ const items=interestItems(t),all=items.join(' '),r=Math.max(0,Math.min(5,start));
+ const has=re=>re.test(all);
+ let games=[];
+ if(has(/dino/)&&has(/block/)&&has(/soup|cook|pretend/))games=[
+  {track:3,title:'Dino soup in a block pot',prompt:'Build a little pot from blocks. Put a toy dinosaur beside it, stir pretend soup together, and let them feed the dinosaur a spoonful.',script:'“Block pot ready! Stir, stir the dino soup. Dino, taste it — yum or yuck?”',watch:'Stirring, feeding the dinosaur, adding a block ingredient, or choosing yum/yuck.',why:'Led by dinosaurs, blocks, and pretend soup together — not a generic game with their words tacked on.'},
+  {track:2,title:'Dino block tower soup shop',prompt:'Stack blocks into a soup shop counter. The dinosaur orders soup; knock one block down together, rebuild it, and serve the dinosaur.',script:'“Dino wants soup! Build the shop… crash! Build it again. Here, Dino!”',watch:'Stacking, knocking down, rebuilding, or handing soup to the dinosaur.',why:'A different dinosaurs-and-blocks game, still in their pretend-soup world.'},
+  {track:1,title:'Dino soup choices',prompt:'Offer two pretend soup ingredients from their blocks or toys. Let them point, gesture, or say which one goes in the dinosaur soup, then stir it in.',script:'“Dino soup needs one more. This one or this one? … In it goes — stir, stir!”',watch:'A point, look, sound, or word choosing an ingredient.',why:'Same beloved soup play, now practicing making a choice.'}];
+ else if(has(/soup|cook|kitchen|tea|cafe|café/))games=[{track:3,title:'Pretend soup together',prompt:'Use a bowl or blocks as a pot. Stir pretend soup, add one ingredient they choose, and taste it together.',script:'“Stir the soup. What goes in next? … Taste — yum!”',watch:'Stirring, adding, tasting, or offering you a spoonful.',why:'Starting with their pretend cooking, easier than a catalog game.'}];
+ else if(has(/dino/))games=[{track:0,title:'Where is the dinosaur?',prompt:'Hide a toy dinosaur partway behind a block or cloth while they watch. Pause, then let them find it and make it stomp.',script:'“Dino is hiding… where is Dino? … Stomp, stomp, you found Dino!”',watch:'Looking or reaching where the dinosaur went, then stomping it.',why:'A dinosaur hiding game led by what they love.'}];
+ else if(has(/block|build|tower/))games=[{track:2,title:'Build, crash, build again',prompt:'Stack two or three blocks together. Pause before the last one, let them add it or knock the tower down, then rebuild.',script:'“Up, up… one more block. Crash! Build it again?”',watch:'Adding a block, knocking down, or asking for again.',why:'A block-building game led by what they love.'}];
+ else if(has(/car|truck|train/))games=[{track:2,title:'Car goes, car stops',prompt:'Roll a toy car a short way, stop it with your hand, pause, then let them push it again. Add a block ramp only if they want more.',script:'“Car go… vroom! Stop. Your turn — push!”',watch:'Pushing, stopping, or saying/signaling go again.',why:'A car game led by what they love.'}];
+ else if(has(/bubble|water|splash/))games=[{track:2,title:'Bubble pop, bubble again',prompt:'Blow or pretend one bubble at a time. Pause, let them pop it, then wait for their signal for another.',script:'“Bubble… pop! Again?”',watch:'Reaching to pop, or signaling again.',why:'A bubble game led by what they love.'}];
+ else if(has(/cat|kitten/))games=[{track:0,title:'Find the cat',prompt:'Hide a stuffed cat partway under a cloth while they watch. Pause, then let them find it.',script:'“Where is the cat? … Meow! You found the cat!”',watch:'Looking or reaching where the cat went.',why:'A cat game led by what they love.'}];
+ else games=items.map(item=>({track,title:'Play with '+item,prompt:'Put '+item+' where they can see and reach it. Take one playful turn with '+item+', pause, and copy what they do next.',script:'“Look, '+item+'! Your turn. … Again?”',watch:'A look, reach, sound, or move toward '+item+'.',why:'Starting easier, led by what they already love: '+item+'.'}));
+ const g=games[Math.abs(cycle)%games.length];
+ return {...g,r,variant:Math.abs(cycle)%2,cycle};
+}
+function overrideGame(state,mode){
+ const x=state.intake?.interest||'a favorite toy';
+ if(mode==='quieter'){
+  const base=state.override&&!/^Quiet /.test(state.override.title)?state.override:interestGame(x,state.start,state.track,state.override?.cycle||0);
+  return {...base,title:'Quiet '+base.title.replace(/^Quiet /,''),prompt:'Whisper and slow down, no background sound. '+base.prompt,script:'Whisper: '+base.script,watch:'A quiet look, reach, gesture, or soft sound in '+base.title+'.',why:'Same interest-led game, quieter — this replaced the main card and kept '+interestItems(x).join(', ')+'.'};
+ }
+ const cycle=(Number.isSafeInteger(state.override?.cycle)?state.override.cycle:-1)+1;
+ const g=interestGame(x,state.start,state.track,cycle);
+ return {...g,why:g.why+' Different game '+(cycle+1)+' — tap Different again to cycle to another.'};
+}
+function storyText(state){const x=interestItems(state.intake?.interest)[0].replace(/s$/,'');return 'Once there was a '+x+'. Tap, tap, tap — it was looking for a friend. “Hello!” said the friend. They played together, then snuggled down. The end. Again?';}
 function score(history,c){
   const m=new Map();for(const a of history)if(a.track===c&&a.result==='alone'){
     if(!m.has(a.rung))m.set(a.rung,new Set());m.get(a.rung).add(a.variant);
@@ -248,7 +277,7 @@ function render(){
   const scaffold=caregiverScaffold(s.track,i.months);
   D('script').textContent=s.override?.script||'“Look! Your turn. … What happens next?”';D('watch').textContent=s.override?.watch||scaffold.watch;
   D('return-cue').textContent=scaffold.return;
-  D('next').textContent=s.override?'Here’s your game':s.history.length?c.title:'Here’s a game to play together';D('why').textContent=s.history.length?c.why:(i.interest&&!/^(skip|none|not sure)$/i.test(i.interest)?'I’ll keep '+i.interest+' in mind. Start with a simple game for around '+i.months+' months, then I’ll adapt as you play.':c.why);
+  D('next').textContent=s.override?'Here’s your game':s.history.length?c.title:'Here’s a game to play together';D('why').textContent=s.history.length?c.why:(i.interest&&!/^(skip|none|not sure)$/i.test(i.interest)?'Led by '+interestItems(i.interest).join(', ')+'. Start easier for around '+i.months+' months, then I’ll adapt as you play.':c.why);
   D('evidence').textContent=(c.mastered>=0?'Highest level practiced independently in two setups: '+(c.mastered+1)+'. ':'')+'This game level: '+c.seen+' of 2 independent setups.';
   D('undo').disabled=!s.history.length;
   D('note').value=composerDraft;
@@ -266,14 +295,26 @@ function render(){
 }
 D('track').onchange=e=>{s={...s,track:Number(e.target.value),override:null,probe:null};render();};
 D('age').onchange=e=>{const b=Number(e.target.value),months=[8,11,15,21,27,33][b];s={...s,start:Math.max(0,b-2),override:null,probe:null,intake:{...(s.intake??{stage:'play',turns:[]}),months}};render();};
-D('reset').onclick=()=>{if(s.history.length&&!confirm('Reset and overwrite saved progress?'))return;resetCoachScope();s=fresh();D('note').value='';render();};
+function exitChildMode(){document.body.classList.remove('child-mode');D('child-taps').hidden=true;D('child-story').hidden=true;D('child-story').textContent='';}
+D('reset').onclick=()=>{
+ const hasState=s.history.length||s.conversation?.length||(s.intake?.stage&&s.intake.stage!=='age');
+ if(hasState&&!confirm('Reset demo? This clears the conversation, journal, and game card and starts fresh.'))return;
+ resetCoachScope();exitChildMode();
+ try{localStorage.removeItem(copyKey);}catch{}
+ guestRecovery=false;guestReadFailed=false;refreshGuestRecovery();
+ s=fresh();composerDraft='';D('note').value='';D('settings').open=false;
+ D('quota-status').textContent='Live coach turns left today: checking… Suggested games always work.';
+ render();window.scrollTo({top:0});D('note').focus();
+};
 D('undo').onclick=()=>{s={...undo(s),awaitingSetup:false};render();};
 D('seed').onclick=()=>{if(s.history.length&&!confirm('Replay cat demo and overwrite current progress?'))return;resetCoachScope();const preset=intakeReply(intakeReply(fresh(),'One year'),'Cats');
-  s={...add(add(preset,'help','Found it after a hint.'),'alone','Then found it alone.'),awaitingSetup:false};render();};
+  s={...add(add(preset,'help','Found it after a hint.'),'alone','Then found it alone.'),awaitingSetup:false};exitChildMode();D('settings').open=false;render();window.scrollTo({top:0});};
 D('note').onkeydown=e=>{if(e.key==='Enter'&&!e.shiftKey&&!e.isComposing){e.preventDefault();D('note-form').requestSubmit();}};
 
 function currentGame(state){
- const c=next(state),parts=catalog[state.track][c.r+1].split(';');
+ const c=next(state);
+ if(state.override)return {title:state.override.title,setup:state.override.prompt,why:state.override.why,rung:c.r+1};
+ const parts=catalog[state.track][c.r+1].split(';');
  return {title:parts[0],setup:parts[c.variant+1],why:c.why,rung:c.r+1};
 }
 function cleanCard(card){
@@ -410,8 +451,15 @@ async function drainCoach(){
   if(generation===scopeEpoch){coachRunning=false;aiPending=false;render();}
  }
 }
-D('child-mode-on').onclick=()=>{document.body.classList.add('child-mode');D('child-taps').hidden=false;};
-D('child-mode-off').onclick=()=>{document.body.classList.remove('child-mode');D('child-taps').hidden=true;};
+D('child-mode-on').onclick=()=>{
+ if(s.intake?.stage!=='play')return;
+ // Game card normally lives inside #ai-history, which child mode hides — move it out first or child mode is blank.
+ D('game-area').insertBefore(D('game-card'),D('quota-status'));
+ document.body.classList.add('child-mode');D('child-taps').hidden=false;
+ D('child-story').textContent=storyText(s);D('child-story').hidden=false;
+ window.scrollTo({top:0});
+};
+D('child-mode-off').onclick=()=>{exitChildMode();render();};
 for(const button of document.querySelectorAll('[data-child-tap]'))button.onclick=()=>{const prompt=button.dataset.childTap;if(s.intake?.stage!=='play')return;const story=/story/i.test(prompt)?storyText(s):/all done/i.test(prompt)?'All done. Bye-bye!':s.override?.script||'Again! Your turn.';D('child-story').textContent=story;D('child-story').hidden=false;coachTurn(prompt,localCoachReply(s,prompt),s,false,true);};
 for(const button of document.querySelectorAll('[data-coach-quick]'))button.onclick=()=>{
  const prompt=button.dataset.coachQuick;if(s.intake?.stage!=='play')return;
