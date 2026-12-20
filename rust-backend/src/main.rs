@@ -2165,7 +2165,7 @@ fn interest_fallback(a: &Ask) -> Option<Answer> {
                 "Notice hiding the dinosaur, peeking out, or roaring when it appears.",
                 "The dinosaur hides behind the blocks, then peeks out with a roar.", false),
             v("Dino peek and roar blocks",
-                format!("{posture}{model_first}Stack a few blocks, hide the dinosaur behind them, and count to three together. Then peek out and roar, and hide again. Say: \"One, two, three... peek! Roar! Hide again?\""),
+                format!("{posture}{model_first}Stack a few blocks, hide the dinosaur behind the blocks, and count to three together. Then peek out and roar, and hide again. Say: \"One, two, three... peek! Roar! Hide again?\""),
                 "One, two, three... peek! Roar! Hide again?",
                 "Notice counting, waiting for the peek, or asking to hide again.",
                 "Hiding the dinosaur behind blocks, counting, then peek and roar.", false),
@@ -2954,7 +2954,7 @@ fn context_fallback(a: &Ask) -> Option<Answer> {
              "Notice hiding it behind the blocks, peeking out, or roaring when it appears.")
         } else if blocks_mat {
             (format!("{} peek and roar blocks", capitalize(noun)),
-             format!("Stack a few blocks, hide the {noun} behind them, and count together. Then peek out and roar, and hide again. Say: \"One, two, three... peek! Roar! Hide again?\""),
+             format!("Stack a few blocks, hide the {noun} behind the blocks, and count together. Then peek out and roar, and hide again. Say: \"One, two, three... peek! Roar! Hide again?\""),
              "One, two, three... peek! Roar! Hide again?".into(),
              "Notice counting, waiting for the peek, or asking to hide again.")
         } else {
@@ -4104,6 +4104,18 @@ fn replace_ci(text: &str, from: &str, to: &str) -> String {
     let mut rest = text;
     let mut rest_lower = lower.as_str();
     while let Some(at) = rest_lower.find(&needle) {
+        // Word-boundary aware: "or lean" must not corrupt "leaning".
+        let before_ok = rest[..at].chars().last()
+            .is_none_or(|c| !c.is_alphanumeric() && c != '\'');
+        let after = &rest[at + needle.len()..];
+        let after_ok = after.chars().next()
+            .is_none_or(|c| !c.is_alphanumeric() && c != '\'');
+        if !before_ok || !after_ok {
+            out.push_str(&rest[..at + needle.len()]);
+            rest = after;
+            rest_lower = &rest_lower[at + needle.len()..];
+            continue;
+        }
         out.push_str(&rest[..at]);
         // Preserve a leading capital.
         if rest[at..].chars().next().is_some_and(|c| c.is_uppercase())
@@ -10723,6 +10735,12 @@ let repair = repair_text(&bodies, 1);
         pronoun_mirror(&ask("She loves blocks", 30), &mut ans);
         assert!(ans.reply.contains("she rebuilds it"), "{}", ans.reply);
         assert!(ans.reply.contains("she knocks it down"), "{}", ans.reply);
+        let mut lean = answer("Lovely.".into(), "Hello".into(),
+            "Sit close. Say: \"Hello.\"".into(),
+            "Notice a soft sound back, or leaning in close.");
+        pronoun_mirror(&ask("She loves blocks", 30), &mut lean);
+        assert!(lean.card.watch_for.contains("leaning"), "{}", lean.card.watch_for);
+        assert!(!lean.card.watch_for.contains("leansing"), "{}", lean.card.watch_for);
         // Hide cue instead of stomp: hide variant, deduped, no stomp card.
         let mut hide = ask("She wants the dinosaur to hide instead of stomp, we have blocks", 30);
         hide.interest = Some("dinosaurs and blocks".into());
