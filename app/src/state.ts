@@ -37,6 +37,21 @@ export function saveSession(store: KV, s: Session): void {
   try { store.setItem(SESSION_KEY, JSON.stringify(sanitizeSession(s))); } catch { /* persistence is best-effort */ }
 }
 export function clearSession(store: KV): void { try { store.removeItem(SESSION_KEY); } catch { /* noop */ } }
+export const CONVERSATION_KEY = 'playalong:conversation:v1';
+// Start over (dist two-tap reset parity): clears age/interest/session and
+// the saved conversation, but keeps the guest id — resetting play must not
+// reset the per-guest live-reply quota identity.
+export function resetAll(store: KV): Session {
+  try { store.removeItem(SESSION_KEY); } catch { /* noop */ }
+  try { store.removeItem(CONVERSATION_KEY); } catch { /* noop */ }
+  return { ...DEFAULT_SESSION };
+}
+// Two-tap guard: first tap arms for 5s, second tap inside the window
+// confirms; a stale arm re-arms instead of clearing by surprise.
+export function resetTap(armedAt: number | null, now: number): { armedAt: number | null; confirmed: boolean } {
+  if (armedAt != null && now - armedAt <= 5000) return { armedAt: null, confirmed: true };
+  return { armedAt: now, confirmed: false };
+}
 
 // Share-link parity (dist applyShareLink/sharePlayLink): a recipient opening
 // ?play=1&age=24&interest=trains starts at that age/interest instead of the
