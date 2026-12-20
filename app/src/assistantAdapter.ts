@@ -11,26 +11,23 @@
 // SDK, no Uniwind/Tailwind: the primitives are unstyled and we style
 // them with plain RN styles.
 import type { ChatModelAdapter, ChatModelRunResult, ThreadAssistantMessagePart } from '@assistant-ui/react-native';
-import { localOnlySignal, adaptation, flexibleGame } from './logic.ts';
-import { buildAsk, guestHeaders, msgParts, msgText, parseAnswer, updateSession, type Answer, type GameCardData, type Msg, type Session } from './transport.ts';
+import { localTurn, flexibleGame } from './logic.ts';
+import { buildAsk, guestHeaders, msgParts, msgText, outcomeOf, parseAnswer, previousCards, updateSession, type Answer, type GameCardData, type Msg, type Session } from './transport.ts';
 import { runStreamingTurn, RetractError } from './streaming.ts';
 
 const sleep = (ms: number) => new Promise<void>(r => setTimeout(r, ms));
 
-/** HTTP failure from /api/chat carrying its status, so busy (429) can be
- *  retried and capacity/provider failures can fall back to a local game
- *  instead of surfacing a bare error on the parent's first tap. */
+/** HTTP failure carrying its status, so busy (429) can be retried and
+ *  capacity/provider failures fall back to a local game. */
 export class ChatHttpError extends Error {
   status: number;
   constructor(status: number, message: string) {
-    super(message);
-    this.name = 'ChatHttpError';
-    this.status = status;
+    super(message); this.name = 'ChatHttpError'; this.status = status;
   }
 }
 export const isBusyError = (e: unknown): boolean =>
   e instanceof ChatHttpError && e.status === 429 && /busy/i.test(e.message);
-/** Backoff before each busy retry (same turn_id: a busy 429 is returned
+/** Backoff before each busy retry (same turn_id: a busy 429 returns
  *  before any quota reservation, so retrying cannot double-charge). */
 export const BUSY_RETRY_MS = [700, 1600];
 
@@ -75,15 +72,41 @@ export function previousCardTitles(messages: readonly Msg[]): string[] {
   }
   return out;
 }
-export function dedupeAnswer(answer: Answer, prevTitles: readonly string[], interest?: string, opts?: { silent?: boolean }): Answer {
-  if (!prevTitles.some(t => similarTitle(t, answer.card.title))) return answer;
-  const g = flexibleGame({ start: 0, intake: { interest } }, 'different game please');
-  if (similarTitle(g.title, answer.card.title)) return answer;
+const mechanicWords = (t: string) => new Set(normTitle(t).filter(w =>
+  ['soup','pot','stir','nest','hide','hiding','sort','count','story','song','peekaboo','copy','choose','mission','dialogue','blocks','bang','stack'].includes(w)));
+export function sameMechanic(a: string, b: string): boolean {
+  const A = mechanicWords(a);
+  return [...mechanicWords(b)].some(w => A.has(w));
+}
+export function dedupeAnswer(answer: Answer, prevTitles: readonly string[], interest?: string,
+  opts?: { silent?: boolean; ageMonths?: number; constraints?: string; outcome?: 'alone' | 'help' | 'notyet'; note?: string }): Answer {
+  if (!answer.card) return answer;
+  const card = answer.card;
+  const clash = (title: string) => prevTitles.some(t => similarTitle(t, title) || sameMechanic(t, title));
+  if (!clash(card.title)) return answer;
+  for (let cycle = 1; cycle <= 8; cycle++) {
+    const g = flexibleGame(
+      { start: 0, intake: { interest }, ageMonths: opts?.ageMonths, constraints: opts?.constraints, outcome: opts?.outcome },
+      opts?.note ?? 'different game please', cycle);
+    if (clash(g.title) || similarTitle(g.title, card.title)) continue;
+    return {
+      // When streaming, sentence one is already on screen, so the
+      // "switch it up" line cannot be prepended: swap the card silently.
+      reply: opts?.silent ? answer.reply : `Let's switch it up so it's not the same game again. ${answer.reply}`,
+      card: { title: g.title, play: g.prompt, watch_for: g.watch, script: g.script },
+    };
+  }
+  return answer;
+}
+export function localFallbackAnswer(session: Session, text: string, busy = false): Answer {
+  const g = flexibleGame(
+    { start: 0, intake: { interest: session.interest }, ageMonths: session.ageMonths, constraints: session.constraints, outcome: outcomeOf(text) },
+    text, previousCards([]).length);
   return {
-    // When streaming, sentence one is already on screen, so the
-    // "switch it up" line cannot be prepended: swap the card silently.
-    reply: opts?.silent ? answer.reply : `Let's switch it up so it's not the same game again. ${answer.reply}`,
-    card: { title: g.title, play: `${g.prompt} Say: ${g.script}`, watch_for: g.watch },
+    reply: busy
+      ? "Lots of families are playing right now, so here's a game you can start this minute — send again in a bit for a fresh idea."
+      : "That idea didn't come through, so here's a simple game you can start right now.",
+    card: { title: g.title, play: g.prompt, watch_for: g.watch, script: g.script },
   };
 }
 
@@ -92,7 +115,7 @@ export function createAssistantChatModel(opts: {
   guestId: string;
   getSession: () => Session;
   onSession?: (s: Session) => void;
-  onCard?: (card: GameCardData) => void;
+  onCard?: (card: GameCardData | null) => void;
   fetchFn?: typeof fetch;
   revealMs?: number;
   sleepFn?: (ms: number) => Promise<void>;
@@ -113,29 +136,29 @@ export function createAssistantChatModel(opts: {
 
       let answer: Answer;
       let streamed = false; // >=1 validated sentence was shown to the parent
-      // Instant local game: constraint-aware (zero prep / quiet / failure
-      // pivot / transition completion via flexibleGame), exact words to
-      // say included, no quota or busy copy. First tap always playable.
-      const localAnswer = (lead: string): Answer => {
-        const g = flexibleGame({ start: 0, intake: { interest: session.interest } }, text);
-        return {
-          reply: lead,
-          card: { title: g.title, play: `${g.prompt} Say: ${g.script}`, watch_for: g.watch },
+      // Local-only routing: safety, developmental concern, privacy,
+      // injection, tantrum/transition, stop/disengaged turns are
+      // answered on-device — never sent to the model, never counted,
+      // excluded from saved conversation and cloud backup. Most carry
+      // no game card at all (card: null).
+      const local = text ? localTurn(text, {
+        start: 0, intake: { interest: session.interest },
+        ageMonths: session.ageMonths, constraints: session.constraints,
+      }) : null;
+      if (local) {
+        answer = { reply: local.reply, card: local.card };
+      } else if (session.ageKnown === false) {
+        // No invented age/interests: ask instead of silently defaulting.
+        answer = {
+          reply: "I'd love to pick the right game — how old is your child (for example, 14 months or 3 years), and what do they love playing with right now?",
+          card: null,
         };
-      };
-      // Safety/disengaged routing parity: local-only, never sent to the model.
-      if (text && localOnlySignal(text)) {
-        answer = localAnswer(
-          adaptation(text, { start: 0, intake: { interest: session.interest } })
-          || "Let's put that down and try something smaller instead — here's a game you can start right now.");
       } else {
         // One Ask body for both paths: the JSON fallback reuses the exact
         // same turn_id the stream attempt used.
         const askBody = JSON.stringify(buildAsk(msgs, session, turnId));
 
         const fetchJsonAnswer = async (): Promise<Answer> => {
-          // Busy (concurrency 429) retries with backoff on the same
-          // turn_id; the server queues too, so this is the second layer.
           for (let attempt = 0; ; attempt++) {
             const res = await doFetch(opts.apiBase + '/api/chat', {
               method: 'POST', headers: guestHeaders(opts.guestId),
@@ -225,19 +248,16 @@ export function createAssistantChatModel(opts: {
         const settled = outcome as { answer: Answer } | { error: unknown } | null;
         if (!settled) throw new Error('streaming turn ended without a result');
         if ('error' in settled) {
-          if (abortSignal.aborted) return;
-          // Retract (shown sentence), busy/capacity 429 after retries,
-          // provider failure, or network error: the parent still gets a
-          // playable local game right now, never a bare error and never
-          // quota copy. No further model call from here.
-          answer = localAnswer(settled.error instanceof RetractError
-            ? "That idea didn't come through, so here's a simple game you can start right now."
-            : "Here's a game you can start right now.");
+          // Retracted partial, busy (429), or any provider failure:
+          // replace with a friendly local game and a retry invitation.
+          // Never surface raw errors or quota copy to a parent.
+          const msg = settled.error instanceof Error ? settled.error.message : '';
+          answer = localFallbackAnswer(session, text, /busy|paused|capacity|limit|429/i.test(msg));
         } else {
           answer = settled.answer;
         }
       }
-      answer = dedupeAnswer(answer, previousCardTitles(msgs), session.interest, { silent: streamed });
+      answer = dedupeAnswer(answer, previousCards(msgs), session.interest, { silent: streamed, ageMonths: session.ageMonths, constraints: session.constraints, outcome: outcomeOf(text), note: text });
       opts.onCard?.(answer.card);
 
       if (streamed) {
@@ -246,7 +266,9 @@ export function createAssistantChatModel(opts: {
         // (it also replaces any retracted partial sentence).
         if (abortSignal.aborted) return;
         yield {
-          content: [{ type: 'text', text: answer.reply }, gameCardPart(answer.card, 'game-card-' + turnId)],
+          content: answer.card
+            ? [{ type: 'text', text: answer.reply }, gameCardPart(answer.card, 'game-card-' + turnId)]
+            : [{ type: 'text', text: answer.reply }],
         };
         return;
       }
@@ -257,7 +279,9 @@ export function createAssistantChatModel(opts: {
         const last = i === chunks.length - 1;
         yield {
           content: last
-            ? [{ type: 'text', text: answer.reply }, gameCardPart(answer.card, 'game-card-' + turnId)]
+            ? (answer.card
+              ? [{ type: 'text', text: answer.reply }, gameCardPart(answer.card, 'game-card-' + turnId)]
+              : [{ type: 'text', text: answer.reply }])
             : [{ type: 'text', text: chunks[i] + ' ▍' }],
         };
         if (!last && step) await wait(step);

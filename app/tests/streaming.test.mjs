@@ -3,7 +3,7 @@ import { SseParser, RetractError, runStreamingTurn } from '../src/streaming.ts';
 import { createAssistantChatModel, dedupeAnswer } from '../src/assistantAdapter.ts';
 
 const ANSWER = { reply: 'What a fun hiding game. Let them lead the last step.',
-  card: { title: 'Quiet Dino Nest', play: 'Build a nest.', watch_for: 'Placing a block.' } };
+  card: { title: 'Quiet Dino Nest', play: 'Build a nest.', watch_for: 'Placing a block.', script: '“Build it up!”' } };
 const sse = (event, data) => `event: ${event}\ndata: ${JSON.stringify(data)}\n\n`;
 const sentence = (text, seq = 0) => sse('sentence', { text, seq });
 async function* chunks(...parts) { for (const p of parts) { if (p instanceof Error) throw p; yield p; } }
@@ -246,18 +246,18 @@ test('adapter: duplicate card swapped silently when streaming, prepend kept on J
   const messages = [prevCardMsg('Quiet Dino Nest'), msg('user', 'another one')];
   const streamed = await collect(runModel(
     async () => sseResponse([sentence('What a fun hiding game.'), sse('answer',
-      { reply: ANSWER.reply, card: { title: 'Quiet Dino Nest Game', play: 'p', watch_for: 'w' } })]),
+      { reply: ANSWER.reply, card: { title: 'Quiet Dino Nest Game', play: 'p', watch_for: 'w', script: '“Go!”' } })]),
     messages));
   const sLast = streamed[streamed.length - 1].content;
   assert.notEqual(sLast[1].args.title, 'Quiet Dino Nest Game', 'card swapped');
   assert.equal(sLast[0].text, ANSWER.reply, 'no prepend after shown sentence');
   const json = await collect(runModel(async (url) => url.endsWith('/stream')
     ? new Response('no', { status: 404 })
-    : new Response(JSON.stringify({ reply: ANSWER.reply, card: { title: 'Quiet Dino Nest Game', play: 'p', watch_for: 'w' } }), { status: 200 }),
+    : new Response(JSON.stringify({ reply: ANSWER.reply, card: { title: 'Quiet Dino Nest Game', play: 'p', watch_for: 'w', script: '“Go!”' } }), { status: 200 }),
     messages));
   assert.match(json[json.length - 1].content[0].text, /^Let's switch it up/);
   // dedupeAnswer unit: silent opt leaves reply untouched
-  const d = dedupeAnswer({ reply: 'Again!', card: { title: 'Quiet Dino Nest Game', play: 'p', watch_for: 'w' } },
+  const d = dedupeAnswer({ reply: 'Again!', card: { title: 'Quiet Dino Nest Game', play: 'p', watch_for: 'w', script: '“Go!”' } },
     ['Quiet Dino Nest'], 'dinosaurs', { silent: true });
   assert.equal(d.reply, 'Again!'); assert.notEqual(d.card.title, 'Quiet Dino Nest Game');
 });
@@ -267,5 +267,5 @@ test('adapter: local-only safety turn never fetches (streaming included)', async
     async () => { fetched = true; throw new Error('must not fetch'); },
     [msg('user', 'my toddler put a bead in their mouth')]));
   assert.equal(fetched, false);
-  assert.equal(out[out.length - 1].content[1].toolName, 'game_card');
+  assert.ok(!out[out.length - 1].content.some(p => p.type === 'tool-call'), 'bead safety turn has no card');
 });

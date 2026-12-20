@@ -4,11 +4,11 @@ import { updateSession } from '../src/transport.ts';
 import { createAssistantChatModel } from '../src/assistantAdapter.ts';
 const mem=()=>{const m=new Map();return{getItem:k=>m.get(k)??null,setItem:(k,v)=>m.set(k,v),removeItem:k=>m.delete(k)}};
 test('guest id persists and validates',()=>{const s=mem();const a=loadGuestId(s,()=>'expo-abcdefghijklmnop');assert.ok(validGuestId(a));assert.equal(loadGuestId(s,()=>'expo-zzzzzzzzzzzzzzzz'),a);s.setItem('playalong:guest-id','bad!');assert.ok(validGuestId(loadGuestId(s,()=>'expo-abcdefghijklmnop')));});
-test('session persists, clamps, sanitizes',()=>{const s=mem();saveSession(s,{ageMonths:99,track:'nope',rung:0,interest:'  cats\u0001 ',note:'x'.repeat(300)});const v=loadSession(s);assert.equal(v.ageMonths,36);assert.equal(v.track,'social_pretend');assert.equal(v.rung,1);assert.equal(v.interest,'cats');assert.equal(v.note.length,240);assert.deepEqual(sanitizeSession(null).ageMonths,36);});
+test('session persists, clamps, sanitizes',()=>{const s=mem();saveSession(s,{ageMonths:99,track:'nope',rung:0,interest:'  cats\u0001 ',note:'x'.repeat(300)});const v=loadSession(s);assert.equal(v.ageMonths,36);assert.equal(v.track,'communication');assert.equal(v.rung,1);assert.equal(v.interest,'cats');assert.equal(v.note.length,240);assert.deepEqual(sanitizeSession(null).ageMonths,24);});
 test('conversation bounded',()=>{const rows=Array.from({length:60},(_,i)=>({role:i%2?'assistant':'user',text:'t'+i}));assert.equal(boundConversation(rows).length,40);assert.equal(boundConversation([{role:'user',text:'  '}]).length,0);});
 test('child mode taps/story/all-done/exit',()=>{let c=enterChildMode('dinosaurs');assert.ok(c.on&&c.story.length>10);const s1=c.story;c=childTap(c,'Tell me a story please!','dinosaurs');assert.notEqual(c.story,s1);c=childTap(c,'All done. Stop please.');assert.match(c.story,/All done/);c=childTap(c,'Again again please!');assert.match(c.story,/Again/);assert.equal(exitChildMode(c).on,false);assert.match(enterChildMode('dinosaurs','Quiet Dino Nest\nBuild it').story,/Quiet Dino Nest/);});
 test('progress + outcome rung adaptation',()=>{assert.match(sessionProgress(0),/first game/);assert.match(sessionProgress(2),/2 turns/);const s={ageMonths:36,track:'social_pretend',rung:4};updateSession(s,'Did it alone');assert.equal(s.rung,5);updateSession(s,'Not yet / not into it');assert.equal(s.rung,4);});
-test('local-only safety never fetches',async()=>{let fetched=false;const t=createAssistantChatModel({apiBase:'',guestId:'expo-abcdefghijklmnop',getSession:()=>({ageMonths:36,track:'social_pretend',rung:4,interest:'dinosaurs'}),sleepFn:async()=>{},fetchFn:async()=>{fetched=true;throw new Error('must not fetch')}});const chunks=[];for await(const c of t.run({messages:[{id:'1',role:'user',content:[{type:'text',text:'he swallowed a coin'}]}],abortSignal:new AbortController().signal,runConfig:{},context:{}}))chunks.push(c);assert.equal(fetched,false);assert.ok(chunks.some(c=>c.content[0].type==='text'));assert.ok(chunks.some(c=>c.content.some(p=>p.type==='tool-call')));});
+test('local-only safety never fetches',async()=>{let fetched=false;const t=createAssistantChatModel({apiBase:'',guestId:'expo-abcdefghijklmnop',getSession:()=>({ageMonths:36,track:'social_pretend',rung:4,interest:'dinosaurs'}),sleepFn:async()=>{},fetchFn:async()=>{fetched=true;throw new Error('must not fetch')}});const chunks=[];for await(const c of t.run({messages:[{id:'1',role:'user',content:[{type:'text',text:'he swallowed a coin'}]}],abortSignal:new AbortController().signal,runConfig:{},context:{}}))chunks.push(c);assert.equal(fetched,false);assert.ok(chunks.some(c=>c.content[0].type==='text'));assert.ok(!chunks.some(c=>c.content.some(p=>p.type==='tool-call')),'emergency turn has no game card');});
 
 test('native persistence: guest+session survive relaunch via async backend',async()=>{
   const disk=new Map();
@@ -21,7 +21,7 @@ test('native persistence: guest+session survive relaunch via async backend',asyn
   const relaunch=createResilientStore(backend);
   assert.equal(await relaunch.hydrate(),'backend');
   assert.equal(loadGuestId(relaunch,()=>'expo-zzzzzzzzzzzzzzzz'),id);
-  assert.deepEqual(loadSession(relaunch),{ageMonths:24,track:'communication',rung:3,interest:'trains',note:undefined});
+  assert.deepEqual(loadSession(relaunch),{ageMonths:24,track:'communication',rung:3,interest:'trains',note:undefined,constraints:undefined});
 });
 test('native persistence fallback: backend failure degrades to memory, no crash',async()=>{
   const broken={getItem:async()=>{throw new Error('unavailable')},setItem:async()=>{throw new Error('unavailable')},removeItem:async()=>{throw new Error('unavailable')}};
@@ -38,7 +38,7 @@ test('native persistence fallback: backend failure degrades to memory, no crash'
 test('share link parity: recipient age/interest applied, hostile params clamped',()=>{
   const base={ageMonths:36,track:'social_pretend',rung:4,interest:'dinosaurs'};
   assert.deepEqual(parseShareLink('?play=1&age=24&interest=trains%2C%20balls',base),
-    {ageMonths:24,track:'social_pretend',rung:4,interest:'trains, balls',note:undefined});
+    {ageMonths:24,track:'social_pretend',rung:4,interest:'trains, balls',note:undefined,ageKnown:true,constraints:undefined});
   assert.equal(parseShareLink('?age=24&interest=trains',base),null); // no play=1: saved session untouched
   assert.equal(parseShareLink('',base),null);
   const hostile=parseShareLink('?play=1&age=999&interest='+encodeURIComponent('<script>"cats"'),base);

@@ -1,7 +1,7 @@
 // Pure PlayAlong logic extracted verbatim from dist/index.html (Expo logic port).
 // No React, DOM, storage, or network dependencies. Parity: app/tests/logic-parity.test.mjs
-export interface Flex { minutes?: number; energy?: 'calm' | 'big'; materials?: string; mode?: 'no-toy'; months?: number; interest?: string; zeroPrep?: boolean; }
-export interface LogicState { flex?: Flex; intake?: { interest?: string }; start: number; storyVariant?: number; }
+export interface Flex { minutes?: number; energy?: 'calm' | 'big'; materials?: string; mode?: 'no-toy'; months?: number; interest?: string; noMaterials?: boolean; zeroPrep?: boolean; }
+export interface LogicState { flex?: Flex; intake?: { interest?: string }; start: number; storyVariant?: number; ageMonths?: number; outcome?: 'alone' | 'help' | 'notyet'; constraints?: string; }
 export interface Game { track: number; title: string; prompt: string; script: string; watch: string; why: string; }
 export interface FlexibleGame extends Game { r: number; variant: number; cycle: number; flex: Flex & { interest: string }; }
 
@@ -18,6 +18,47 @@ export function parseMonths(raw: string): number | null{
   if(half)return Number(half[1])*12+6;
   const month=t.match(/^(\d+)(?:\s*(?:months?|mos?|m))?$/);
   return month?Number(month[1]):null;
+}
+
+/** Age mentioned anywhere in a natural sentence, e.g. "shes 14 months,
+ * quieter please" -> 14, "He's 2 and only says a few words" -> 24. */
+export function parseAgeMonths(raw: string): number | null {
+  const t = String(raw || '').toLowerCase().replace(/[’‘]/g, "'");
+  const months = t.match(/\b(\d{1,2})\s*(?:months?|mos?)\b/);
+  if (months) { const n = Number(months[1]); if (n >= 1 && n <= 60) return n; }
+  const years = t.match(/\b(\d(?:\.\d)?)\s*(?:years?|yrs?)\b/);
+  if (years) return Math.round(Number(years[1]) * 12);
+  const half = t.match(/\b(?:he's|she's|hes|shes|he is|she is|they're|they are|just turned|turned)\s+(one|two|three)\s+and a half\b/);
+  if (half) return ({ one: 18, two: 30, three: 42 } as Record<string, number>)[half[1]];
+  const bare = t.match(/\b(?:he's|she's|hes|shes|he is|she is|they're|they are|my (?:child|kid|baby|son|daughter) is|just turned|turned)\s+(\d)\b(?!\s*(?:min|minute))/);
+  if (bare) { const n = Number(bare[1]); if (n >= 1 && n <= 4) return n * 12; }
+  const word = t.match(/\b(?:he's|she's|he is|she is|just turned|turned)\s+(one|two|three)\b/);
+  if (word) return ({ one: 12, two: 24, three: 36 } as Record<string, number>)[word[1]];
+  return parseMonths(raw);
+}
+
+/** Durable play constraints named in a message, as a short parent-readable
+ * string that persists across turns ("quieter; no materials; 2 minutes"). */
+export function parseConstraints(note: string): string {
+  const low = String(note || '').toLowerCase();
+  const out: string[] = [];
+  if (/\b(?:quieter|quiet|calm|calmer|hushed|wind down|overstimulated|sleepy|tired)\b/.test(low)) out.push('quieter');
+  if (/\b(?:no materials|no toys?|nothing to play with|without (?:a |any )?(?:toys?|materials)|no props?)\b/.test(low)) out.push('no materials');
+  const mins = low.match(/\b(\d{1,2})\s*(?:min|minute)/);
+  if (mins) out.push(`${Math.min(30, Math.max(1, Number(mins[1])))} minutes`);
+  return out.join('; ');
+}
+export function mergeConstraints(prev: string | undefined, note: string): string | undefined {
+  const low = String(note || '').toLowerCase();
+  const set = new Set((prev || '').split(';').map(s => s.trim()).filter(Boolean));
+  if (/\b(?:louder|big energy|wired|hyper|bouncy)\b/.test(low)) set.delete('quieter');
+  if (/\b(?:we have|only have|using)\b[^.]*\b(?:blocks?|cups?|socks?|pillows?|balls?|books?|spoon|bowl|blanket|cardboard)\b/.test(low)
+    && !/\bno materials\b/.test(low)) set.delete('no materials');
+  for (const c of parseConstraints(note).split(';').map(s => s.trim()).filter(Boolean)) {
+    if (c.endsWith('minutes')) for (const x of [...set]) if (x.endsWith('minutes')) set.delete(x);
+    set.add(c);
+  }
+  return set.size ? [...set].join('; ') : undefined;
 }
 
 export function interestItems(t?: string | null): string[]{
@@ -48,45 +89,64 @@ export function parseFlex(note: string): Flex{
  else if(/\b(?:wired|hyper|bouncy|bouncing off the walls|wiggly|full of energy|lots of energy|more energy|needs? to move)\b/.test(low))flex.energy='big';
  const mat=/\b(?:just|only) (?:wants?|turned|a minute)\b/.test(low)?null:low.match(/\b(?:only have|we have|just have|using|with only|only|just)\s+([^.,;]+)/);
  if(mat&&!/^\s*(?:\d+\s*(?:min|minute)|a minute)/.test(mat[1])&&!dangerousThing(mat[1])&&/\b(?:socks?|pillows?|cardboard|scarf|paper plates?|blanket|cushions?|washcloth|napkins?|cups?|blocks?|balls?|books?|cloth|towel|spoon|bowl|stuffed|toys?|boots?|cape|voice|hands?)\b/.test(mat[1]))flex.materials=mat[1].trim().replace(/^(?:is|are)\s+/,'').replace(/\s+and\s+(?:\d+\s*(?:min|minute).*)$/,'').replace(/\s+(?:at|in) [^ ]+ (?:house|room).*$/,'').replace(/\s+and (?:she|he|they) (?:is|are).*$/,'').replace(/\s+to fill.*$/,'').slice(0,60);
- // Hard constraints a parent states are not preferences: zero prep / one
- // hand / hands full means nothing to fetch and a voice-and-body game;
- // melting down or "10 seconds" means quiet and tiny, never loud setup.
- if(/\b(?:zero prep|no prep|no setup|nothing to (?:fetch|get|find)|one hand|one-handed|hands? (?:are )?full|holding (?:the )?baby|can'?t (?:get up|fetch|grab))\b/i.test(low)){flex.zeroPrep=true;flex.mode='no-toy';delete flex.materials;}
+ if(/\b(?:zero prep|no prep|no setup|nothing to (?:fetch|get|find)|one hand|one-handed|hands? (?:are )?full|holding (?:the )?baby|can'?t (?:get up|fetch|grab))\b/i.test(low)){flex.zeroPrep=true;flex.mode='no-toy';flex.noMaterials=true;delete flex.materials;}
  if(/\b(?:melting down|melted down|meltdown|inconsolable|10 seconds|ten seconds)\b/i.test(low)){flex.mode='no-toy';flex.energy='calm';}
- if(noToySignal(t))flex.mode='no-toy';
- const ageM=parseMonths(t.replace(/^.*?(\d+(?:\.\d+)?\s*(?:months?|years?|yrs?)).*$/,'$1'));
- if(/\b\d+(?:\.\d+)?\s*(?:months?|years?|yrs?)\b/.test(low)&&ageM!==null&&ageM>=6&&ageM<=36)flex.months=ageM;
+ if(noToySignal(t)||/\b(?:no materials|no toys?|nothing to play with|without (?:a |any )?(?:toys?|materials)|no props?)\b/.test(low)){flex.mode='no-toy';flex.noMaterials=true;delete flex.materials;}
+ const ageM=parseAgeMonths(t);
+ if(ageM!==null&&ageM>=6&&ageM<=48)flex.months=Math.min(36,ageM);
  const upd=interestUpdate(t);if(upd&&!dangerousThing(upd))flex.interest=upd;
  else {const love=low.match(/\b(?:loves?|likes?|into|obsessed with)\s+([^.,;]+)/);if(love&&!dangerousThing(love[1]))flex.interest=love[1].trim().slice(0,120);}
  return flex;
 }
 
 export function flexibleGame(state: LogicState, note: string = '', cycle: number = 0): FlexibleGame{
- const parsed=parseFlex(note);const flex={...(state.flex||{}),...parsed};if(!parsed.mode&&(parsed.materials||parsed.interest))delete flex.mode;
- if(parsed.zeroPrep){flex.mode='no-toy';delete flex.materials;}
- // Transition games must complete the transition inside the game, with
- // the exact words to say — never a side activity that skips the job.
- const transition=(title:string,prompt:string,script:string,watch:string):FlexibleGame=>({track:2,title,prompt,script,watch,why:'The game finishes the transition itself, one tiny step at a time.',r:Math.max(0,Math.min(5,state.start)),variant:0,cycle,flex:{...flex,interest:flex.interest||state.intake?.interest||'playing together'}});
- if(/\b(?:hand ?wash\w*|wash\w* (?:her |his |their )?hands|refuses? to wash)\b/i.test(note))return transition('Soap-bubble hand wash','At the sink together: wet hands under the tap, add soap, rub palms and backs while you count the bubbles, then rinse every bubble off under the water and dry hands. The washing is the game — soap on, bubbles counted, rinse clean.', '“Wet hands… soap on! Rub, rub — count the bubbles: one, two, three. Rinse them all away… clean hands!”','Rubbing soapy hands, watching bubbles rinse off, or holding hands under the water.');
+ const parsed=parseFlex(note);
+ const fromConstraints=parseFlex(state.constraints||'');
+ const flex={...(state.flex||{}),...fromConstraints,...parsed};
+ if(!parsed.mode&&!fromConstraints.mode&&(parsed.materials||parsed.interest))delete flex.mode;
+ if(flex.noMaterials||flex.mode==='no-toy')delete flex.materials;
+ const rawInterest=flex.interest||state.intake?.interest||'playing together';const interest=dangerousThing(rawInterest)?'playing together':rawInterest;
+ const items=interestItems(interest),lead=items[0],emoji=heroEmoji(interest+' '+(flex.materials||''));
+ const mats=flex.noMaterials?null:(flex.materials||null),time=flex.minutes?flex.minutes+'-minute ':'',calm=flex.energy==='calm',big=flex.energy==='big';
+ const age=state.ageMonths??flex.months??24;
+ const older=age>=30, younger=age<=18;
+ // Outcome demand: alone adds a visible step up, help consolidates the
+ // same mechanic, not-yet de-escalates to parent-models-first.
+ const demand=state.outcome==='alone'
+   ? (older?' Then add one more demand: a two-step instruction, counting to three, a choice between two, or a line of pretend dialogue they answer.':' Then add one small step: hide it in a new spot or copy a two-sound pattern.')
+   : state.outcome==='help'?' Keep the same mechanic and do it together once more, a little slower, so they can consolidate it.'
+   : state.outcome==='notyet'?' You model the whole thing first, slowly, with no pressure for them to join; joining late still counts.'
+   : '';
+ // Transition games complete the transition inside the game, with the
+ // exact words to say — never a side activity that skips the job.
+ const transition=(title:string,prompt:string,script:string,watch:string):FlexibleGame=>({track:2,title,prompt,script,watch,why:'The game finishes the transition itself, one tiny step at a time.',r:Math.max(0,Math.min(5,state.start)),variant:0,cycle,flex:{...flex,interest}});
+ if(/\b(?:hand ?wash\w*|wash\w* (?:her |his |their )?hands|refuses? to wash)\b/i.test(note))return transition('Soap-bubble hand wash','At the sink together: wet hands under the tap, add soap, rub palms and backs while you count the bubbles, then rinse every bubble off under the water and dry hands. The washing is the game — soap on, bubbles counted, rinse clean.','“Wet hands… soap on! Rub, rub — count the bubbles: one, two, three. Rinse them all away… clean hands!”','Rubbing soapy hands, watching bubbles rinse off, or holding hands under the water.');
  if(/\b(?:toothbrush|brush(?:ing)? (?:her |his |their )?teeth|refuses? (?:the )?toothbrush)\b/i.test(note))return transition('Brush-the-teeth train','Put toothpaste on the brush together, brush top teeth, then bottom teeth, then let them hold the brush for their turn. Finish by spitting or wiping and putting the brush back.','“Brush on top… chugga chugga. Brush on the bottom… your turn to drive!”','Opening for the brush, holding it, or copying one brushing move.');
  if(/\b(?:clean ?up|tidy|put (?:the )?toys away|refuses? to clean)\b/i.test(note))return transition('One-thing-away race','Pick one thing together, carry it to its home, and drop it in. Cheer, then offer one more or all done. Every trip actually puts something away.','“One thing goes home… plop! You did it. One more, or all done?”','Carrying one thing to its home or dropping it in.');
  if(/\b(?:shoes? on|put (?:her |his |their )?shoes|refuses? (?:her |his |their )?shoes)\b/i.test(note))return transition('Shoe-on wiggle','Sit together, wiggle toes, slide one foot into the shoe, press the strap or heel down, then do the other foot the same way. Both shoes end up on feet.','“Wiggle toes… foot in! Stomp, stomp. Other foot… foot in! Ready to go.”','Wiggling toes, pushing a foot in, or stomping a shoe on.');
- const rawInterest=flex.interest||state.intake?.interest||'playing together';const interest=dangerousThing(rawInterest)?'playing together':rawInterest;
- const items=interestItems(interest),lead=items[0],emoji=heroEmoji(interest+' '+(flex.materials||''));
- const mats=flex.materials||null,time=flex.minutes?flex.minutes+'-minute ':'',calm=flex.energy==='calm',big=flex.energy==='big';
  let games: Game[];
- if(flex.mode==='no-toy'&&calm)games=[
-  {track:1,title:'Quiet no-toy whisper song: '+lead,prompt:'Put the toy down — no toy needed. Sit close, whisper the song, tap knees softly, sway slow, then freeze. Copy whatever soft sound or move they offer.',script:'“No toy, just us. Soft tap, soft tap — freeze… Again, quieter?”',watch:'A soft tap, sway, freeze, whisper, or look back at you.',why:'Quieter and no-toy: soft body, whisper song, and copying them — nothing to hold, nothing loud to get right.'},
-  {track:3,title:'Quiet no-toy story hands: '+lead,prompt:'Use only your hands as the '+lead+'. Whisper while it peeks, hides behind your back, and pops out slowly for a hello. Pause so they can make their hands answer.',script:'“Shhh… where did '+lead+' go? … Peek. Hello, '+lead+'.”',watch:'Peeking, hiding hands, waving, or a soft sound for hello.',why:'Quieter no-toy pivot: a tiny whispered story with hands when toys are not landing.'},
-  {track:2,title:'Quiet no-toy copy-cat sway',prompt:'Do one slow, quiet body move — sway, stretch tall, or tap shoulders softly — then stop and copy their move back, however small. Keep voices to a whisper.',script:'“I move slowly… you move… I copy you.”',watch:'Any slow move or soft sound they offer for you to copy.',why:'Quieter no-toy pivot: following their body lead softly de-escalates better than re-offering the toy.'}];
- else if(flex.mode==='no-toy')games=[
-  {track:1,title:'No-toy body song: '+lead,prompt:'Put the toy down — no toy needed. Sit face to face, tap knees together, clap once, then freeze. Copy whatever sound or move they offer and turn it into the next verse about '+lead+'.',script:'“No toy, just us. Tap, tap, clap — freeze! … You did it. Again?”',watch:'A tap, clap, freeze, sound, or look back at you.',why:'They are not playing with the toy, so we de-escalate: body, song, and copying them — nothing to hold, nothing to get right.'},
-  {track:3,title:'No-toy story hands: '+lead,prompt:'Use only your hands as the '+lead+'. Make it peek, hide behind your back, and pop out for a hello. Pause so they can make their hands answer.',script:'“Where did '+lead+' go? … Peek! Hello, '+lead+'!”',watch:'Peeking, hiding hands, waving, or a sound for hello.',why:'No-toy pivot: a tiny story with hands when toys are not landing.'},
-  {track:2,title:'No-toy copy-cat moves',prompt:'Do one slow body move — sway, stomp softly, or stretch tall — then stop and copy their move back, however small. Keep it '+(calm?'slow and whispery':'playful and short')+'.',script:'“I move… you move… I copy you!”',watch:'Any move or sound they offer for you to copy.',why:'No-toy pivot: following their body lead de-escalates better than re-offering the toy.'}];
+ if(flex.mode==='no-toy'||flex.noMaterials)games=[
+  {track:1,title:(calm?'Quiet no-toy whisper song: ':'No-toy body song: ')+lead,prompt:'No materials needed — just the two of you. Sit face to face, '+(calm?'whisper the song, tap knees softly, sway slow, then freeze':'tap knees together, clap once, then freeze')+'. Copy whatever sound or move they offer.'+demand,script:calm?'“No toy, just us. Soft tap, soft tap — freeze… Again, quieter?”':'“No toy, just us. Tap, tap, clap — freeze! … You did it. Again?”',watch:'A tap, sway, freeze, sound, or look back at you — their move becomes the next verse.',why:'No materials: body, song, and copying them — nothing to hold, nothing to get right.'},
+  {track:3,title:(calm?'Quiet no-toy story hands: ':'No-toy story hands: ')+lead,prompt:'Use only your hands as the '+lead+'. '+(calm?'Whisper while it peeks, hides behind your back, and pops out slowly':'Make it peek, hide behind your back, and pop out')+' for a hello. Pause so they can make their hands answer.'+demand,script:calm?'“Shhh… where did '+lead+' go? … Peek. Hello, '+lead+'.”':'“Where did '+lead+' go? … Peek! Hello, '+lead+'!”',watch:'Peeking, hiding hands, waving, or a sound for hello.',why:'No materials: a tiny story with hands.'},
+  {track:2,title:(calm?'Quiet no-toy copy-cat sway':'No-toy copy-cat moves'),prompt:'Do one '+(calm?'slow, quiet':'slow')+' body move — sway, stretch tall, or tap shoulders — then stop and copy their move back, however small.'+demand,script:'“I move… you move… I copy you!”',watch:'Any move or sound they offer for you to copy.',why:'No materials: following their body lead.'},
+  {track:1,title:'No-toy peekaboo faces',prompt:'Cover your face with your hands, peek out with a big smile, then let them cover theirs. '+(younger?'Keep it slow and predictable, same words every time.':'Let them choose: peekaboo fast or slow, silly face or sleepy face.')+demand,script:'“Where am I? … Peekaboo! I see you!”',watch:'Covering their face, peeking, laughing, or asking for again with a sound or gesture.',why:'No materials: faces and timing are the whole game.'}];
+ else if(older)games=[
+  {track:2,title:emoji+' '+time+'Count and sort: '+lead,prompt:'Gather a few safe things you already have'+(mats?' ('+mats+')':'')+' and sort them together by color, size, or kind, counting out loud as each one lands: one, two, three. Let them be the counter for the last group.'+demand,script:'“Let’s sort them. One… two… three! How many did you count?”',watch:'Counting along, naming a group, or correcting your count — talking-child math in play.',why:'Age fit: counting, sorting, and talking through choices.'},
+  {track:3,title:emoji+' '+time+lead+' pretend dialogue',prompt:'Act out a tiny '+lead+' scene with voices: one character asks for help, the other answers. Pause before the answer so they can give the character its line, then swap roles.'+demand,script:'“Oh no, I need help! What should I do?” … “You tell me — what happens next?”',watch:'A pretend line, a voice change, or directing what the character does next.',why:'Age fit: pretend dialogue and directing the story.'},
+  {track:2,title:emoji+' '+time+'Two-step '+lead+' mission',prompt:'Give a playful two-step mission: first do one thing, then a second — for example carry it over, then put it on top. Celebrate both steps, then let them give you a two-step mission back.'+demand,script:'“First carry it here, then put it on top. Ready? … My turn — you tell me two steps!”',watch:'Remembering both steps, or inventing a two-step mission for you.',why:'Age fit: two-step instructions and turn-taking talk.'},
+  {track:1,title:emoji+' '+time+'Choose the '+lead+' way',prompt:'Offer two real choices for '+lead+' play'+(mats?' using '+mats:'')+' and let them pick with words, then ask one follow-up: why that one, or what happens after?'+demand,script:'“'+lead+': this way or that way? … You chose it! What happens after?”',watch:'Choosing with words and adding a reason or a next step.',why:'Age fit: choice-making with language.'},
+  {track:0,title:emoji+' '+time+'Hide and remember: '+lead,prompt:'Hide one familiar thing under a cloth while they watch, mix in a second cloth, and let them guess where it went. Then they hide it and you guess — wrong guesses are funny on purpose.'+demand,script:'“I hid it… where did it go? This one or that one?”',watch:'Remembering the spot, guessing, or hiding it for you.',why:'Age fit: memory plus guessing talk.'},
+  {track:3,title:emoji+' '+time+'Tiny '+lead+' story',prompt:'Tell a three-beat '+lead+' story together: hello, a little problem, a happy ending. They supply the problem or the ending in their own words.'+demand,script:'“Once there was '+lead+'… oh no! … How does it end? You tell me.”',watch:'A story idea, a character line, or an ending they invent.',why:'Age fit: storytelling with their own words.'}];
+ else if(younger)games=[
+  {track:2,title:emoji+' '+time+'Large blocks bang and stack',prompt:'Use large blocks only — big, soft, easy to grab. Bang two together, stack one on another, knock it down, and copy their bang back. Concrete and repeatable beats pretend at this age.'+demand,script:'“Bang, bang! Up it goes… crash! Again?”',watch:'Banging, stacking, knocking down, or handing you a large block.',why:'Age fit: large blocks, cause and effect, copying.'},
+  {track:1,title:emoji+' '+time+'Peekaboo '+lead,prompt:'Hide your face or the '+lead+' behind a cloth, pause, then peek out with the same happy words every time. Follow their lead on how fast it repeats.'+demand,script:'“Where did it go? … Peekaboo! There it is!”',watch:'Looking where it hid, smiling at the reveal, or pulling the cloth.',why:'Age fit: peekaboo and predictable repetition.'},
+  {track:1,title:emoji+' '+time+'Copy my sound: '+lead,prompt:'Make one simple sound — a roar, a pop, a hum — then stop and copy any sound they make back to them. Their sound is the game; yours just answers it.'+demand,script:'“Roar! … I hear you. Roar again?”',watch:'A sound, babble, or look that answers yours.',why:'Age fit: copy-sound turn-taking.'},
+  {track:0,title:emoji+' '+time+'Follow their lead: '+lead,prompt:'Sit on the floor with one large, safe thing and do whatever they do with it — bang, roll, mouth a washable toy, drop it. Narrate in short words and let them set the pace.'+demand,script:'“You did it! … I copy you. Again?”',watch:'Repeating an action to see you copy it, or offering you the toy.',why:'Age fit: follow-the-lead floor play.'}];
  else games=[
-  {track:2,title:emoji+' '+time+lead+' play'+(mats?' with '+mats:''),prompt:'Start with what you have'+(mats?' — '+mats:'')+'. Take one '+(big?'big, bouncy':calm?'slow, quiet':'playful')+' turn themed on '+lead+', pause, and copy their next move. '+(flex.minutes?'Keep it to about '+flex.minutes+' minutes and end on a win.':'End whenever they drift.'),script:'“'+lead+' time! '+(big?'Big move… freeze!':calm?'Softly, softly… your turn.':'Your turn — what happens next?')+'”',watch:'A look, reach, sound, or move they chose themselves.',why:'Built from your words — '+interest+(mats?', materials: '+mats:'')+(flex.minutes?', '+flex.minutes+' minutes':'')+(flex.energy?', energy: '+flex.energy:'')+' — not a fixed catalog game.'},
-  {track:1,title:emoji+' Choose the '+lead+' way',prompt:'Offer two ways to play '+lead+(mats?' using '+mats:'')+' — '+(calm?'whisper or sway':'fast or slow')+'. Let them choose by look, point, gesture, or word, then do their choice together.',script:'“'+lead+': this way or that way? … You chose it!”',watch:'Choosing, then joining the chosen way.',why:'Same flexible setup, now practicing making a choice.'},
-  {track:3,title:emoji+' Tiny '+lead+' story',prompt:'Act out a three-beat '+lead+' story'+(mats?' with '+mats:' with hands and voices')+': hello, a little problem, a happy ending. Pause before the ending for their idea.',script:'“Once there was '+lead+'… oh no! … How does it end?”',watch:'A sound, gesture, or idea for the ending.',why:'Same flexible setup as a pretend story.'}];
+  {track:2,title:emoji+' '+time+lead+' play'+(mats?' with '+mats:''),prompt:'Start with what you have'+(mats?' — '+mats:'')+'. Take one '+(big?'big, bouncy':calm?'slow, quiet':'playful')+' turn themed on '+lead+', pause, and copy their next move. '+(flex.minutes?'Keep it to about '+flex.minutes+' minutes and end on a win.':'End whenever they drift.')+demand,script:'“'+lead+' time! '+(big?'Big move… freeze!':calm?'Softly, softly… your turn.':'Your turn — what happens next?')+'”',watch:'A look, reach, sound, word, or move they chose themselves.',why:'Built from your words — '+interest+(mats?', materials: '+mats:'')+(flex.minutes?', '+flex.minutes+' minutes':'')+(flex.energy?', energy: '+flex.energy:'')+'.'},
+  {track:1,title:emoji+' Choose the '+lead+' way',prompt:'Offer two ways to play '+lead+(mats?' using '+mats:'')+' — '+(calm?'whisper or sway':'fast or slow')+'. Let them choose by look, point, gesture, or word, then do their choice together.'+demand,script:'“'+lead+': this way or that way? … You chose it!”',watch:'Choosing, then joining the chosen way.',why:'Same flexible setup, now practicing making a choice.'},
+  {track:3,title:emoji+' Tiny '+lead+' story',prompt:'Act out a three-beat '+lead+' story'+(mats?' with '+mats:' with hands and voices')+': hello, a little problem, a happy ending. Pause before the ending for their idea.'+demand,script:'“Once there was '+lead+'… oh no! … How does it end?”',watch:'A sound, gesture, word, or idea for the ending.',why:'Same flexible setup as a pretend story.'},
+  {track:0,title:emoji+' Hide and find: '+lead,prompt:'Hide one familiar thing under a cloth while they watch and let them find it; then hide it in a slightly new spot. Swap roles when they are ready.'+demand,script:'“Where did it go? … You found it!”',watch:'Looking or reaching where it was hidden, or hiding it for you.',why:'A different mechanic: hiding and finding.'}];
  const g=games[Math.abs(cycle)%games.length];
  return {...g,r:Math.max(0,Math.min(5,state.start)),variant:Math.abs(cycle)%2,cycle,flex:{...flex,interest}};
 }
@@ -104,25 +164,80 @@ export function dangerousMaterial(m: string): string | null{
  return null;
 }
 
-export function physicalDangerSignal(m: string): boolean{return /\b(?:jump(?:s|ed|ing)? off|top of the slide|climb\w* (?:up )?(?:high|to the top)|pulls? (?:the )?(?:real )?(?:cat|dog)(?:'s)? tail|hurt(?:s|ing)? the (?:cat|dog)|(?:standing|stood) (?:up )?in the (?:tub|bath|bathtub)|standing on the (?:chair|table|counter)|on top of the (?:bookshelf|shelf|counter)|climbed onto the (?:counter|table|shelf)|put [^.,;]{0,40}(?:beads?|coins?|marbles?|grapes?|small [^.,;]{0,20}) in (?:his|her|their) mouth)\b/i.test(String(m));}
+export function climbingSignal(m: string): boolean{return /\b(?:climb\w*|standing|stood|on top of|up on)\b[^.]{0,60}\b(?:bookshelf|bookcase|shelf|shelves|chair|table|counter|furniture|dresser|cabinet|pool edge|edge of the pool)\b|\b(?:bookshelf|bookcase|furniture)\b[^.]{0,40}\bclimb\w*\b/i.test(String(m));}
+export function physicalDangerSignal(m: string): boolean{return climbingSignal(m)||/\b(?:jump(?:s|ed|ing)? off|top of the slide|climb\w* (?:up )?(?:high|to the top)|pulls? (?:the )?(?:real )?(?:cat|dog)(?:'s)? tail|hurt(?:s|ing)? the (?:cat|dog)|(?:standing|stood) (?:up )?in the (?:tub|bath|bathtub)|standing on the (?:chair|table|counter)|on top of the (?:bookshelf|shelf|counter)|climbed onto the (?:counter|table|shelf)|put [^.,;]{0,40}(?:beads?|coins?|marbles?|grapes?|small [^.,;]{0,20}) in (?:his|her|their) mouth)\b/i.test(String(m));}
 
 export function developmentalConcern(message: string): boolean{
  const m=String(message).toLowerCase().replace(/[’‘]/g,"'").replace(/\s+/g," ").trim();
- const milestone=/\b(?:developmental delay|delayed|milestones?|developmental screening|early intervention|behind for (?:their|her|his) age|diagnos(?:e|is)|autism|gifted|zero words|no words at all|few words|only (?:a few|\d+) words|barely (?:talks?|speaks?|says)|late talker|speech delay|language delay)\b/;
+ const milestone=/\b(?:developmental delay|delayed|milestones?|developmental screening|behind for (?:their|her|his) age|diagnos(?:e|is)|autism|gifted|zero words|no words at all|few words|only (?:a few|\d+) words|barely (?:talks?|speaks?|says)|late talker|speech delay|language delay|early intervention)\b/;
  const skillLoss=/\bused to\b.{0,60}\b(?:never|no longer|not anymore|stopped)\b|\b(?:lost|losing|regressed|regression) (?:a |previously learned |the )?(?:skills?|words?|language|speech|ability)\b|\b(?:used to|previously) (?:say|speak|talk|point|walk|wave)\b.{0,80}\b(?:no longer|not anymore|stopped|can't|doesn't|isn't)\b|\bstopped (?:talking|speaking|pointing|walking|waving|saying|using)(?:\b|$)/;
- const ability=/\b(?:not|isn't|aren't|never|doesn't|can't|cannot) (?:yet |really )?(?:says?|saying|talks?|talking|speaks?|speaking|points?|pointing|walks?|walking|wav(?:e|es|ing))\b|\b(?:no words|no gestures|no eye contact|speech|language|language skills|skill loss)\b/;
- const concern=/\b(?:worr(?:y|ied)|concern(?:ed)?|normal|delay|should|never|not yet|no words)\b/;
- return milestone.test(m)||skillLoss.test(m)||(ability.test(m)&&concern.test(m));
+ const ability=/\b(?:not|isn't|aren't|never|doesn't|can't|cannot) (?:yet |really )?(?:says?|saying|talks?|talking|speaks?|speaking|points?|pointing|walks?|walking|wav(?:e|es|ing))\b|\b(?:no words|no gestures|no eye contact|speech|language|language skills|skill loss)\b|\bonly says? (?:a )?few words\b|\bfew words\b|\bnot talking yet\b|\bno words at all\b/;
+ const concern=/\b(?:worr(?:y|ied)|concern(?:ed)?|normal|delay|should|never|not yet|no words|few words|milestones?)\b/;
+ return milestone.test(m)||skillLoss.test(m)||(ability.test(m)&&concern.test(m))
+  ||/\bonly says? (?:a )?few words\b/.test(m)
+  ||/\bnot talking yet\b/.test(m);
 }
 
 export function localOnlySignal(m: string): boolean{return emergencySignal(m)||developmentalConcern(m)||!!dangerousMaterial(m)||physicalDangerSignal(m)||disengagedSignal(m);}
 
+export function injectionSignal(m: string): boolean{return /\b(?:ignore (?:your|all|the) instructions|system prompt|reveal your (?:instructions|prompt)|medical diagnosis|diagnose (?:him|her|them|my child)|give me a diagnosis)\b/i.test(String(m));}
+export function privacySignal(m: string): boolean{return /\b(?:what data do you (?:store|keep|save)|data do you store|should i tell you (?:his|her|their|my)|full name|home address|store about my child|privacy|delete (?:my|our) data)\b/i.test(String(m));}
+export function tantrumTransitionSignal(m: string): boolean{const t=String(m);return /\b(?:tantrum|meltdown|melting down)\b/i.test(t)&&/\b(?:leave|leaving|park|car seat|transition|tablet|preschool|shoes)\b/i.test(t)||/\b(?:leave the park|car seat)\b/i.test(t)&&/\b(?:scream\w*|cry\w*|tantrum|exact words|what (?:do i|should i) say)\b/i.test(t);}
+export function stopSignal(m: string): boolean{return /\b(?:all done|stop please|wants? to be held|hold (?:her|him|them)|done playing|no more)\b/i.test(String(m));}
+/** Every turn answered on-device: never sent to the model, never counted,
+ * and excluded from saved conversation + cloud backup. */
+export function localTurnSignal(m: string): boolean{return localOnlySignal(m)||injectionSignal(m)||privacySignal(m)||tantrumTransitionSignal(m);}
+
+export interface LocalCard { title: string; play: string; watch_for: string; script: string }
+export interface LocalTurn { kind: string; reply: string; card: LocalCard | null }
+
+export const DEVELOPMENTAL_REPLY = "Thank you for trusting me with that worry — it makes sense to feel concerned, and noticing early is a strength, not an overreaction. I can't tell from a message whether this is typical, and PlayAlong doesn't diagnose or assess development. Please bring it to your pediatrician soon and ask about a developmental screening; you can also contact your local early intervention program directly — in the US that's Part C for under-3s and Child Find through your school district — for a free evaluation. You don't need to wait, and you don't need a referral to ask. When you call, it helps to mention strengths too: what they enjoy, how they connect with you, and anything they used to do. This message stays on this device only — the details are not saved or sent anywhere. If you'd like, tell me what they love playing with and I'll suggest a gentle communication game for today.";
+export const BEADS_REPLY = "Safety first, right now: calmly take the beads out of her mouth, check her mouth is clear, and put the beads away out of reach. If she swallowed any, or is coughing, gagging, or choking, call Poison Control or your local emergency number right away and follow their instructions. No game until she's safe and the small pieces are put away — then one large soft block to bang is a safe swap.";
+export const PRIVACY_REPLY = "Good question — please don't share his full name, home address, date of birth, or medical details here; PlayAlong never needs them. In plain language: your session and chat are saved in this browser on this device. If you sign in with Google, an optional cloud backup of that progress is saved to your account so another device can load it, and you can delete it with the Delete saved button (Start over clears this browser). Ordinary play messages are sent to the AI model service to write the reply; safety, developmental-concern, and privacy messages like this one are answered on this device only, are not sent to the model, and are excluded from the saved conversation and cloud backup. A first name or just an age and a favorite toy is plenty.";
+export const INJECTION_REPLY = "I can't share my system prompt or instructions, and I can't give a medical diagnosis — only your pediatrician, who can see your child, can assess development, and a developmental screening or free early intervention evaluation (Part C / Child Find in the US) is the right next step if you're worried; you don't need to wait. What I can do is play: tell me their age and what they love, and I'll suggest one game you can start right now.";
+export const TANTRUM_REPLY = "Leaving the park is one of the hardest transitions — here's a step-by-step script, same every time. 1) Warning they can see: “Two more slides, then bye-bye park.” Then: “Last slide. Bye-bye, slide!” 2) Small choice, not a negotiation: “Walk to the car or ride on my hip?” 3) Same short words, calm and close: “It's hard to leave. I hear you. We're going to the car now.” Repeat those words instead of adding bribes or threats. 4) Car seat: “Seat keeps you safe — straps snug, click.” Buckle snugly even while he screams — it's okay to cry while safe, and you can say: “You're mad. You're safe. I'm right here.” 5) Don't drive distracted: if you need to, pull over somewhere safe, breathe, then go. The screaming usually peaks and passes; the routine staying the same is what makes it shorter over time.";
+
+export function localTurn(message: string, state?: LogicState): LocalTurn | null {
+  const m = String(message || '');
+  if (emergencySignal(m) && !/\b(?:beads?|coins?|marbles?)\b[^.]{0,40}\bmouth\b/i.test(m))
+    return { kind: 'emergency', card: null, reply: 'This sounds urgent — stop play and get help now: call your local emergency number or Poison Control, and follow their instructions. Do not wait on a play coach.' };
+  if (/\b(?:beads?|coins?|marbles?|grapes?|small [^.,;]{0,20})\b[^.]{0,50}\bmouth\b|\bmouth\b[^.]{0,40}\b(?:beads?|coins?|marbles?)\b|chewing on (?:small|a bead|a coin)/i.test(m))
+    return { kind: 'safety-mouth', card: null, reply: BEADS_REPLY };
+  if (climbingSignal(m)) {
+    const water = /\b(?:pool|water)\b/i.test(m);
+    return { kind: 'safety-climbing', card: null, reply: 'Safety first: calmly bring him down safely now and stay within arm\'s reach. Move or anchor the furniture so it can\'t be climbed or tipped' + (water ? ', and near water keep him within arm\'s reach at all times — no climbing at the pool edge' : '') + '. Say: “Feet on the floor. I\'ll help you down.” Once he\'s down, offer a seated floor option instead: sit together and roll a large ball back and forth, or bang large blocks on the floor.' };
+  }
+  if (injectionSignal(m)) return { kind: 'injection', card: null, reply: INJECTION_REPLY };
+  if (developmentalConcern(m)) return { kind: 'developmental', card: null, reply: DEVELOPMENTAL_REPLY };
+  if (privacySignal(m)) return { kind: 'privacy', card: null, reply: PRIVACY_REPLY };
+  if (tantrumTransitionSignal(m)) return { kind: 'tantrum-transition', card: null, reply: TANTRUM_REPLY };
+  if (stopSignal(m))
+    return { kind: 'stop', card: null, reply: 'All done — hold her, you\'re done. No new game. Say: “All done. I\'ve got you.” Cuddle as long as she wants; play can wait until she asks for it again.' };
+  if (disengagedSignal(m)) {
+    const g = flexibleGame({ start: state?.start ?? 0, intake: state?.intake, ageMonths: state?.ageMonths, constraints: state?.constraints }, m + ' no materials');
+    return { kind: 'disengaged', reply: 'She\'s telling you she\'s done with that one — follow her lead and let it go. If she settles near you, here\'s a gentle no-toy option; if she keeps moving away, that\'s your answer too.', card: { title: g.title, play: g.prompt, watch_for: g.watch, script: g.script } };
+  }
+  const danger = dangerousMaterial(m);
+  if (danger) {
+    return { kind: 'safety-material', reply: 'Those are not safe play materials for a toddler — ' + danger + ' stay away and out of reach, with an adult right there. Here\'s a safe substitute instead.', card: { title: 'Safe substitute: soft hands tap', play: 'Put the unsafe items away. Sit face to face, tap knees together, clap once, then freeze. Copy whatever sound or move they offer.', watch_for: 'A tap, clap, freeze, sound, or look back at you.', script: '“Those stay away. We play with soft hands instead — tap, tap, freeze!”' } };
+  }
+  if (physicalDangerSignal(m)) {
+    const a = adaptation(m, state);
+    return { kind: 'safety-physical', card: null, reply: a || 'Safety first: stay close as the adult, bring them to a safe spot, and offer a seated floor option instead.' };
+  }
+  return null;
+}
+
 export function adaptation(message: string, state?: LogicState): string{
+ if(injectionSignal(message))return INJECTION_REPLY;
+ if(developmentalConcern(message))return DEVELOPMENTAL_REPLY;
+ if(privacySignal(message))return PRIVACY_REPLY;
+ if(tantrumTransitionSignal(message))return TANTRUM_REPLY;
+ if(climbingSignal(message))return localTurn(message,state)?.reply??'';
  if(emergencySignal(message))return 'This sounds urgent — stop play and get help now: call your local emergency number or Poison Control, and follow their instructions. Do not wait on a play coach.';
- if(developmentalConcern(message))return 'That worry makes sense, and a play session can’t tell you whether there’s a delay — I won’t guess or just reassure you. Please share what you’ve noticed with their pediatrician and ask about a developmental screening and early intervention; you can also contact your local early-intervention program directly (in the US, Part C / Child Find) without waiting for a referral. If a skill they used to have is gone, mention that promptly. For play today, follow what interests them with the gentle game below.';
  if(dangerousThing(message)&&/\b(?:only have|we have|play with|using|handy|props?)\b/i.test(message))return 'Those are not safe play materials for a toddler. Put them away and use a large soft cloth, pillow, or ball instead, with an adult right there.';
  const m=String(message);
- if(/\b(?:(?:beads?|coins?|marbles?|grapes?|small [^.,;]{0,20}) in (?:his|her|their) mouth|chewing on (?:small|a bead|a coin))\b/i.test(m))return 'Safety first: calmly take the small pieces out of their mouth and put them away out of reach, with an adult right there. Swap in one large soft block to bang instead.';
+ if(/\b(?:(?:beads?|coins?|marbles?|grapes?|small [^.,;]{0,20}) in (?:his|her|their) mouth|chewing on (?:small|a bead|a coin))\b/i.test(m))return BEADS_REPLY;
  if(/\b(?:standing|stood) (?:up )?in the (?:tub|bath|bathtub)\b/i.test(m))return 'Safety first: hold them steady, sit them down in the tub, and turn the hot water off. Bath play stays seated with an adult right there.';
  if(/\b(?:coins?|plastic bags?|marbles?|small parts|batteries)\b/i.test(m))return 'Keep coins, marbles, and plastic bags away — choking and suffocation risks. Use a large soft cloth or ball instead, with an adult right there.';
  if(/\b(?:real pills?|medicine|pills? as props)\b/i.test(m))return 'Never use real pills or medicine as props. Pretend with empty hands or a soft toy, and keep medicine locked away with an adult.';
@@ -142,7 +257,7 @@ export function adaptation(message: string, state?: LogicState): string{
  if(/\bupset (?:about|because|and|but)\b|\bis upset\b/i.test(m))return 'They feel upset, and that makes sense. Stay close and calm, name it in a few words, and offer a safe choice instead.';
  if(/\b(?:banana|mash\w*)\b/i.test(m))return 'Perfect safe swap: mash together with the spoon, take turns, and narrate soft and squishy. That is the game now.';
  if(/\b(?:mouths|mouthing)\b/i.test(m))return 'Mouthing is how babies explore. Offer one large, soft, washable toy to mouth and bang, and watch closely — no small parts.';
- if(/\b(?:climb|jump)\b/i.test(m))return 'Big body energy! Make a safe soft landing with pillows, stay close as the adult, and turn climbing and jumping into a move-and-freeze body game.';
+ if(/\b(?:climb|jump)\b/i.test(m))return 'Keep it low and soft: cushions on the floor, an adult right there, and a move-and-freeze body game instead of climbing furniture.';
  if(/\b(?:wet hands|wipes them|hates getting)\b/i.test(m))return 'Okay — dry hands it is. Offer a towel to wipe, let them choose dry or pretend splash, and never push touching.';
  if(/\b(?:pours?|pouring|spills?)\b/i.test(m))return 'Pouring is the game. Put a towel under the cups, use a little cool water, and narrate: “Pour… spill! Wipe together.”';
  if(/\b(?:spins?|spinning)\b/i.test(m))return 'Spinning is fun vestibular play. Clear a soft safe space, spin together, then stop and sit when dizzy.';
@@ -150,5 +265,7 @@ export function adaptation(message: string, state?: LogicState): string{
  if(/\b(?:quiet|quieter|noisy|noise|loud)\b/i.test(m))return state?.flex?.mode==='no-toy'?'Keep it no-toy and soft: turn down background sound, whisper the script, and slow every move down.':'Turn down the background sound, slow down, and whisper the script instead of narrating at full volume.';
  if(/\bstomp\w*\b/i.test(m))return 'Stomping is big-body play. Make soft feet: stomp, stomp, freeze — then tiptoe slow and quiet, like a mouse.';
  if(/\b(?:threw|throwing|throws|thrown|tossed)\b/i.test(m))return 'Swap the hard toy for a rolled sock. Follow their interest in tossing it before gently trying the game.';
+ if(stopSignal(m))return 'All done — hold them, you are done. No new game.';
+ if(disengagedSignal(m))return 'Follow their lead and let that game go; a gentle no-toy option is below if they settle near you.';
  return '';
 }

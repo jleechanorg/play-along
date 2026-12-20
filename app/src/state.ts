@@ -1,13 +1,15 @@
 // Pure parity state: guest identity, session persistence, child mode.
 // Storage is injected (web localStorage in App; in-memory on native until a
 // native store is added) so this module stays testable with no RN imports.
-import { storyText } from './logic.ts';
+import { storyText, localTurnSignal } from './logic.ts';
 import type { Session, Track } from './transport.ts';
 
 export interface KV { getItem(k: string): string | null; setItem(k: string, v: string): void; removeItem(k: string): void }
 export const GUEST_KEY = 'playalong:guest-id';
 export const SESSION_KEY = 'playalong:session:v1';
-export const DEFAULT_SESSION: Session = { ageMonths: 36, track: 'social_pretend', rung: 4, interest: 'dinosaurs, blocks, pretend soup' };
+// Neutral start: no invented age or interests. ageKnown=false makes the
+// adapter ask for age instead of silently playing as a 36-month-old.
+export const DEFAULT_SESSION: Session = { ageMonths: 24, track: 'communication', rung: 2, interest: 'playing together', ageKnown: false };
 const TRACKS: Track[] = ['memory', 'communication', 'problem_solving', 'social_pretend'];
 const clean = (v: unknown, max: number) => typeof v === 'string' ? v.replace(/[\u0000-\u001f\u007f]/g, ' ').trim().slice(0, max) || undefined : undefined;
 
@@ -28,6 +30,8 @@ export function sanitizeSession(raw: unknown): Session {
     rung: Math.min(6, Math.max(1, Number.isFinite(Number(s.rung)) && s.rung!=null ? Math.round(Number(s.rung)) : DEFAULT_SESSION.rung)),
     interest: clean(s.interest, 120) ?? DEFAULT_SESSION.interest,
     note: clean(s.note, 240),
+    ...(typeof s.ageKnown === 'boolean' ? { ageKnown: s.ageKnown } : {}),
+    constraints: clean(s.constraints, 160),
   };
 }
 export function loadSession(store: KV): Session {
@@ -63,7 +67,7 @@ export function parseShareLink(search: string, base: Session): Session | null {
     if (q.get('play') !== '1') return null;
     const age = Math.min(36, Math.max(6, Math.round(Number(q.get('age')) || 24)));
     const interest = String(q.get('interest') || 'a favorite toy').replace(/[<>"']/g, '').trim().slice(0, 120) || 'a favorite toy';
-    return sanitizeSession({ ...base, ageMonths: age, interest });
+    return sanitizeSession({ ...base, ageMonths: age, interest, ageKnown: true });
   } catch { return null; }
 }
 export function sharePlayLink(session: Session, baseUrl: string): string {
@@ -74,7 +78,19 @@ export function sharePlayLink(session: Session, baseUrl: string): string {
 // Bounded conversation copy (dist persistConversation parity: last rows, size cap).
 export interface Row { role: 'user' | 'assistant'; text: string; gameTitle?: string }
 export function boundConversation(rows: readonly Row[], maxRows = 40, maxBytes = 79000): Row[] {
-  let out = rows.filter(r => r && (r.role === 'user' || r.role === 'assistant') && typeof r.text === 'string' && r.text.trim())
+  // Local-only turns (safety / concern / privacy / PII / injection) and
+  // their replies are never saved locally or backed up to the cloud.
+  const kept: Row[] = [];
+  const list = Array.isArray(rows) ? rows : [];
+  for (let i = 0; i < list.length; i++) {
+    const r = list[i];
+    if (r?.role === 'user' && typeof r.text === 'string' && localTurnSignal(r.text)) {
+      if (list[i + 1]?.role === 'assistant') i++;
+      continue;
+    }
+    kept.push(r);
+  }
+  let out = kept.filter(r => r && (r.role === 'user' || r.role === 'assistant') && typeof r.text === 'string' && r.text.trim())
     .map(r => ({ role: r.role, text: r.text.slice(0, 1200), ...(clean(r.gameTitle, 120) ? { gameTitle: clean(r.gameTitle, 120) } : {}) }))
     .slice(-maxRows);
   while (out.length && JSON.stringify(out).length > maxBytes) out = out.slice(2);
@@ -159,7 +175,9 @@ export function shareMessage(session: Session, baseUrl: string): { title: string
   const url = sharePlayLink(s, baseUrl);
   return {
     title: 'PlayAlong',
-    text: `Play a quick game together — ${s.ageMonths} months, into ${s.interest || 'a favorite toy'}. No install, just tap:`,
+    text: s.ageKnown === false
+      ? 'Play a quick game together. No install, just tap:'
+      : `Play a quick game together — ${s.ageMonths} months, into ${s.interest || 'a favorite toy'}. No install, just tap:`,
     url,
   };
 }

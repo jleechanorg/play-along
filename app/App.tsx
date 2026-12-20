@@ -29,6 +29,7 @@ export default function App() {
   const [guestId, setGuestId] = useState(() => loadGuestId(store, () => 'expo-' + Math.random().toString(36).slice(2) + Date.now().toString(36)));
   const [ready, setReady] = useState(Platform.OS === 'web');
   const lastCard = useRef<GameCardData | null>(null);
+  const [hasCard, setHasCard] = useState(true);
   useEffect(() => {
     if (!nativeStore) return;
     let live = true;
@@ -47,7 +48,7 @@ export default function App() {
       apiBase: API_BASE, guestId,
       getSession: () => session.current,
       onSession: s => { session.current = s; saveSession(store, s); cloudRef.current?.capture({ session: s, conversation: rowsRef.current }); },
-      onCard: c => { lastCard.current = c; },
+      onCard: c => { lastCard.current = c; setHasCard(c != null); },
     }),
     [guestId],
   );
@@ -89,7 +90,7 @@ export default function App() {
     setResetArmedAt(r.armedAt);
     if (!r.confirmed) return;
     session.current = resetAll(store);
-    lastCard.current = null;
+    lastCard.current = null; setHasCard(true);
     runtime.thread.reset();
     rowsRef.current = []; captureCloud();
     setShareNote('Started over — tell me your child\'s age and what they love.');
@@ -137,15 +138,16 @@ export default function App() {
           shareNote={shareNote} resetArmedAt={resetArmedAt}
           onShare={onShare} onStartOver={onStartOver}
           onChild={() => setChild(enterChildMode(session.current.interest,
-            lastCard.current ? `${lastCard.current.title}\n${lastCard.current.play}` : undefined))}
+            lastCard.current ? `${lastCard.current.title}\n${lastCard.current.play}\nSay this: ${lastCard.current.script}` : undefined))}
           onDictate={text => runtime.thread.composer.setText(text)}
           cloudStatus={cloudStatus}
           onCloudSignIn={() => void cloudRef.current?.signIn()}
           onCloudSignOut={() => void cloudRef.current?.signOut()}
-          onCloudDelete={() => { if (typeof confirm === 'undefined' || confirm('Delete this account\'s saved Demo Kid progress? This does not delete your Google account.')) void cloudRef.current?.deleteProgress(); }}
+          onCloudDelete={() => { if (typeof confirm === 'undefined' || confirm('Delete your saved progress from your Google account backup? This does not delete your Google account.')) void cloudRef.current?.deleteProgress(); }}
           onCloudLoad={() => void cloudRef.current?.loadCloud()}
           onCloudKeepMine={() => void cloudRef.current?.keepMine()}
           onCloudRetry={() => void cloudRef.current?.flush()}
+          hasCard={hasCard}
           onRows={rows => {
             rowsRef.current = rows;
             try { store.setItem(CONVERSATION_KEY, JSON.stringify(boundConversation(rows))); } catch { /* best-effort */ }
@@ -165,6 +167,7 @@ function ChatScreen(props: {
   onCloudSignIn: () => void; onCloudSignOut: () => void; onCloudDelete: () => void;
   onCloudLoad: () => void; onCloudKeepMine: () => void; onCloudRetry: () => void;
   onRows: (rows: Row[]) => void;
+  hasCard: boolean;
 }) {
   const dark = useColorScheme() === 'dark';
   const turns = useAuiState(s => s.thread.messages.filter(m => m.role === 'user').length);
@@ -191,7 +194,8 @@ function ChatScreen(props: {
   const listRef = useRef<FlatList<ThreadMessage>>(null);
   useEffect(() => { if (!isRunning) setPicked(null); }, [isRunning, turns]);
   const banner = isRunning ? thinkingLabel(thinkingMs)
-    : turns > 0 ? '✓ Next game ready below — play it, then tap what happened.'
+    : turns > 0 && props.hasCard ? '✓ Next game ready below — play it, then tap what happened.'
+    : turns > 0 ? 'Type anything when you are ready — no rush.'
     : props.shareNote;
   return (
     <ThreadPrimitive.Root style={[styles.root, dark && styles.rootDark]}>
@@ -275,7 +279,7 @@ function ChatScreen(props: {
         )}
       </ThreadPrimitive.MessagesFlatList>
       <View style={styles.decisionRow}>
-        {turns > 0 ? QUICK_REPLIES.map(label => (
+        {turns > 0 && props.hasCard ? QUICK_REPLIES.map(label => (
           <ThreadPrimitive.Suggestion
             key={label} prompt={label} send disabled={isRunning}
             accessibilityLabel={label}

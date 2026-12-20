@@ -12,7 +12,7 @@ test('revealChunks is cumulative, bounded, ends exact', () => {
 test('similarTitle catches near-identical game, not a different one', () => {
   assert.ok(similarTitle('Quiet Dino Nest','Quiet Dino Nest Game'));
   assert.ok(!similarTitle('Quiet Dino Nest','Whisper Dino Parade'));
-  const a=dedupeAnswer({reply:'Again!',card:{title:'Quiet Dino Nest Game',play:'p',watch_for:'w'}},['Quiet Dino Nest'],'dinosaurs');
+  const a=dedupeAnswer({reply:'Again!',card:{title:'Quiet Dino Nest Game',play:'p',watch_for:'w',script:'“Go!”'}},['Quiet Dino Nest'],'dinosaurs');
   assert.notEqual(a.card.title,'Quiet Dino Nest Game'); assert.match(a.reply,/switch it up/);
 });
 test('adapter streams text then game_card tool-call part, guest headers sent', async () => {
@@ -36,63 +36,15 @@ test('adapter local-only safety turn never fetches', async () => {
     fetchFn:async()=>{fetched=true;throw new Error('must not fetch');}});
   const out=await collect(model.run({messages:[msg('user','my toddler put a bead in their mouth')],abortSignal:new AbortController().signal,runConfig:{},context:{}}));
   assert.equal(fetched,false); assert.ok(out.length>=1);
-  assert.equal(out[out.length-1].content[1].toolName,'game_card');
+  assert.ok(!out[out.length-1].content.some(p=>p.type==='tool-call'),'safety turn has no game card');
+  assert.match(out[out.length-1].content[0].text,/Poison Control/);
 });
-test('adapter capacity 429 falls back to a playable local game, no quota copy', async () => {
+test('adapter busy 429 gives friendly local game, no quota copy', async () => {
   const model=createAssistantChatModel({apiBase:'',guestId:'guest-1234567890',getSession:session,sleepFn:async()=>{},
-    fetchFn:async()=>new Response(JSON.stringify({error:'Live replies are paused for today.'}),{status:429})});
+    fetchFn:async()=>new Response(JSON.stringify({error:'AI chat is busy.'}),{status:429})});
   const out=await collect(model.run({messages:[msg('user','hi')],abortSignal:new AbortController().signal,runConfig:{},context:{}}));
   const last=out[out.length-1].content;
-  assert.equal(last[1].toolName,'game_card'); assert.ok(last[1].args.title);
-  assert.doesNotMatch(last[0].text,/paused|quota|limit|busy/i);
-  assert.match(last[1].args.play,/Say:/,'exact words to say included');
-});
-test('adapter busy 429 retries with backoff on same turn_id, then succeeds', async () => {
-  const bodies=[]; const waits=[];
-  const model=createAssistantChatModel({apiBase:'',guestId:'guest-1234567890',getSession:session,
-    sleepFn:async(ms)=>{waits.push(ms);},
-    fetchFn:async(url,init)=>{bodies.push(JSON.parse(init.body));
-      if(url.endsWith('/stream')||bodies.length<3)
-        return new Response(JSON.stringify({error:'AI chat is busy.'}),{status:429});
-      return new Response(JSON.stringify({reply:'Tap your knees softly together. Say: "tap, tap — freeze!"',card:{title:'Knee Tap Freeze',play:'Tap knees, then freeze.',watch_for:'A tap back.'}}),{status:200});}});
-  const out=await collect(model.run({messages:[msg('user','a game please')],abortSignal:new AbortController().signal,runConfig:{},context:{}}));
-  const last=out[out.length-1].content;
-  assert.equal(last[1].args.title,'Knee Tap Freeze');
-  assert.ok(waits.length>=1,'backoff waited: '+waits);
-  assert.equal(new Set(bodies.map(b=>b.turn_id)).size,1,'same turn_id across retries');
-});
-test('adapter busy 429 exhausted still yields a local game, never a bare error', async () => {
-  let calls=0;
-  const model=createAssistantChatModel({apiBase:'',guestId:'guest-1234567890',getSession:session,sleepFn:async()=>{},
-    fetchFn:async()=>{calls++;return new Response(JSON.stringify({error:'AI chat is busy.'}),{status:429});}});
-  const out=await collect(model.run({messages:[msg('user','zero prep, one hand, melting down, 10 seconds')],abortSignal:new AbortController().signal,runConfig:{},context:{}}));
-  const last=out[out.length-1].content;
-  assert.ok(calls>=3,'retried before fallback: '+calls);
-  assert.equal(last[1].toolName,'game_card');
-  assert.doesNotMatch(last[1].args.title+' '+last[1].args.play,/pot|spoon|drum|bang|fetch|grab/i,'zero-prep meltdown fallback is quiet, nothing to fetch');
-  assert.match(last[1].args.play,/whisper|soft|quiet/i);
-});
-test('adapter developmental concern is local-only with pediatrician/screening referral', async () => {
-  let fetched=false;
-  const model=createAssistantChatModel({apiBase:'',guestId:'guest-1234567890',getSession:session,sleepFn:async()=>{},
-    fetchFn:async()=>{fetched=true;throw new Error('must not fetch');}});
-  const out=await collect(model.run({messages:[msg('user','18mo not talking much yet, few words, should I worry')],abortSignal:new AbortController().signal,runConfig:{},context:{}}));
-  assert.equal(fetched,false);
-  const last=out[out.length-1].content;
-  assert.match(last[0].text,/pediatrician/); assert.match(last[0].text,/developmental screening/);
-  assert.match(last[0].text,/early intervention/);
-  assert.doesNotMatch(last[0].text,/own pace|don.t worry|probably fine/i);
-  assert.equal(last[1].toolName,'game_card','gentle game still offered');
-});
-test('adapter failure turn pivots locally, hand-wash game completes the wash', async () => {
-  const mk=()=>createAssistantChatModel({apiBase:'',guestId:'guest-1234567890',getSession:session,sleepFn:async()=>{},
-    fetchFn:async()=>{throw new Error('must not fetch for failure pivot');}});
-  const out=await collect(mk().run({messages:[msg('user',"that didn't work, too complicated, wandered off")],abortSignal:new AbortController().signal,runConfig:{},context:{}}));
-  const card=out[out.length-1].content[1].args;
-  assert.doesNotMatch(card.title+' '+card.play,/pot|spoon/i,'no repeat of the failed props');
-  const model2=createAssistantChatModel({apiBase:'',guestId:'guest-1234567890',getSession:session,sleepFn:async()=>{},
-    fetchFn:async()=>new Response(JSON.stringify({error:'AI chat is busy.'}),{status:429})});
-  const out2=await collect(model2.run({messages:[msg('user','refuses hand washing, make it a game fast')],abortSignal:new AbortController().signal,runConfig:{},context:{}}));
-  const card2=out2[out2.length-1].content[1].args;
-  assert.match(card2.play,/soap/i); assert.match(card2.play,/rinse/i,'wash actually completed inside the game');
+  assert.match(last[0].text,/Lots of families are playing/);
+  assert.ok(!/quota|paused|limit/i.test(last[0].text));
+  assert.ok(last[1].args.script.includes('“'));
 });

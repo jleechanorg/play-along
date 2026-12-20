@@ -9,7 +9,7 @@
 // through applyRecord, and delete is a tombstone. Local-only safety /
 // concern / disengaged turns never enter the payload.
 import { applyRecord, decodePayload, encodePayload, readRecord, type ApplyResult, type CloudRecord } from './cloudRecord.ts';
-import { localOnlySignal } from './logic.ts';
+import { localTurnSignal } from './logic.ts';
 import type { KV, Row } from './state.ts';
 import type { Session } from './transport.ts';
 
@@ -25,13 +25,13 @@ export type CloudStatus =
   | 'signed-out' | 'checking' | 'saved' | 'saving' | 'conflict' | 'failed' | 'deleted';
 
 export const CLOUD_STATUS_TEXT: Record<CloudStatus, string> = {
-  'signed-out': 'Saved in this browser. Sign in with Google for cloud backup of demo progress.',
+  'signed-out': 'Saved in this browser. Sign in with Google to back up your progress.',
   checking: 'Checking your saved progress…',
-  saved: 'Saved to Firestore.',
-  saving: 'Saving to Firestore…',
+  saved: 'Saved — backed up to your Google account.',
+  saving: 'Saving your backup…',
   conflict: 'Another device changed your progress. Your unsynced copy is still in this browser.',
   failed: 'Cloud save failed. Your progress is still in this browser.',
-  deleted: 'Deleted saved Demo Kid progress.',
+  deleted: 'Deleted your saved progress.',
 };
 
 export interface LocalCopy { session: Session; conversation: Row[] }
@@ -43,7 +43,7 @@ export function filterSyncRows(rows: readonly Row[]): Row[] {
   const out: Row[] = [];
   for (let i = 0; i < rows.length; i++) {
     const r = rows[i];
-    if (r.role === 'user' && localOnlySignal(r.text)) {
+    if (r.role === 'user' && localTurnSignal(r.text)) {
       if (rows[i + 1]?.role === 'assistant') i++; // skip its local reply too
       continue;
     }

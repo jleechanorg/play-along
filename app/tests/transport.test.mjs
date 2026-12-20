@@ -17,6 +17,6 @@ test('buildAsk reads assistant-ui message parts (no content field)', () => {
 });
 test('parseAnswer returns reply + card object', () => {
   assert.deepEqual(parseAnswer(JSON.stringify({reply:'Try this',card:{title:'T',play:'P',watch_for:'W'}})),
-    {reply:'Try this',card:{title:'T',play:'P',watch_for:'W'}});
+    {reply:'Try this',card:{title:'T',play:'P',watch_for:'W',script:'“Your turn — what happens next?”'}});
 });
-test('parseAnswer rejects bad shape', () => assert.throws(() => parseAnswer('{"reply":"x"}')));
+test('parseAnswer rejects bad shape', () => assert.throws(() => parseAnswer('{"reply":"x","card":{"title":"T"}}')));

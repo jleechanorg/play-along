@@ -12,6 +12,7 @@ export function GameCard({ card }: { card: Partial<GameCardData> }) {
       <Text style={[styles.eyebrow, dark && styles.textDark]}>▶ Play this next</Text>
       <Text style={[styles.title, dark && styles.textDark]}>{card.title}</Text>
       <Text style={[styles.body, dark && styles.textDark]}>{card.play}</Text>
+      {card.script ? <Text style={[styles.script, dark && styles.textDark]}>Say this: {card.script}</Text> : null}
       <Text style={[styles.watch, dark && styles.textDark]}>Watch for: {card.watch_for}</Text>
     </View>
   );
@@ -22,6 +23,7 @@ const styles = StyleSheet.create({
   eyebrow: { fontSize: 12, fontWeight: '700', letterSpacing: 0.6, textTransform: 'uppercase', opacity: 0.75 },
   title: { fontSize: 20, fontWeight: '700' },
   body: { fontSize: 16, lineHeight: 23 },
+  script: { fontSize: 16, lineHeight: 23, fontStyle: 'italic' },
   watch: { fontSize: 14, lineHeight: 20, opacity: 0.85 },
   textDark: { color: '#fff' },
 });
