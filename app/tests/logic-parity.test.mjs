@@ -15,6 +15,10 @@ test('held-out localOnly routing parity (54 turns)', () => {
     // logic.localOnlySignal is the safety/disengaged subset, so only assert
     // exact match where the turn is not a plain command.
     if (/different game|quieter|story/i.test(turn.say) && !localOnlySignal(turn.say)) continue;
+    // Waiting-room/no-materials is a constraint request, not sensitive
+    // local-only in the app (round-2 P1-4): dist pivots locally, app
+    // answers via localTurn without excluding it from save/history.
+    if (/waiting room|no toys/i.test(turn.say) && !localOnlySignal(turn.say)) continue;
     assert.equal(localOnlySignal(turn.say), turn.localOnly, `${seq.id}: ${turn.say}`);
     n++;
   }

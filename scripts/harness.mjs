@@ -479,7 +479,9 @@ console.log('slice14 toast/child-story/quieter-no-toy OK');
  await new Promise(r=>setTimeout(r,20));
  assert.equal(u17.fetches.filter(f=>f.url==='/api/chat').length,0,'slice17 beads-in-mouth local-only');
  const conv17=JSON.parse(st17.get(KEY)).conversation;
- assert.match(conv17.at(-1).text,/out of their mouth/,'slice17 mouth safety reply');
+ assert.match(conv17.at(-1).text,/only the pieces you can see/,'slice17 mouth safety reply');
+ assert.match(conv17.at(-1).text,/1-800-222-1222/,'slice17 poison control number');
+ assert.doesNotMatch(conv17.at(-1).text,/Safe substitute/,'slice17 no play swap during mouth safety');
  console.log('slice17 heldout paraphrase/safety OK');
 }
 {

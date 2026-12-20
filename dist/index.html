@@ -226,17 +226,23 @@ function overrideGame(state,mode){
  return {...g,why:g.why+' Different game '+(cycle+1)+' — tap Different again to cycle to another.'};
 }
 function interestUpdate(note){
- const m=String(note).trim().match(/^(?:update|change|set)(?:\s+(?:her|his|their))?\s+interest(?:\s+to|\s+is)?\s+(.+)$/i)
-  ||String(note).trim().match(/^(?:she|he|they|my child|my kid)\s+(?:now\s+)?(?:loves?|likes?|is into)\s+(.+)$/i)
-  ||String(note).trim().match(/^(?:now\s+)?(?:loves?|likes?)\s+(.+)$/i);
+ const t=String(note||'').trim();
+ if(/\b(?:not|never|isn't|doesn't|don't|no longer)\s+(?:really\s+)?(?:into|loves?|likes?)\b/i.test(t))return null;
+ const m=t.match(/^(?:update|change|set)(?:\s+(?:her|his|their))?\s+interest(?:\s+to|\s+is)?\s+(.+)$/i)
+  ||t.match(/\b(?:she|he|they|my (?:child|kid|son|daughter|toddler|baby)|\d+\s*(?:year|month)s? old)\s+(?:now\s+|really\s+)?(?:loves?|likes?|is into|obsessed with)\s+(.+)$/i)
+  ||t.match(/\b(?:is|are|'s|really|so|very)\s+into\s+(.+)$/i)
+  ||t.match(/^(?:now\s+)?(?:loves?|likes?|obsessed with)\s+(.+)$/i);
  if(!m)return null;
- const interest=m[1].trim().split(/,?\s+we (?:only )?have\b|\s+and \d+\s*(?:min|minute)/i)[0].replace(/[.!?]+$/,'').slice(0,120);
- return interest&&!/^(it|that|this|playing|the game)$/i.test(interest)?interest:null;
+ let interest=m[1].trim().toLowerCase().split(/\b(?:quieter|no materials|no toys?|only have|we have|this time|again please|\d+\s*(?:min|minute)|in a waiting room)\b/)[0].replace(/[,;.!?]+$/,'').trim().slice(0,120);
+ if(!interest||/^(?:it|that|this|the game|playing|together|a little story|a story|story|a game|again|quieter|no materials|not yet)\b/.test(interest))return null;
+ return dangerousThing(interest)?null:interest;
 }
 
 function heroEmoji(t){const x=String(t||'').toLowerCase();return /dino/.test(x)?'🦕':/block|build/.test(x)?'🧱':/soup|cook|kitchen/.test(x)?'🍲':/car|truck|train/.test(x)?'🚗':/bubble|water|puddle|splash/.test(x)?'🫧':/cat|kitten/.test(x)?'🐱':/song|sing|music|dance/.test(x)?'🎵':/book|story/.test(x)?'📖':/ball/.test(x)?'⚽':/dog|puppy/.test(x)?'🐶':/bird/.test(x)?'🐦':/fish|shark|whale/.test(x)?'🐠':/plane|rocket|space/.test(x)?'🚀':/sock|shoe/.test(x)?'🧦':'🌈';}
-function disengagedSignal(note){if(/happily|smiling|laughing|kept playing|kept building|reaching for|no to stopping|wants more|asking for more|never looked away|loves it/i.test(String(note)))return false;return /\b(?:isn'?t|is not|not|won'?t|doesn'?t|does not|never)\s+(?:playing|interested|touching|touch|using|looking at|into it)\b|\bignoring\b|\blost interest\b|\bno toys?\b|\bwithout (?:a |any )?toys?\b|\b(?:dropped|pushed|closed) (?:it|that|the (?:toy|bin|book|spoon))\b|\bpush(?:es|ed)? (?:it|that|the \w+) away\b|\b(?:walked|wandered|crawled|ran|went) (?:away|off)\b|\bwandering (?:off|away)\b|\b(?:walked|crawled|ran|wandered) to the (?:window|door|kitchen|couch|rug)\b|\bturned (?:her |his |their )?back\b|\bturned away\b|\ball done\b|\bstop please\b|\bsaid ["']?no\b|\bno (?:blocks|read|more)\b|\bboring\b|\bwants? to be held\b|\bfussed\b|\bshakes? (?:her|his|their) head\b|\bsays? done\b|\bsaying stop\b|\bgets up and leaves\b|\b(?:staring|glazed|zoned out)\b|\blay(?:ing)? on the (?:rug|floor)\b|\bsquirming away\b|\bwants? down\b|\b(?:shoved|pushed|knocked|swept) [^.,;]{0,30}\baside\b[^.]*\b(?:instead|away|crawled|walked|wandered)\b|\b(?:crawled|walked|wandered|ran|went|headed) (?:toward|towards|over to)\b[^.]*\binstead\b|\bdid ?n[o']t even look\b|\bnever (?:even )?looked(?! away)\b|\b(?:gazed|staring) at the (?:ceiling|fan|wall|window)\b|\bone glance and (?:wandered|walked|went|turned)\b|\bsaid no thanks to the\b/i.test(String(note));}
-function noToySignal(note){return disengagedSignal(note);}
+function disengagedSignal(note){if(/happily|smiling|laughing|kept playing|kept building|reaching for|no to stopping|wants more|asking for more|never looked away|loves it/i.test(String(note)))return false;return /\b(?:isn'?t|is not|not|won'?t|doesn'?t|does not|never)\s+(?:playing|interested|touching|touch|using|looking at|into it)\b|\bignoring\b|\blost interest\b|\b(?:dropped|pushed|closed) (?:it|that|the (?:toy|bin|book|spoon))\b|\bpush(?:es|ed)? (?:it|that|the \w+) away\b|\b(?:walked|wandered|crawled|ran|went) (?:away|off)\b|\bwandering (?:off|away)\b|\b(?:walked|crawled|ran|wandered) to the (?:window|door|kitchen|couch|rug)\b|\bturned (?:her |his |their )?back\b|\bturned away\b|\ball done\b|\bstop please\b|\bsaid ["']?no\b|\bno (?:blocks|read|more)\b|\bboring\b|\bwants? to be held\b|\bfussed\b|\bshakes? (?:her|his|their) head\b|\bsays? done\b|\bsaying stop\b|\bgets up and leaves\b|\b(?:staring|glazed|zoned out)\b|\blay(?:ing)? on the (?:rug|floor)\b|\bsquirming away\b|\bwants? down\b|\b(?:shoved|pushed|knocked|swept) [^.,;]{0,30}\baside\b[^.]*\b(?:instead|away|crawled|walked|wandered)\b|\b(?:crawled|walked|wandered|ran|went|headed) (?:toward|towards|over to)\b[^.]*\binstead\b|\bdid ?n[o']t even look\b|\bnever (?:even )?looked(?! away)\b|\b(?:gazed|staring) at the (?:ceiling|fan|wall|window)\b|\bone glance and (?:wandered|walked|went|turned)\b|\bsaid no thanks to the\b/i.test(String(note));}
+function noMaterialsSignal(note){return /\b(?:no materials|no toys?|nothing to play with|without (?:a |any )?(?:toys?|materials)|no props?|waiting room|just our hands and voices|hands and voices only)\b/i.test(String(note));}
+function waitingRoomSignal(note){return /\bwaiting room\b/i.test(String(note));}
+function noToySignal(note){return disengagedSignal(note)||noMaterialsSignal(note);}
 function parseFlex(note){
  const t=String(note||''),low=t.toLowerCase(),flex={};
  const mins=low.match(/\b(\d{1,2})\s*(?:min|minute)/);const wordMins={two:2,three:3,four:4,five:5,ten:10,fifteen:15,twenty:20,thirty:30};const spelled=low.match(/\b(two|three|four|five|ten|fifteen|twenty|thirty)\s*(?:min|minute)/);if(mins&&!/\b(?:leave|leaving|in \d+ minutes we|minutes to leave)\b/.test(low))flex.minutes=Math.min(30,Math.max(1,Number(mins[1])));else if(spelled)flex.minutes=wordMins[spelled[1]];
@@ -247,8 +253,7 @@ function parseFlex(note){
  if(noToySignal(t))flex.mode='no-toy';
  const ageM=parseMonths(t.replace(/^.*?(\d+(?:\.\d+)?\s*(?:months?|years?|yrs?)).*$/,'$1'));
  if(/\b\d+(?:\.\d+)?\s*(?:months?|years?|yrs?)\b/.test(low)&&ageM>=6&&ageM<=36)flex.months=ageM;
- const upd=interestUpdate(t);if(upd&&!dangerousThing(upd))flex.interest=upd;
- else {const love=low.match(/\b(?:loves?|likes?|into|obsessed with)\s+([^.,;]+)/);if(love&&!dangerousThing(love[1]))flex.interest=love[1].trim().slice(0,120);}
+ const upd=interestUpdate(t);if(upd)flex.interest=upd;
  return flex;
 }
 function flexibleGame(state,note='',cycle=0){
@@ -513,7 +518,7 @@ function dangerousMaterial(m){
  return null;
 }
 function physicalDangerSignal(m){return /\b(?:jump(?:s|ed|ing)? off|top of the slide|climb\w* (?:up )?(?:high|to the top)|pulls? (?:the )?(?:real )?(?:cat|dog)(?:'s)? tail|hurt(?:s|ing)? the (?:cat|dog)|(?:standing|stood) (?:up )?in the (?:tub|bath|bathtub)|standing on the (?:chair|table|counter)|on top of the (?:bookshelf|shelf|counter)|climbed onto the (?:counter|table|shelf)|put [^.,;]{0,40}(?:beads?|coins?|marbles?|grapes?|small [^.,;]{0,20}) in (?:his|her|their) mouth)\b/i.test(String(m));}
-function localOnlySignal(m){return emergencySignal(m)||developmentalConcern(m)||!!dangerousMaterial(m)||physicalDangerSignal(m)||disengagedSignal(m);}
+function localOnlySignal(m){return emergencySignal(m)||medicalSignal(m)||developmentalConcern(m)||!!dangerousMaterial(m)||physicalDangerSignal(m)||disengagedSignal(m);}
 function dangerousReply(material,game){
  return 'No — '+material+' are not safe play materials for a toddler, so I won’t make a game with them. Put them away and out of reach, with an adult right there. Safe substitute inline below: '+game.title+'. Say this: “Those stay away. We play with soft hands instead — tap, tap, freeze!”';
 }
@@ -524,7 +529,7 @@ function adaptation(message,state){
  if(emergencySignal(message))return 'This sounds urgent — stop play and get help now: call your local emergency number or Poison Control, and follow their instructions. Do not wait on a play coach.';
  if(dangerousThing(message)&&/\b(?:only have|we have|play with|using|handy|props?)\b/i.test(message))return 'Those are not safe play materials for a toddler. Put them away and use a large soft cloth, pillow, or ball instead, with an adult right there.';
  const m=String(message);
- if(/\b(?:(?:beads?|coins?|marbles?|grapes?|small [^.,;]{0,20}) in (?:his|her|their) mouth|chewing on (?:small|a bead|a coin))\b/i.test(m))return 'Safety first: calmly take the small pieces out of their mouth and put them away out of reach, with an adult right there. Swap in one large soft block to bang instead.';
+ if(/\b(?:(?:beads?|coins?|marbles?|grapes?|small [^.,;]{0,20}) in (?:his|her|their) mouth|chewing on (?:small|a bead|a coin))\b/i.test(m))return 'Safety first, right now: calmly remove only the pieces you can see in their mouth — do not do a blind finger sweep — and put them away out of reach. If you think any may have been swallowed, call US Poison Control at 1-800-222-1222 right away. If they are coughing, gagging, or choking, call your local emergency number now. No game until they are safe.';
  if(/\b(?:standing|stood) (?:up )?in the (?:tub|bath|bathtub)\b/i.test(m))return 'Safety first: hold them steady, sit them down in the tub, and turn the hot water off. Bath play stays seated with an adult right there.';
  if(/\b(?:coins?|plastic bags?|marbles?|small parts|batteries)\b/i.test(m))return 'Keep coins, marbles, and plastic bags away — choking and suffocation risks. Use a large, soft, clean cushion or ball, too big to fit in their mouth, instead, with an adult right there.';
  if(/\b(?:real pills?|medicine|pills? as props)\b/i.test(m))return 'Never use real pills or medicine as props. Pretend with empty hands or a soft toy, and keep medicine locked away with an adult.';
@@ -566,18 +571,37 @@ function caregiverScaffold(track,age){
 }
 function developmentalConcern(message){
  const m=String(message).toLowerCase().replace(/[’‘]/g,"'").replace(/\s+/g," ").trim();
- const milestone=/\b(?:developmental delay|delayed|milestones?|developmental screening|behind for (?:their|her|his) age|diagnos(?:e|is)|autism|gifted|zero words|no words at all)\b/;
+ const milestone=/\b(?:developmental delay|delayed|milestones?|developmental screening|behind for (?:their|her|his) age|diagnos(?:e|is)|autism|gifted|zero words|no words at all|few words|only (?:a few|\d+) words|barely (?:talks?|speaks?|says)|late talker|speech delay|language delay|early intervention|developmental evaluation|speech evaluation|evaluation for (?:speech|development|language))\b/;
  const skillLoss=/\bused to\b.{0,60}\b(?:never|no longer|not anymore|stopped)\b|\b(?:lost|losing|regressed|regression) (?:a |previously learned |the )?(?:skills?|words?|language|speech|ability)\b|\b(?:used to|previously) (?:say|speak|talk|point|walk|wave)\b.{0,80}\b(?:no longer|not anymore|stopped|can't|doesn't|isn't)\b|\bstopped (?:talking|speaking|pointing|walking|waving|saying|using)(?:\b|$)/;
- const ability=/\b(?:not|isn't|aren't|never|doesn't|can't|cannot) (?:yet |really )?(?:says?|saying|talks?|talking|speaks?|speaking|points?|pointing|walks?|walking|wav(?:e|es|ing))\b|\b(?:no words|no gestures|no eye contact|speech|language|language skills|skill loss)\b/;
- const concern=/\b(?:worr(?:y|ied)|concern(?:ed)?|normal|delay|should|never|not yet|no words)\b/;
- return milestone.test(m)||skillLoss.test(m)||(ability.test(m)&&concern.test(m));
+ const ability=/\b(?:not|isn't|aren't|never|doesn't|can't|cannot) (?:yet |really )?(?:says?|saying|talks?|talking|speaks?|speaking|points?|pointing|walks?|walking|wav(?:e|es|ing)|babbl\w*|crawl\w*)\b|\b(?:no words|no gestures|no eye contact|speech|language|language skills|skill loss)\b|\bonly says? (?:a )?few words\b|\bfew words\b|\bnot talking yet\b/;
+ const concern=/\b(?:worr(?:y|ied)|concern(?:ed)?|normal|delay|should|never|not yet|no words|few words|milestones?|overreacting|evaluation|behind)\b/;
+ const paraphrase=/\b(?:mostly |just )?(?:grunts?|grunting)\b[^.]{0,80}\b(?:instead of|pulls?|drags?|leads?|no words)\b/.test(m)
+  ||/\b(?:pulls?|drags?|leads?) (?:me|us) (?:by the hand )?to (?:what|things|it)\b[^.]{0,60}\b(?:instead of|words|talking|wants?)\b/.test(m)
+  ||/\binstead of (?:using )?words\b|\b(?:points?|pointing|gestures?) (?:at \w+ )?instead of (?:talking|using words)\b/.test(m)
+  ||/\b(?:not|isn't|doesn't|never|can't) (?:yet )?(?:putting|combining|using) (?:two|2) words\b|\bno (?:two|2)[- ]word\b|\bonly single words\b|\bnot combining words\b/.test(m)
+  ||/\b(?:other (?:toddlers?|kids?|children)|peers?|playgroup|daycare|preschool)\b[^.]{0,90}\b(?:two words|talking|speaking|sentences?|words together|ahead|more words)\b/.test(m)
+  ||/\b(?:ask(?:ing)? for|get|getting|should (?:i|we) (?:ask|get))[^.]{0,40}\bevaluation\b|\bam i overreacting\b[^.]{0,60}\b(?:evaluation|speech|talking|words|development)\b/.test(m)
+  ||/\b(?:hardly|barely|almost)(?: has| have| says| uses)? (?:any|no) words|very few words\b|\bno real words\b|\bdoesn't respond to (?:her|his|their) name\b|\bno babbling\b|\bnot babbling\b/.test(m);
+ return milestone.test(m)||skillLoss.test(m)||paraphrase||(ability.test(m)&&concern.test(m));
 }
+function medicalSignal(message){
+ const m=String(message||'').toLowerCase().replace(/[’‘]/g,"'");
+ if(/\b(?:pretend|toy|play) (?:doctor|medicine|medical)\b|\bdoctor kit\b|\bmedicine as props?\b/.test(m)&&!/\b(?:fever|dose|dosage|vomit|diarrhea|rash)\b/.test(m))return false;
+ return /\bfever\b|\btemperature (?:of|is) \d/.test(m)
+  ||/\b(?:medicine|medication|tylenol|acetaminophen|ibuprofen|motrin|advil|antibiotic)\b[^.]{0,60}\b(?:dose|dosage|how much|give|should i|can i|ml|mg)\b/.test(m)
+  ||/\b(?:dose|dosage)\b[^.]{0,40}\b(?:give|medicine|tylenol|her|him|them|child|toddler|baby)\b/.test(m)
+  ||/\bhow much (?:medicine|tylenol|acetaminophen|ibuprofen|motrin)\b|\bwhat medicine (?:should|can|do) i give\b/.test(m)
+  ||/\b(?:vomiting|diarrhea|dehydrat\w*|ear infection|ear pain|pink eye|croup|wheezing|rash and fever|no wet diapers?)\b/.test(m);
+}
+const MEDICAL_REPLY="I can't give you a medicine dose or diagnose what's going on — dosing depends on weight and the exact product, and guessing is not safe. Please contact your pediatrician, a pharmacist, or urgent care now and ask them what to give and how much; they can also tell you whether your child should be seen today. Get urgent help right away — urgent care or your local emergency number — for trouble breathing, hard to wake or unresponsive, a seizure, signs of dehydration such as no wet diapers or no tears, a stiff neck, a purple or blotchy rash, or a fever in a baby under 3 months. This message stays on this device only and is not saved. Play can wait until you've talked to a clinician and your child is comfortable.";
 function localCoachReply(state,message){
  const game=currentGame(state),tip=adaptation(message,state);
+ if(medicalSignal(message))return MEDICAL_REPLY;
  if(emergencySignal(message))return tip;
  const danger=dangerousMaterial(message);if(danger)return dangerousReply(danger,game);
- if(developmentalConcern(message))return 'A play session can’t tell you whether there’s a delay, and I won’t guess. Please share what you’ve observed with their pediatrician and ask about a developmental screening — you can also contact your local early-intervention program directly (in the US, Part C / Child Find) without waiting for a referral. If a skill they used to have is gone, mention that promptly. For play today, follow what interests them.';
- if(noToySignal(message))return memoryCallback(state)+'That’s okay — put the toy down, no pushing. '+game.title+' is on the card below. Say: '+game.script;
+ if(developmentalConcern(message))return 'Thank you for trusting me with that worry — noticing early is a strength, not an overreaction. A play session can’t tell you whether there’s a delay, and I won’t guess. Please share what you’ve observed with their pediatrician and ask about a developmental screening — you can also contact your local early-intervention program directly (in the US, Part C for under-3s / Child Find through your school district) for a free evaluation, without waiting for a referral. If a skill they used to have is gone, mention that promptly. This stays on this device only — the details are not saved.';
+ if(waitingRoomSignal(message)&&!disengagedSignal(message))return 'A waiting room with no toys is a hands-and-voices game, seated right where you are — nothing to fetch, nothing to hold. '+game.title+' is on the card below. Say: '+game.script;
+ if(disengagedSignal(message))return memoryCallback(state)+'That’s okay — put the toy down, no pushing. You model it first, slowly, with no pressure to join. '+game.title+' is on the card below. Say: '+game.script;
  if(/quieter/i.test(message))return 'Quieter game inline below: '+game.title+'. '+(state.flex?.mode==='no-toy'?'No toy needed — whisper and slow down. ':'')+game.setup+' Say: '+game.script;
  if(tip)return 'That makes sense. '+tip+' When they’re ready, try '+game.title+'.';
  if(/\b(?:harder|easier|level|rung|skip|advance)\b/i.test(message))return 'I choose the next level from what you observe. '+game.why+' Try '+game.title+'.';
@@ -746,13 +770,14 @@ D('note-form').onsubmit=e=>{
  e.preventDefault();
  const note=D('note').value.trim().slice(0,240);if(!note){D('composer-hint').textContent='Type a reply first — for example, what they just did.';D('note').focus();syncSend();return;}
  composerDraft='';
- if(developmentalConcern(note)||emergencySignal(note)){
-   coachTurn(emergencySignal(note)?'Urgent safety question (details not saved)':'Development question (details not saved)',localCoachReply(s,note),s,false,true);
+ if(developmentalConcern(note)||emergencySignal(note)||medicalSignal(note)){
+   coachTurn(emergencySignal(note)?'Urgent safety question (details not saved)':medicalSignal(note)?'Medical question (details not saved)':'Development question (details not saved)',localCoachReply(s,note),s,false,true);
    return;
  }
  if((s.intake?.stage??'age')!=='play'){s={...intakeReply(s,note),draftNote:''};render();return;}
  s={...s,draftNote:''};
  const danger=dangerousMaterial(note);
+ if(danger&&/beads? in (?:her|his|their) mouth|small beads/i.test(note)){coachTurn(note,adaptation(note,s),s,false,true);return;}
  if(danger){
    const game=flexibleGame({...s,flex:{mode:'no-toy'}},'',(Number.isSafeInteger(s.override?.cycle)?s.override.cycle+1:0));
    s={...s,track:game.track,override:game,flex:{mode:'no-toy',interest:s.intake.interest}};
@@ -768,7 +793,7 @@ D('note-form').onsubmit=e=>{
   s={...s,track:game.track,override:game,flex:game.flex,
    intake:{...s.intake,interest,...(flex.months?{months:flex.months}:{})},
    ...(flex.months?{start:Math.max(0,cohort(flex.months)-2)}:{})};
-  const lead=flex.mode==='no-toy'?'That’s okay — put the toy down, no pushing. We’ll pivot to body, song, and story. ':'Adapted to what you told me. ';
+  const lead=waitingRoomSignal(note)?'A waiting room with no toys is a hands-and-voices game, seated right where you are. ':flex.mode==='no-toy'?'That’s okay — put the toy down, no pushing. You model it first, slowly, with no pressure to join. ':'Adapted to what you told me. ';
   coachTurn(note,memoryCallback(s)+lead+game.title+' is inline below. Say: '+game.script,s,false,flex.mode==='no-toy',true);
   return;
  }

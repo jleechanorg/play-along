@@ -242,7 +242,7 @@ test('adapter: retract replaces shown sentence with local fallback, no second mo
   assert.equal(last[1].type, 'tool-call'); assert.ok(last[1].args.title);
   assert.ok(!/quota|paused|limit/i.test(last[0].text), 'no quota copy');
 });
-test('adapter: duplicate card swapped silently when streaming, prepend kept on JSON path', async () => {
+test('adapter: duplicate card swap is never silent, reply rewritten coherently (round-2 P1-1)', async () => {
   const messages = [prevCardMsg('Quiet Dino Nest'), msg('user', 'another one')];
   const streamed = await collect(runModel(
     async () => sseResponse([sentence('What a fun hiding game.'), sse('answer',
@@ -250,16 +250,17 @@ test('adapter: duplicate card swapped silently when streaming, prepend kept on J
     messages));
   const sLast = streamed[streamed.length - 1].content;
   assert.notEqual(sLast[1].args.title, 'Quiet Dino Nest Game', 'card swapped');
-  assert.equal(sLast[0].text, ANSWER.reply, 'no prepend after shown sentence');
+  assert.match(sLast[0].text, /switch it up/, 'swap announced, never silent');
+  assert.ok(sLast[0].text.includes(sLast[1].args.title), 'reply names replacement card');
   const json = await collect(runModel(async (url) => url.endsWith('/stream')
     ? new Response('no', { status: 404 })
     : new Response(JSON.stringify({ reply: ANSWER.reply, card: { title: 'Quiet Dino Nest Game', play: 'p', watch_for: 'w', script: '“Go!”' } }), { status: 200 }),
     messages));
   assert.match(json[json.length - 1].content[0].text, /^Let's switch it up/);
-  // dedupeAnswer unit: silent opt leaves reply untouched
+  // dedupeAnswer unit: silent opt is ignored, reply always rewritten
   const d = dedupeAnswer({ reply: 'Again!', card: { title: 'Quiet Dino Nest Game', play: 'p', watch_for: 'w', script: '“Go!”' } },
     ['Quiet Dino Nest'], 'dinosaurs', { silent: true });
-  assert.equal(d.reply, 'Again!'); assert.notEqual(d.card.title, 'Quiet Dino Nest Game');
+  assert.match(d.reply, /switch it up/); assert.ok(d.reply.includes(d.card.title)); assert.notEqual(d.card.title, 'Quiet Dino Nest Game');
 });
 test('adapter: local-only safety turn never fetches (streaming included)', async () => {
   let fetched = false;

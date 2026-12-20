@@ -1,7 +1,7 @@
 // Pure parity state: guest identity, session persistence, child mode.
 // Storage is injected (web localStorage in App; in-memory on native until a
 // native store is added) so this module stays testable with no RN imports.
-import { storyText, localTurnSignal } from './logic.ts';
+import { storyText, localTurnSignal, sensitiveReplySignal } from './logic.ts';
 import type { Session, Track } from './transport.ts';
 
 export interface KV { getItem(k: string): string | null; setItem(k: string, v: string): void; removeItem(k: string): void }
@@ -84,7 +84,8 @@ export function boundConversation(rows: readonly Row[], maxRows = 40, maxBytes =
   const list = Array.isArray(rows) ? rows : [];
   for (let i = 0; i < list.length; i++) {
     const r = list[i];
-    if (r?.role === 'user' && typeof r.text === 'string' && localTurnSignal(r.text)) {
+    if (r?.role === 'user' && typeof r.text === 'string' && (localTurnSignal(r.text)
+        || (list[i + 1]?.role === 'assistant' && sensitiveReplySignal(list[i + 1].text)))) {
       if (list[i + 1]?.role === 'assistant') i++;
       continue;
     }

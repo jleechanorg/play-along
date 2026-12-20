@@ -9,7 +9,7 @@
 // through applyRecord, and delete is a tombstone. Local-only safety /
 // concern / disengaged turns never enter the payload.
 import { applyRecord, decodePayload, encodePayload, readRecord, type ApplyResult, type CloudRecord } from './cloudRecord.ts';
-import { localTurnSignal } from './logic.ts';
+import { localTurnSignal, sensitiveReplySignal } from './logic.ts';
 import type { KV, Row } from './state.ts';
 import type { Session } from './transport.ts';
 
@@ -43,7 +43,8 @@ export function filterSyncRows(rows: readonly Row[]): Row[] {
   const out: Row[] = [];
   for (let i = 0; i < rows.length; i++) {
     const r = rows[i];
-    if (r.role === 'user' && localTurnSignal(r.text)) {
+    if (r.role === 'user' && (localTurnSignal(r.text)
+        || (rows[i + 1]?.role === 'assistant' && sensitiveReplySignal(rows[i + 1].text)))) {
       if (rows[i + 1]?.role === 'assistant') i++; // skip its local reply too
       continue;
     }

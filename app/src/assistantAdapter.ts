@@ -72,40 +72,126 @@ export function previousCardTitles(messages: readonly Msg[]): string[] {
   }
   return out;
 }
+const MECHANIC_GROUPS: Record<string, string[]> = {
+  soup: ['soup', 'pot', 'stir', 'stirring', 'diner', 'cafe', 'café', 'kitchen', 'cook', 'cooking', 'order', 'menu', 'recipe', 'spoonful'],
+  dialogue: ['dialogue', 'voices', 'character', 'pretend line'],
+  count: ['count', 'counting', 'sort', 'sorting'],
+  hide: ['hide', 'hiding', 'peekaboo', 'hidden'],
+  song: ['song', 'sing', 'singing', 'clap', 'tap knees'],
+  story: ['story', 'storytelling'],
+  mission: ['two-step', 'two step', 'mission'],
+  choice: ['choose', 'choice', 'choices'],
+  blocks: ['block', 'blocks', 'stack', 'stacking', 'tower'],
+  car: ['car', 'truck', 'train', 'vroom'],
+  bubbles: ['bubble', 'bubbles'],
+  nest: ['nest'],
+};
 const mechanicWords = (t: string) => new Set(normTitle(t).filter(w =>
   ['soup','pot','stir','nest','hide','hiding','sort','count','story','song','peekaboo','copy','choose','mission','dialogue','blocks','bang','stack'].includes(w)));
 export function sameMechanic(a: string, b: string): boolean {
   const A = mechanicWords(a);
   return [...mechanicWords(b)].some(w => A.has(w));
 }
-export function dedupeAnswer(answer: Answer, prevTitles: readonly string[], interest?: string,
-  opts?: { silent?: boolean; ageMonths?: number; constraints?: string; outcome?: 'alone' | 'help' | 'notyet'; note?: string }): Answer {
-  if (!answer.card) return answer;
-  const card = answer.card;
+function mechanicGroups(text: string): Set<string> {
+  const low = ' ' + String(text || '').toLowerCase() + ' ';
+  const out = new Set<string>();
+  for (const [group, words] of Object.entries(MECHANIC_GROUPS))
+    if (words.some(w => low.includes(w))) out.add(group);
+  return out;
+}
+const MENU_DEMAND = /add (?:one more|a) demand:[^.]*\bor\b[^.]*\./i;
+function cleanMenuDemand(play: string): string {
+  return play.replace(MENU_DEMAND,
+    'Then add exactly one step: a two-step instruction they say back — first one thing, then the next.');
+}
+
+export interface DedupeOpts {
+  silent?: boolean; ageMonths?: number; constraints?: string;
+  outcome?: 'alone' | 'help' | 'notyet'; note?: string;
+}
+
+/** Coherent replacement card: honors quieter/no-materials/outcome, is a
+ * concrete single demand (never a menu), age-fit, and does not clash
+ * with previous cards. Returns null only if every candidate clashes. */
+function replacementCard(prevTitles: readonly string[], clashTitle: string,
+  interest: string | undefined, opts?: DedupeOpts) {
+  const hay = `${opts?.constraints ?? ''} ${opts?.note ?? ''}`.toLowerCase();
+  const quiet = /\b(?:quieter|quiet|calm|hushed|whisper|baby (?:is )?sleeping|napping)\b/.test(hay);
+  const noMaterials = /\b(?:no materials|no toys?|waiting room|hands and voices)\b/.test(hay);
   const clash = (title: string) => prevTitles.some(t => similarTitle(t, title) || sameMechanic(t, title));
-  if (!clash(card.title)) return answer;
-  for (let cycle = 1; cycle <= 8; cycle++) {
+  for (let cycle = 0; cycle <= 11; cycle++) {
     const g = flexibleGame(
       { start: 0, intake: { interest }, ageMonths: opts?.ageMonths, constraints: opts?.constraints, outcome: opts?.outcome },
       opts?.note ?? 'different game please', cycle);
-    if (clash(g.title) || similarTitle(g.title, card.title)) continue;
-    return {
-      // When streaming, sentence one is already on screen, so the
-      // "switch it up" line cannot be prepended: swap the card silently.
-      reply: opts?.silent ? answer.reply : `Let's switch it up so it's not the same game again. ${answer.reply}`,
-      card: { title: g.title, play: g.prompt, watch_for: g.watch, script: g.script },
+    if (clash(g.title) || similarTitle(g.title, clashTitle) || sameMechanic(g.title, clashTitle)) continue;
+    const cardText = `${g.title} ${g.prompt} ${g.script}`.toLowerCase();
+    if (quiet && !/whisper|quiet|soft|hushed|shhh/.test(cardText)) continue;
+    if (quiet && /\b(?:bang|banging|drum|stomp|shout|loud|two-step .* mission)\b/.test(cardText)) continue;
+    if (noMaterials && /\b(?:pot|bowl|spoon|cup|blocks?|cloth|basket|toy dinosaur)\b/.test(cardText)) continue;
+    if (MENU_DEMAND.test(g.prompt)) continue;
+    return { title: g.title, play: g.prompt, watch_for: g.watch, script: g.script };
+  }
+  return null;
+}
+
+/** Never a silent subject change: if the card is swapped, the reply is
+ * rewritten to describe the replacement card (the final streamed text
+ * replaces any partial sentence already shown). */
+export function dedupeAnswer(answer: Answer, prevTitles: readonly string[], interest?: string,
+  opts?: DedupeOpts): Answer {
+  if (!answer.card) return answer;
+  const card = answer.card;
+  const clash = (title: string) => prevTitles.some(t => similarTitle(t, title) || sameMechanic(t, title));
+  if (!clash(card.title)) return coherentAnswer(answer, interest, opts);
+  const replacement = replacementCard(prevTitles, card.title, interest, opts);
+  if (!replacement) return coherentAnswer(answer, interest, opts);
+  const quiet = /\b(?:quieter|quiet|calm|hushed|whisper|baby (?:is )?sleeping|napping)\b/i
+    .test(`${opts?.constraints ?? ''} ${opts?.note ?? ''}`);
+  return {
+    reply: quiet
+      ? `Let's switch it up so it's not the same game again, and keep it whispered: ${replacement.title} is below — ${replacement.play.split('. ')[0].toLowerCase()}.`
+      : `Let's switch it up so it's not the same game again: ${replacement.title} is below — ${replacement.play.split('. ')[0].toLowerCase()}.`,
+    card: replacement,
+  };
+}
+
+/** Final coherence gate for model answers: the reply's next-step
+ * sentence must describe the card's mechanic, a quieter ask must get a
+ * quiet card, and a menu-of-demands card is cleaned to one demand. */
+export function coherentAnswer(answer: Answer, interest?: string, opts?: DedupeOpts): Answer {
+  if (!answer.card) return answer;
+  let card = { ...answer.card, play: cleanMenuDemand(answer.card.play) };
+  const hay = `${opts?.constraints ?? ''} ${opts?.note ?? ''}`.toLowerCase();
+  const quiet = /\b(?:quieter|quiet|calm|hushed|whisper|baby (?:is )?sleeping|napping)\b/.test(hay);
+  const cardText = `${card.title} ${card.play} ${card.script}`.toLowerCase();
+  if (quiet && !/whisper|quiet|soft|hushed|shhh/.test(cardText)) {
+    const replacement = replacementCard([], card.title, interest, opts);
+    if (replacement) return {
+      reply: `Keeping it quiet: ${replacement.title} is below — ${replacement.play.split('. ')[0].toLowerCase()}.`,
+      card: replacement,
     };
   }
-  return answer;
+  const sentences = answer.reply.split(/(?<=[.!?])\s+/).filter(Boolean);
+  const nextStep = sentences.length > 1 ? sentences.slice(1).join(' ') : answer.reply;
+  const replyMechanics = mechanicGroups(nextStep);
+  const cardMechanics = mechanicGroups(`${card.title} ${card.play}`);
+  if (replyMechanics.size && ![...replyMechanics].some(g => cardMechanics.has(g))) {
+    const ack = sentences.length > 1 ? sentences[0] + ' ' : '';
+    return {
+      reply: `${ack}Try ${card.title} below — ${card.play.split('. ')[0].toLowerCase()}.`,
+      card,
+    };
+  }
+  return { reply: answer.reply, card };
 }
-export function localFallbackAnswer(session: Session, text: string, busy = false): Answer {
+export function localFallbackAnswer(session: Session, text: string, busy = false, prevCount = 0): Answer {
   const g = flexibleGame(
     { start: 0, intake: { interest: session.interest }, ageMonths: session.ageMonths, constraints: session.constraints, outcome: outcomeOf(text) },
-    text, previousCards([]).length);
+    text, prevCount);
   return {
     reply: busy
-      ? "Lots of families are playing right now, so here's a game you can start this minute — send again in a bit for a fresh idea."
-      : "That idea didn't come through, so here's a simple game you can start right now.",
+      ? `Lots of families are playing right now, so here's a game you can start this minute: ${g.title} is below. Send again in a bit for a fresh idea.`
+      : `That idea didn't come through, so here's a simple game you can start right now: ${g.title} is below.`,
     card: { title: g.title, play: g.prompt, watch_for: g.watch, script: g.script },
   };
 }
@@ -143,7 +229,8 @@ export function createAssistantChatModel(opts: {
       // no game card at all (card: null).
       const local = text ? localTurn(text, {
         start: 0, intake: { interest: session.interest },
-        ageMonths: session.ageMonths, constraints: session.constraints,
+        ageMonths: session.ageMonths, ageKnown: session.ageKnown,
+        constraints: session.constraints, outcome: outcomeOf(text),
       }) : null;
       if (local) {
         answer = { reply: local.reply, card: local.card };
@@ -252,7 +339,7 @@ export function createAssistantChatModel(opts: {
           // replace with a friendly local game and a retry invitation.
           // Never surface raw errors or quota copy to a parent.
           const msg = settled.error instanceof Error ? settled.error.message : '';
-          answer = localFallbackAnswer(session, text, /busy|paused|capacity|limit|429/i.test(msg));
+          answer = localFallbackAnswer(session, text, /busy|paused|capacity|limit|429/i.test(msg), previousCards(msgs).length);
         } else {
           answer = settled.answer;
         }

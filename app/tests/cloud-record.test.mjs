@@ -67,7 +67,7 @@ test('payload: sanitized, bounded under rules cap, hostile restore clamped', () 
   assert.ok(payload.length <= MAX_PAYLOAD_CHARS, `payload ${payload.length} exceeds cap`);
   const back = decodePayload({ revision: 1, payload, deleted: false });
   assert.equal(back.session.ageMonths, 36);
-  assert.equal(back.session.track, 'communication'); // neutral default
+  assert.equal(back.session.track, 'communication'); // hostile/unknown track sanitizes to default
   assert.equal(back.session.rung, 1);
   assert.equal(back.session.interest, 'cats');
   assert.ok(back.conversation.length <= 40);

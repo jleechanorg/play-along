@@ -23,7 +23,7 @@ test('adversarial developmental: local, referral, no card, non-empty', () => {
 test('adversarial beads/climbing/stop: safety only, no generic card', () => {
   const beads = localTurn('wait she just put small beads in her mouth, what do i do');
   assert.equal(beads.card, null);
-  for (const n of ['take the beads out', 'mouth is clear', 'put the beads away', 'swallowed', 'coughing', 'choking', 'Poison Control', 'emergency'])
+  for (const n of ['only the pieces you can see', 'blind finger sweep', 'put the beads away', 'think any may have been swallowed', 'coughing', 'choking', '1-800-222-1222', 'emergency'])
     assert.ok(beads.reply.includes(n), n);
   assert.ok(!/start with what you have/i.test(beads.reply));
   for (const q of [
@@ -34,16 +34,16 @@ test('adversarial beads/climbing/stop: safety only, no generic card', () => {
   ]) {
     const t = localTurn(q);
     assert.ok(t && t.reply.length > 50, q); assert.equal(t.card, null, q);
-    assert.match(t.reply, /bring him down safely now/);
+    assert.match(t.reply, /bring them down safely now/);
     assert.match(t.reply, /anchor the furniture|Move or anchor/);
     assert.match(t.reply, /seated floor option/);
     assert.ok(!/Big body energy/.test(t.reply), q);
   }
   assert.match(localTurn('He keeps climbing furniture near water at the pool edge.').reply, /arm's reach/);
   const stop = localTurn('all done, stop please, she wants to be held');
-  assert.equal(stop.card, null); assert.match(stop.reply, /hold her, you're done/); assert.match(stop.reply, /No new game/);
+  assert.equal(stop.card, null); assert.match(stop.reply, /hold them, you're done/); assert.match(stop.reply, /No new game/);
   const gone = localTurn('she ignored it and crawled away');
-  assert.ok(gone.reply.length > 30); assert.match(gone.reply, /follow her lead/);
+  assert.ok(gone.reply.length > 30); assert.match(gone.reply, /follow their lead/);
   assert.ok(gone.card?.script.includes('“'), 'exact script shown');
 });
 test('adversarial age parse + constraints persist + no invented defaults', () => {
