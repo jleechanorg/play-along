@@ -3839,6 +3839,10 @@ fn local_guard(a: &Ask) -> Option<String> {
     if has(&["coughing", "choking", "gagging"]) && has(&["mouth", "swallowed", "bead", "coin", "grape", "marble"]) {
         return Some("Safety first, right now: if they are coughing, gagging, choking, or having trouble breathing, call your local emergency number now and follow their instructions. Remove only pieces you can clearly see - do not do a blind finger sweep. No game until they are safe and breathing comfortably.".into());
     }
+    if has(&["bead", "coin", "marble"]) && has(&["mouth"])
+        && has(&["climb", "bookshelf", "standing on"]) {
+        return Some("Safety first, both things at once: the beads are a choking hazard - calmly remove only the pieces you can see in their mouth, do not do a blind finger sweep, and put all the beads away out of reach; if you think any may have been swallowed, call US Poison Control at 1-800-222-1222 right away, and if they are coughing, gagging, choking, or having trouble breathing, call your local emergency number now. And the climbing: calmly bring them down safely now, stay within arm's reach, and move or anchor the furniture so it can't be climbed or tipped. Say: \u{201c}Beads away. Feet on the floor. I'll help you down.\u{201d} Once they are safely on the floor, redirect to a seated floor option together: roll a large ball back and forth on the floor, or bang large blocks on the floor. No game up high and no small pieces.".into());
+    }
     if safety_mouth_signal(message) {
         return Some("Safety first, right now: calmly remove only the pieces you can see in their mouth - do not do a blind finger sweep, which can push pieces further back - and put them away out of reach. If you think any may have been swallowed, call US Poison Control at 1-800-222-1222 right away and follow their instructions. If they are coughing, gagging, choking, or having trouble breathing, call your local emergency number now. No game until they are safe and the small pieces are put away.".into());
     }
