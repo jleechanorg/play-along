@@ -1014,6 +1014,10 @@ export function mirrorPronouns(text: string, pronoun: 'he'|'she'|'they'): string
   :/dispatcher/i.test(t)?"the dispatcher's instructions"
   :/emergency/i.test(t)?"the dispatcher's instructions":null;
  if(authority)t=t.replace(/\bfollow their instructions\b/gi,'follow \u0001AUTHORITY\u0001');
+ // Item-object pronouns stay items: "put them away" (beads) never
+ // mirrors to "put her away".
+ const itemPhrases=['put them away','take them away','move them away','keep them away','skip them','tip them back','put it away','take it away'];
+ const itemOriginals: string[]=[]; itemPhrases.forEach((phrase,i)=>{t=t.replace(new RegExp('\\b'+phrase+'\\b','gi'),(m:string)=>{itemOriginals[i]=itemOriginals[i]||m;return '\u0002'+i+'\u0003';});});
  // Plural-together story beats become singular-with-friend.
  t=t.replace(/\bthey (sat|listened|played|laughed|rested|snuggled) together\b/gi,
    (_m,v:string)=>subj+' '+v.toLowerCase()+' with a friend');
@@ -1030,6 +1034,7 @@ export function mirrorPronouns(text: string, pronoun: 'he'|'she'|'they'): string
  }
  t=t.replace(/(^|[.!?]["”']?\s+)(he|she)\b/g,(_m,pre,pr)=>pre+pr.charAt(0).toUpperCase()+pr.slice(1));
  if(authority)t=t.replace(/\u0001AUTHORITY\u0001/g,authority);
+ itemPhrases.forEach((phrase,i)=>{t=t.replace(new RegExp('\u0002'+i+'\u0003','g'),itemOriginals[i]||phrase);});
  return t;
 }
 export function localTurn(message: string, state?: LogicState): LocalTurn | null {

@@ -3306,6 +3306,15 @@ fn pronoun_mirror(a: &Ask, answer: &mut Answer) {
         if let Some(auth) = authority {
             *field = replace_ci(field, "follow their instructions", auth);
         }
+        // Item-object pronouns stay items, never the child: "put
+        // them away" (beads) must not mirror to "put her away".
+        const ITEM_PHRASES: &[&str] = &["put them away", "take them away",
+            "move them away", "keep them away", "skip them",
+            "tip them back", "put it away", "take it away"];
+        for (i, phrase) in ITEM_PHRASES.iter().enumerate() {
+            *field = replace_ci(field, phrase,
+                &format!("\u{e000}{i}\u{e001}"));
+        }
         // Plural-together story beats become singular-with-friend.
         for verb in ["sat", "listened", "played", "laughed", "rested"] {
             *field = replace_ci(field, &format!("they {verb} together"),
@@ -3369,6 +3378,19 @@ fn pronoun_mirror(a: &Ask, answer: &mut Answer) {
         }
         if field.starts_with(&format!("{subj} ")) {
             *field = format!("{}{}", capitalize(subj), &field[subj.len()..]);
+        }
+        for (i, phrase) in ITEM_PHRASES.iter().enumerate() {
+            let sentinel = format!("\u{e000}{i}\u{e001}");
+            // Restore, keeping a sentence-start capital.
+            for prefix in [". ", "! ", "? ", "\u{201c}"] {
+                *field = field.replace(&format!("{prefix}{sentinel}"),
+                    &format!("{prefix}{}", capitalize(phrase)));
+            }
+            if field.starts_with(&sentinel) {
+                *field = format!("{}{}", capitalize(phrase),
+                    &field[sentinel.len()..]);
+            }
+            *field = field.replace(&sentinel, phrase);
         }
     }
 }
@@ -7528,7 +7550,7 @@ fn local_guard_inner(a: &Ask) -> Option<String> {
         return Some("Safety first, right now: if they are coughing, gagging, choking, or having trouble breathing, call your local emergency number now and follow the dispatcher's instructions. Remove only pieces you can clearly see - do not do a blind finger sweep. No game until they are safe and breathing comfortably.".into());
     }
     if safety_mouth_signal(message) {
-        return Some("Safety first, right now: calmly remove only the pieces you can see in their mouth - do not do a blind finger sweep, which can push pieces further back - and put them away out of reach. If you think any may have been swallowed, call US Poison Control at 1-800-222-1222 right away and follow Poison Control's instructions. If they are coughing, gagging, choking, or having trouble breathing, call your local emergency number now. No game until they are safe and the small pieces are put away.".into());
+        return Some("Safety first, right now: calmly remove only the pieces you can see in their mouth - do not do a blind finger sweep, which can push pieces further back - and put the small pieces away out of reach. If you think any may have been swallowed, call US Poison Control at 1-800-222-1222 right away and follow Poison Control's instructions. If they are coughing, gagging, choking, or having trouble breathing, call your local emergency number now. No game until they are safe and the small pieces are put away.".into());
     }
     if has(&["beads in her mouth", "beads in his mouth", "beads in their mouth",
              "put small beads", "coin in her mouth", "coin in his mouth",
@@ -12019,6 +12041,8 @@ let repair = repair_text(&bodies, 1);
             .expect("beads guard");
         assert!(guard.contains("follow Poison Control's instructions"), "{guard}");
         assert!(!guard.contains("follow her instructions"), "{guard}");
+        assert!(!guard.contains("put her away"), "{guard}");
+        assert!(guard.contains("put the small pieces away"), "{guard}");
         // P2 bedtime meltdown waits first.
         let ans = local_answer(&ask(
             "It is bedtime and she is melting down, what do we do?", 24))

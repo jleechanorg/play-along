@@ -11,6 +11,9 @@ test('P2 Poison Control instructions are named, never follow her instructions', 
   assert.doesNotMatch(t.reply, /follow (her|his|their) instructions/);
   assert.match(mirrorPronouns('call Poison Control and follow their instructions', 'she'),
     /follow Poison Control's instructions/);
+  assert.doesNotMatch(t.reply, /put her away/);
+  assert.equal(mirrorPronouns('Put them away out of reach, then she can play.', 'she'),
+    'Put them away out of reach, then she can play.');
 });
 
 test('P2 bedtime meltdown waits first, then goodnight', () => {
