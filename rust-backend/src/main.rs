@@ -3107,7 +3107,8 @@ fn pronoun_mirror(a: &Ask, answer: &mut Answer) {
             ("crash", "crashes"), ("wiggle", "wiggles"),
             ("splash", "splashes"), ("climb", "climbs"),
             ("jump", "jumps"), ("spin", "spins"),            ("giggle", "giggles"), ("laugh", "laughs"),
-            ("crawl", "crawls"), ("walk", "walks"), ("run", "runs"),
+            ("crawl", "crawls"), ("walk", "walks"), ("run", "runs"), ("stay", "stays"),
+            ("settle", "settles"), ("rest", "rests"),
         ] {
             *field = if base.contains(' ') {
                 replace_words(field, &[(base, sform)])
@@ -3129,6 +3130,25 @@ fn ans(reply: String, title: String, play: String, script: String,
 /// ignored interest/materials/age/pronouns/previous cards and repeated
 /// verbatim). Runs before the generic templates in round1_fallback;
 /// safety/meltdown/guilt/driving/bedtime keep local_answer priority.
+fn context_ack(cur: &str) -> String {
+    let mut parts: Vec<&str> = Vec::new();
+    if any_phrase(cur, &["skeptical", "skeptic", "doubt",
+            "not sure this works", "does this work", "will this work"]) {
+        parts.push("fair to be skeptical, so judge this one small game by what happens");
+    }
+    if any_phrase(cur, &["hands full", "hands are full", "one hand",
+            "holding the baby", "no hands", "voice only"]) {
+        parts.push("with your hands full this is voice-only, nothing to fetch or hold");
+    }
+    if any_phrase(cur, &["exhausted", "wiped out", "no energy",
+            "running on empty", "sleep deprived"]) {
+        parts.push("you sound exhausted, so sit and let them do the moving");
+    }
+    if parts.is_empty() { return String::new(); }
+    let first = parts[0][..1].to_uppercase() + &parts[0][1..];
+    if parts.len() == 1 { format!("{first}. ") }
+    else { format!("{first}: {}. ", parts[1..].join("; ")) }
+}
 fn context_fallback(a: &Ask) -> Option<Answer> {
     let ask = ask_text(a);
     let stated = stated_context(a);
@@ -3436,7 +3456,8 @@ fn context_fallback(a: &Ask) -> Option<Answer> {
                     "Notice both patting their own pillow and counting at the same time, then freezing together."));
             }
             return Some(ans(
-                format!("Here is the exact count you asked for: pat and count together all the way to {n}."),
+                format!("{}Here is the exact count you asked for: pat and count together all the way to {n}.",
+                    context_ack(&cur)),
                 format!("Count pats to {n}"),
                 format!("Pat knees together and count every pat out loud, all the way to {n}, then freeze with hands resting. Say: \"Pat and count with me to {n}: one, two, three, freeze!\""),
                 format!("Pat and count with me to {n}: one, two, three, freeze!"),
@@ -3512,7 +3533,7 @@ fn context_fallback(a: &Ask) -> Option<Answer> {
         let all_mats = mats.join(" and ");
         if m.contains("block") {
             return Some(ans(
-                format!("A {noun} and blocks is a building game: stack, count, and let the {noun} join in at their pace."),
+                format!("A {noun} and blocks make a building game: stack, count, and let the {noun} join in at their pace."),
                 format!("{} block tower", capitalize(noun)),
                 format!("Stack the blocks into a tower together, counting each block to {target} as it lands, then bring the {noun} over to {sound} at the tower. Say: \"One, two, three blocks up. Here comes the {noun}, {sound}!\" Let them knock it down or add the next block, then rebuild it their way."),
                 format!("One, two, three blocks up. Here comes the {noun}, {sound}!"),
