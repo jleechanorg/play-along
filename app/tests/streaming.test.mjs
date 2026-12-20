@@ -1,0 +1,211 @@
+import test from 'node:test'; import assert from 'node:assert';
+import { SseParser, RetractError, runStreamingTurn } from '../src/streaming.ts';
+import { createAssistantChatModel, dedupeAnswer } from '../src/assistantAdapter.ts';
+
+const ANSWER = { reply: 'What a fun hiding game. Let them lead the last step.',
+  card: { title: 'Quiet Dino Nest', play: 'Build a nest.', watch_for: 'Placing a block.' } };
+const sse = (event, data) => `event: ${event}\ndata: ${JSON.stringify(data)}\n\n`;
+const sentence = (text, seq = 0) => sse('sentence', { text, seq });
+async function* chunks(...parts) { for (const p of parts) { if (p instanceof Error) throw p; yield p; } }
+const jsonAnswer = (counter) => async () => { counter.n++; return ANSWER; };
+
+// ------------------------------------------------------------- SseParser
+test('SseParser: chunk boundaries, keepalives, multi-line data', () => {
+  const p = new SseParser();
+  const wire = ': keepalive\n\n' + sentence('Hello there.') + 'event: answer\ndata: {"a":\ndata: 1}\n\n';
+  const events = [];
+  for (let i = 0; i < wire.length; i += 3) events.push(...p.push(wire.slice(i, i + 3)));
+  assert.equal(events.length, 2);
+  assert.equal(events[0].event, 'sentence');
+  assert.deepEqual(JSON.parse(events[0].data), { text: 'Hello there.', seq: 0 });
+  assert.equal(events[1].data, '{"a":\n1}');
+});
+test('SseParser: CRLF split across chunks, flush of unterminated final event', () => {
+  const p = new SseParser();
+  assert.deepEqual(p.push('event: sentence\r'), []);
+  const [ev] = p.push('\ndata: {"text":"Hi.","seq":0}\r\n\r\n');
+  assert.equal(ev.event, 'sentence');
+  assert.deepEqual(p.push('event: answer\ndata: {"reply":"x"}'), []);
+  const [tail] = p.flush();
+  assert.equal(tail.event, 'answer');
+  assert.deepEqual(p.flush(), []);
+});
+
+// -------------------------------------------------------- runStreamingTurn
+test('streaming happy path: cumulative sentences, answer, zero JSON calls', async () => {
+  const counter = { n: 0 }; const shown = [];
+  const a = await runStreamingTurn({
+    openStream: async () => chunks(sentence('What a fun hiding game.'), sentence('Let them lead the last step.', 1), sse('answer', ANSWER)),
+    fetchJsonAnswer: jsonAnswer(counter), onSentence: t => shown.push(t),
+  });
+  assert.deepEqual(a, ANSWER); assert.equal(counter.n, 0);
+  assert.deepEqual(shown, ['What a fun hiding game.', 'What a fun hiding game. Let them lead the last step.']);
+});
+test('fallback to JSON (once) when stream unavailable / throws / empty / pre-sentence error', async () => {
+  for (const openStream of [
+    async () => null,
+    async () => { throw new Error('network down'); },
+    async () => chunks(),
+    async () => chunks(sse('error', { error: 'nope', retract: false, refunded: true })),
+    async () => chunks(new Error('socket reset')),
+    async () => chunks(sse('answer', { reply: '', card: {} })), // bad shape, nothing shown
+  ]) {
+    const counter = { n: 0 };
+    const a = await runStreamingTurn({ openStream, fetchJsonAnswer: jsonAnswer(counter), onSentence: () => assert.fail('no sentence') });
+    assert.deepEqual(a, ANSWER); assert.equal(counter.n, 1);
+  }
+});
+test('JSON fallback rejection propagates, never retried as a second JSON call', async () => {
+  let n = 0;
+  await assert.rejects(runStreamingTurn({
+    openStream: async () => chunks(sse('error', { error: 'paused', retract: false, refunded: true })),
+    fetchJsonAnswer: async () => { n++; throw new Error('Live replies are paused for today.'); },
+    onSentence: () => {},
+  }), /paused/);
+  assert.equal(n, 1);
+});
+test('retract after a shown sentence: RetractError, zero JSON calls', async () => {
+  for (const tail of [
+    sse('error', { error: 'bad card', retract: true, refunded: false }),
+    new Error('socket reset'), // transport failure mid-stream
+    null, // stream just ends
+    sse('answer', { reply: 'x', card: {} }), // bad answer shape
+  ]) {
+    const counter = { n: 0 }; const shown = [];
+    await assert.rejects(runStreamingTurn({
+      openStream: async () => chunks(sentence('What a fun hiding game.'), ...(tail ? [tail] : [])),
+      fetchJsonAnswer: jsonAnswer(counter), onSentence: t => shown.push(t),
+    }), RetractError);
+    assert.equal(counter.n, 0); assert.deepEqual(shown, ['What a fun hiding game.']);
+  }
+});
+test('abort: no JSON fallback, no retract, AbortError surfaces', async () => {
+  const counter = { n: 0 };
+  const ctl = new AbortController();
+  await assert.rejects(runStreamingTurn({
+    openStream: async () => (async function* () {
+      yield sentence('What a fun hiding game.');
+      ctl.abort(); throw new Error('aborted by user');
+    })(),
+    fetchJsonAnswer: jsonAnswer(counter), onSentence: () => {}, signal: ctl.signal,
+  }), (e) => e.name === 'AbortError');
+  assert.equal(counter.n, 0);
+  const pre = new AbortController(); pre.abort();
+  await assert.rejects(runStreamingTurn({
+    openStream: async () => assert.fail('must not open'),
+    fetchJsonAnswer: jsonAnswer(counter), onSentence: () => {}, signal: pre.signal,
+  }), (e) => e.name === 'AbortError');
+  assert.equal(counter.n, 0);
+});
+
+// ------------------------------------------------------------- adapter
+const session = () => ({ ageMonths: 36, track: 'social_pretend', rung: 4, interest: 'dinosaurs, blocks' });
+const msg = (role, text, id) => ({ id: id || role + '-1', role, content: [{ type: 'text', text }], parts: [{ type: 'text', text }] });
+const prevCardMsg = (title) => ({ id: 'a-0', role: 'assistant',
+  content: [{ type: 'text', text: 'Earlier game.' },
+    { type: 'tool-call', toolName: 'game_card', args: { title, play: 'p', watch_for: 'w' } }] });
+async function collect(gen) { const out = []; for await (const x of gen) out.push(x); return out; }
+const sseResponse = (parts) => new Response(new ReadableStream({
+  start(c) { const enc = new TextEncoder(); for (const p of parts) c.enqueue(enc.encode(p)); c.close(); },
+}), { status: 200, headers: { 'Content-Type': 'text/event-stream' } });
+const runModel = (fetchFn, messages) => createAssistantChatModel({
+  apiBase: '', guestId: 'guest-1234567890', getSession: session, sleepFn: async () => {}, fetchFn,
+}).run({ messages, abortSignal: new AbortController().signal, runConfig: {}, context: {} });
+
+test('adapter: sentences yield live, then final text + card, JSON never called', async () => {
+  const calls = [];
+  let controller;
+  const fetchFn = async (url, init) => {
+    calls.push({ url, init });
+    assert.equal(url, '/api/chat/stream');
+    return new Response(new ReadableStream({ start(c) { controller = c; } }),
+      { status: 200, headers: { 'Content-Type': 'text/event-stream' } });
+  };
+  const gen = runModel(fetchFn, [msg('user', 'My 3 year old loves dinosaurs and blocks', 'x')]);
+  const firstP = gen.next();
+  // Let openStream resolve and the reader attach, then send sentence one
+  // WITHOUT the answer: it must yield before the turn completes.
+  await new Promise(r => setTimeout(r, 10));
+  controller.enqueue(new TextEncoder().encode(sentence('What a fun hiding game.')));
+  const first = await firstP;
+  assert.equal(first.value.content[0].text, 'What a fun hiding game. ▍');
+  controller.enqueue(new TextEncoder().encode(sentence('Let them lead the last step.', 1) + sse('answer', ANSWER)));
+  controller.close();
+  const rest = await collect(gen);
+  assert.equal(rest[0].content[0].text, 'What a fun hiding game. Let them lead the last step. ▍');
+  const last = rest[rest.length - 1].content;
+  assert.equal(last[0].text, ANSWER.reply); assert.ok(!last[0].text.includes('▍'));
+  assert.equal(last[1].type, 'tool-call'); assert.equal(last[1].args.title, 'Quiet Dino Nest');
+  assert.equal(calls.length, 1, 'no /api/chat fallback call');
+  assert.equal(calls[0].init.headers.Accept, 'text/event-stream');
+  assert.equal(calls[0].init.headers['X-PlayAlong-Guest-Id'], 'guest-1234567890');
+  const turnId = JSON.parse(calls[0].init.body).turn_id;
+  assert.match(turnId, /^[A-Za-z0-9_-]{16,64}$/, 'short message id padded to backend turn_id rules');
+});
+test('adapter: stream 404 falls back to /api/chat with same turn_id + progressive reveal', async () => {
+  const calls = [];
+  const fetchFn = async (url, init) => {
+    calls.push({ url, init });
+    if (url.endsWith('/stream')) return new Response('not found', { status: 404 });
+    return new Response(JSON.stringify(ANSWER), { status: 200 });
+  };
+  const out = await collect(runModel(fetchFn, [msg('user', 'hi', 'y')]));
+  assert.deepEqual(calls.map(c => c.url), ['/api/chat/stream', '/api/chat']);
+  assert.equal(JSON.parse(calls[0].init.body).turn_id, JSON.parse(calls[1].init.body).turn_id);
+  assert.ok(out.length > 2, 'progressive reveal preserved on JSON path');
+  assert.equal(out[out.length - 1].content[1].args.title, 'Quiet Dino Nest');
+});
+test('adapter: stream 200 without readable SSE body falls back to JSON', async () => {
+  const calls = [];
+  const fetchFn = async (url) => {
+    calls.push(url);
+    if (url.endsWith('/stream')) return new Response(null, { status: 200, headers: { 'Content-Type': 'text/event-stream' } });
+    return new Response(JSON.stringify(ANSWER), { status: 200 });
+  };
+  const out = await collect(runModel(fetchFn, [msg('user', 'hi')]));
+  assert.deepEqual(calls, ['/api/chat/stream', '/api/chat']);
+  assert.equal(out[out.length - 1].content[1].args.title, 'Quiet Dino Nest');
+});
+test('adapter: retract replaces shown sentence with local fallback, no second model call', async () => {
+  const calls = [];
+  const fetchFn = async (url) => {
+    calls.push(url);
+    return sseResponse([sentence('What a fun hiding game.'),
+      sse('error', { error: "AI couldn't provide a game this time.", retract: true, refunded: false })]);
+  };
+  const out = await collect(runModel(fetchFn, [msg('user', 'dinosaurs please')]));
+  assert.deepEqual(calls, ['/api/chat/stream'], 'never /api/chat after a shown sentence');
+  assert.equal(out[0].content[0].text, 'What a fun hiding game. ▍');
+  const last = out[out.length - 1].content;
+  assert.ok(!last[0].text.includes('hiding game'), 'partial sentence replaced');
+  assert.match(last[0].text, /simple game you can start right now/);
+  assert.equal(last[1].type, 'tool-call'); assert.ok(last[1].args.title);
+  assert.ok(!/quota|paused|limit/i.test(last[0].text), 'no quota copy');
+});
+test('adapter: duplicate card swapped silently when streaming, prepend kept on JSON path', async () => {
+  const messages = [prevCardMsg('Quiet Dino Nest'), msg('user', 'another one')];
+  const streamed = await collect(runModel(
+    async () => sseResponse([sentence('What a fun hiding game.'), sse('answer',
+      { reply: ANSWER.reply, card: { title: 'Quiet Dino Nest Game', play: 'p', watch_for: 'w' } })]),
+    messages));
+  const sLast = streamed[streamed.length - 1].content;
+  assert.notEqual(sLast[1].args.title, 'Quiet Dino Nest Game', 'card swapped');
+  assert.equal(sLast[0].text, ANSWER.reply, 'no prepend after shown sentence');
+  const json = await collect(runModel(async (url) => url.endsWith('/stream')
+    ? new Response('no', { status: 404 })
+    : new Response(JSON.stringify({ reply: ANSWER.reply, card: { title: 'Quiet Dino Nest Game', play: 'p', watch_for: 'w' } }), { status: 200 }),
+    messages));
+  assert.match(json[json.length - 1].content[0].text, /^Let's switch it up/);
+  // dedupeAnswer unit: silent opt leaves reply untouched
+  const d = dedupeAnswer({ reply: 'Again!', card: { title: 'Quiet Dino Nest Game', play: 'p', watch_for: 'w' } },
+    ['Quiet Dino Nest'], 'dinosaurs', { silent: true });
+  assert.equal(d.reply, 'Again!'); assert.notEqual(d.card.title, 'Quiet Dino Nest Game');
+});
+test('adapter: local-only safety turn never fetches (streaming included)', async () => {
+  let fetched = false;
+  const out = await collect(runModel(
+    async () => { fetched = true; throw new Error('must not fetch'); },
+    [msg('user', 'my toddler put a bead in their mouth')]));
+  assert.equal(fetched, false);
+  assert.equal(out[out.length - 1].content[1].toolName, 'game_card');
+});
