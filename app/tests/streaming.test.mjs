@@ -41,6 +41,66 @@ test('streaming happy path: cumulative sentences, answer, zero JSON calls', asyn
   assert.deepEqual(a, ANSWER); assert.equal(counter.n, 0);
   assert.deepEqual(shown, ['What a fun hiding game.', 'What a fun hiding game. Let them lead the last step.']);
 });
+test('preview + partial show early, replaced by sentences, zero JSON calls', async () => {
+  const counter = { n: 0 }; const events = [];
+  const a = await runStreamingTurn({
+    openStream: async () => chunks(
+      sse('preview', { text: 'Thinking of a dinosaurs blocks game for you…' }),
+      sse('partial', { text: 'What a lovely' }),
+      sentence('What a fun hiding game.'), sse('answer', ANSWER)),
+    fetchJsonAnswer: jsonAnswer(counter),
+    onSentence: t => events.push(['sentence', t]),
+    onPreview: t => events.push(['preview', t]),
+    onPartial: t => events.push(['partial', t]),
+  });
+  assert.deepEqual(a, ANSWER); assert.equal(counter.n, 0);
+  assert.deepEqual(events, [
+    ['preview', 'Thinking of a dinosaurs blocks game for you…'],
+    ['partial', 'What a lovely'],
+    ['sentence', 'What a fun hiding game.'],
+  ]);
+});
+test('preview/partial alone do not block JSON fallback (quota contract unchanged)', async () => {
+  for (const tail of [
+    sse('error', { error: 'nope', retract: false, refunded: true }),
+    new Error('socket reset'),
+    null,
+  ]) {
+    const counter = { n: 0 }; const shown = [];
+    const a = await runStreamingTurn({
+      openStream: async () => chunks(
+        sse('preview', { text: 'Thinking…' }),
+        sse('partial', { text: 'What a lovely' }),
+        ...(tail ? [tail] : [])),
+      fetchJsonAnswer: jsonAnswer(counter),
+      onSentence: () => assert.fail('no sentence'),
+      onPreview: t => shown.push(t), onPartial: t => shown.push(t),
+    });
+    assert.deepEqual(a, ANSWER); assert.equal(counter.n, 1);
+    assert.deepEqual(shown, ['Thinking…', 'What a lovely']);
+  }
+});
+test('adapter: preview yields before any sentence or answer', async () => {
+  const calls = [];
+  let controller;
+  const fetchFn = async (url) => {
+    calls.push(url);
+    return new Response(new ReadableStream({ start(c) { controller = c; } }),
+      { status: 200, headers: { 'Content-Type': 'text/event-stream' } });
+  };
+  const gen = runModel(fetchFn, [msg('user', 'dinosaurs and blocks', 'p')]);
+  const firstP = gen.next();
+  await new Promise(r => setTimeout(r, 10));
+  controller.enqueue(new TextEncoder().encode(
+    sse('preview', { text: 'Thinking of a dinosaurs blocks game for you…' })));
+  const first = await firstP;
+  assert.match(first.value.content[0].text, /^Thinking of a dinosaurs blocks game/);
+  controller.enqueue(new TextEncoder().encode(sentence('What a fun hiding game.') + sse('answer', ANSWER)));
+  controller.close();
+  const rest = await collect(gen);
+  assert.equal(rest[rest.length - 1].content[0].text, ANSWER.reply);
+  assert.deepEqual(calls, ['/api/chat/stream']);
+});
 test('fallback to JSON (once) when stream unavailable / throws / empty / pre-sentence error', async () => {
   for (const openStream of [
     async () => null,
