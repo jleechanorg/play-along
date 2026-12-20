@@ -1,30 +1,27 @@
 import React from 'react';
 import { View, Text, StyleSheet, useColorScheme } from 'react-native';
-import type { ToolRendererProps } from 'react-native-ai-chat-kit';
 import type { GameCardData } from './transport';
 
-// Kit 0.6.1 passes { part, args, result, state, message, send, defaultCard };
-// `args` is the card the transport put on the tool-call-start chunk.
-// The kit invokes the renderer as a plain function call, so hooks must live in
-// a child component returned as an element (direct hooks crash React #310).
-export function GameCard(props: ToolRendererProps<GameCardData, GameCardData>) {
-  return <GameCardInner {...props} />;
-}
-function GameCardInner({ args }: ToolRendererProps<GameCardData, GameCardData>) {
+// assistant-ui tool-call part renderer target: plain props, hooks are fine
+// (assistant-ui renders this as a real component, unlike kit 0.6.1 which
+// invoked tool renderers as plain function calls and crashed on hooks).
+export function GameCard({ card }: { card: Partial<GameCardData> }) {
   const dark = useColorScheme() === 'dark';
-  const c: Partial<GameCardData> = args ?? {};
   return (
     <View style={[styles.card, dark && styles.dark]}>
-      <Text style={[styles.title, dark && styles.textDark]}>{c.title}</Text>
-      <Text style={dark && styles.textDark}>{c.play}</Text>
-      <Text style={[styles.watch, dark && styles.textDark]}>Watch for: {c.watch_for}</Text>
+      <Text style={[styles.eyebrow, dark && styles.textDark]}>▶ Play this next</Text>
+      <Text style={[styles.title, dark && styles.textDark]}>{card.title}</Text>
+      <Text style={[styles.body, dark && styles.textDark]}>{card.play}</Text>
+      <Text style={[styles.watch, dark && styles.textDark]}>Watch for: {card.watch_for}</Text>
     </View>
   );
 }
 const styles = StyleSheet.create({
   card: { padding: 16, borderRadius: 16, backgroundColor: '#f3efff', gap: 8, marginVertical: 6 },
   dark: { backgroundColor: '#241b3a' },
+  eyebrow: { fontSize: 12, fontWeight: '700', letterSpacing: 0.6, textTransform: 'uppercase', opacity: 0.75 },
   title: { fontSize: 20, fontWeight: '700' },
-  watch: { opacity: 0.85 },
+  body: { fontSize: 16, lineHeight: 23 },
+  watch: { fontSize: 14, lineHeight: 20, opacity: 0.85 },
   textDark: { color: '#fff' },
 });
