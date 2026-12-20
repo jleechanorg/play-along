@@ -1,13 +1,19 @@
 // assistant-ui (@assistant-ui/react-native 0.1.53) ChatModelAdapter for
-// PlayAlong. The Rust backend returns one JSON Answer (reply + game card),
-// not a token stream, so — exactly as the react-native-ai-chat-kit
-// smoothness slice did — we reveal the reply progressively in word groups
-// (<= ~700ms) and then attach the game card as a tool-call part that the
-// MessagePrimitive renderer draws. No AI SDK, no Uniwind/Tailwind: the
-// primitives are unstyled and we style them with plain RN styles.
+// PlayAlong. Sentence-streaming (Jeffrey approved 2026-12-19): the Rust
+// backend streams the coach reply one fully validated sentence at a time
+// over SSE (POST /api/chat/stream) and sends the game card only in the
+// final `answer` event, after complete server validation. If streaming
+// is unavailable or fails before any sentence is shown, we fall back to
+// the original one-JSON path (POST /api/chat, same turn_id) with its
+// progressive word-group reveal. If it fails AFTER a sentence was shown,
+// we replace the partial reply with the local fallback game and never
+// make a second model call (see streaming.ts for the contract). No AI
+// SDK, no Uniwind/Tailwind: the primitives are unstyled and we style
+// them with plain RN styles.
 import type { ChatModelAdapter, ChatModelRunResult, ThreadAssistantMessagePart } from '@assistant-ui/react-native';
 import { localOnlySignal, adaptation, flexibleGame } from './logic.ts';
 import { buildAsk, guestHeaders, msgParts, msgText, parseAnswer, updateSession, type Answer, type GameCardData, type Msg, type Session } from './transport.ts';
+import { runStreamingTurn, RetractError } from './streaming.ts';
 
 const sleep = (ms: number) => new Promise<void>(r => setTimeout(r, ms));
 
@@ -52,12 +58,14 @@ export function previousCardTitles(messages: readonly Msg[]): string[] {
   }
   return out;
 }
-export function dedupeAnswer(answer: Answer, prevTitles: readonly string[], interest?: string): Answer {
+export function dedupeAnswer(answer: Answer, prevTitles: readonly string[], interest?: string, opts?: { silent?: boolean }): Answer {
   if (!prevTitles.some(t => similarTitle(t, answer.card.title))) return answer;
   const g = flexibleGame({ start: 0, intake: { interest } }, 'different game please');
   if (similarTitle(g.title, answer.card.title)) return answer;
   return {
-    reply: `Let's switch it up so it's not the same game again. ${answer.reply}`,
+    // When streaming, sentence one is already on screen, so the
+    // "switch it up" line cannot be prepended: swap the card silently.
+    reply: opts?.silent ? answer.reply : `Let's switch it up so it's not the same game again. ${answer.reply}`,
     card: { title: g.title, play: g.prompt, watch_for: g.watch },
   };
 }
@@ -73,6 +81,7 @@ export function createAssistantChatModel(opts: {
   sleepFn?: (ms: number) => Promise<void>;
 }): ChatModelAdapter {
   const wait = opts.sleepFn ?? sleep;
+  const doFetch = opts.fetchFn ?? fetch;
   return {
     async *run({ messages, abortSignal }): AsyncGenerator<ChatModelRunResult, void> {
       const msgs = messages as readonly Msg[];
@@ -86,6 +95,7 @@ export function createAssistantChatModel(opts: {
       opts.onSession?.(session);
 
       let answer: Answer;
+      let streamed = false; // >=1 validated sentence was shown to the parent
       // Safety/disengaged routing parity: local-only, never sent to the model.
       if (text && localOnlySignal(text)) {
         const g = flexibleGame({ start: 0, intake: { interest: session.interest } }, text);
@@ -94,21 +104,116 @@ export function createAssistantChatModel(opts: {
           card: { title: g.title, play: g.prompt, watch_for: g.watch },
         };
       } else {
-        const res = await (opts.fetchFn ?? fetch)(opts.apiBase + '/api/chat', {
-          method: 'POST', headers: guestHeaders(opts.guestId),
-          body: JSON.stringify(buildAsk(msgs, session, turnId)), signal: abortSignal,
-        });
-        const raw = await res.text();
-        if (!res.ok) {
-          let message: string | undefined;
-          try { const p: { error?: unknown } = JSON.parse(raw); if (typeof p.error === 'string') message = p.error; } catch { /* not JSON */ }
-          throw new Error(message ?? `Request failed (${res.status})${raw ? `: ${raw.slice(0, 300)}` : ''}`);
+        // One Ask body for both paths: the JSON fallback reuses the exact
+        // same turn_id the stream attempt used.
+        const askBody = JSON.stringify(buildAsk(msgs, session, turnId));
+
+        const fetchJsonAnswer = async (): Promise<Answer> => {
+          const res = await doFetch(opts.apiBase + '/api/chat', {
+            method: 'POST', headers: guestHeaders(opts.guestId),
+            body: askBody, signal: abortSignal,
+          });
+          const raw = await res.text();
+          if (!res.ok) {
+            let message: string | undefined;
+            try { const p: { error?: unknown } = JSON.parse(raw); if (typeof p.error === 'string') message = p.error; } catch { /* not JSON */ }
+            throw new Error(message ?? `Request failed (${res.status})${raw ? `: ${raw.slice(0, 300)}` : ''}`);
+          }
+          return parseAnswer(raw);
+        };
+
+        const openStream = async (): Promise<AsyncIterable<string> | null> => {
+          const res = await doFetch(opts.apiBase + '/api/chat/stream', {
+            method: 'POST',
+            headers: { ...guestHeaders(opts.guestId), Accept: 'text/event-stream' },
+            body: askBody, signal: abortSignal,
+          });
+          const contentType = res.headers?.get?.('content-type') ?? '';
+          // Unavailable: old server (404/JSON), quota/validation error
+          // (the JSON fallback re-asks and surfaces the real message),
+          // or a platform whose fetch has no readable body (native RN
+          // until verified on device) — all keep today's JSON behavior.
+          if (!res.ok || !contentType.includes('text/event-stream')
+            || !res.body || typeof res.body.getReader !== 'function'
+            || typeof TextDecoder === 'undefined') {
+            try { await res.body?.cancel(); } catch { /* already closed */ }
+            return null;
+          }
+          const reader = res.body.getReader();
+          const decoder = new TextDecoder();
+          return (async function* (): AsyncGenerator<string, void> {
+            try {
+              for (;;) {
+                const { done, value } = await reader.read();
+                if (done) break;
+                const chunk = decoder.decode(value, { stream: true });
+                if (chunk) yield chunk;
+              }
+              const tail = decoder.decode();
+              if (tail) yield tail;
+            } finally {
+              try { await reader.cancel(); } catch { /* already closed */ }
+              reader.releaseLock();
+            }
+          })();
+        };
+
+        // Bridge onSentence callbacks into this generator so each
+        // validated sentence yields as it arrives (waiting feedback in
+        // App.tsx shows until the first one lands).
+        const pending: string[] = [];
+        let wake: (() => void) | null = null;
+        let turnDone = false;
+        const notify = () => { const w = wake; wake = null; w?.(); };
+        let outcome: { answer: Answer } | { error: unknown } | null = null;
+        const turn = runStreamingTurn({
+          openStream, fetchJsonAnswer, signal: abortSignal,
+          onSentence: (cumulative) => { streamed = true; pending.push(cumulative); notify(); },
+        }).then(
+          (a) => { outcome = { answer: a }; },
+          (error: unknown) => { outcome = { error }; },
+        ).then(() => { turnDone = true; notify(); });
+
+        while (!turnDone || pending.length) {
+          const next = pending.shift();
+          if (next !== undefined) {
+            if (abortSignal.aborted) return;
+            yield { content: [{ type: 'text', text: next + ' ▍' }] };
+            continue;
+          }
+          await new Promise<void>(r => { wake = r; });
         }
-        answer = parseAnswer(raw);
+        await turn;
+        if (abortSignal.aborted) return;
+        const settled = outcome as { answer: Answer } | { error: unknown } | null;
+        if (!settled) throw new Error('streaming turn ended without a result');
+        if ('error' in settled) {
+          if (!(settled.error instanceof RetractError)) throw settled.error;
+          // A shown sentence is being retracted: replace the partial
+          // reply with the local fallback game. Never a second model
+          // call, and no quota copy.
+          const g = flexibleGame({ start: 0, intake: { interest: session.interest } }, text);
+          answer = {
+            reply: "That idea didn't come through, so here's a simple game you can start right now.",
+            card: { title: g.title, play: g.prompt, watch_for: g.watch },
+          };
+        } else {
+          answer = settled.answer;
+        }
       }
-      answer = dedupeAnswer(answer, previousCardTitles(msgs), session.interest);
+      answer = dedupeAnswer(answer, previousCardTitles(msgs), session.interest, { silent: streamed });
       opts.onCard?.(answer.card);
 
+      if (streamed) {
+        // Sentences already arrived live; attach the card with no
+        // artificial reveal delay. The final reply text is authoritative
+        // (it also replaces any retracted partial sentence).
+        if (abortSignal.aborted) return;
+        yield {
+          content: [{ type: 'text', text: answer.reply }, gameCardPart(answer.card, 'game-card-' + turnId)],
+        };
+        return;
+      }
       const chunks = revealChunks(answer.reply);
       const step = Math.max(0, Math.min(60, Math.floor((opts.revealMs ?? 650) / Math.max(1, chunks.length))));
       for (let i = 0; i < chunks.length; i++) {
