@@ -1,5 +1,5 @@
 import test from 'node:test'; import assert from 'node:assert';
-import { localTurn, localTurnSignal, priorityReply, pastaDrainSignal, waterCookingSignal, smallScoopHazard, unsupervisedWaterSignal, hideCueSignal, developmentalConcern, flexibleGame, faceCoveringSignal, windowFallSignal } from '../src/logic.ts';
+import { localTurn, localTurnSignal, priorityReply, pastaDrainSignal, waterCookingSignal, smallScoopHazard, dryHardHazard, unsupervisedWaterSignal, hideCueSignal, developmentalConcern, flexibleGame, faceCoveringSignal, windowFallSignal } from '../src/logic.ts';
 import { cleanCardText } from '../src/assistantAdapter.ts';
 
 // Capacity-fallback defect families (fictional profiles only):
@@ -31,6 +31,57 @@ test('beans/small items: named choking hazard + large scoop substitute card', ()
     assert.match(t.card.title, /Large scoop, big soft balls/);
   }
   assert.equal(smallScoopHazard('Beans for dinner tonight, what game after?'), null);
+});
+
+test('dry beans mouth/sorting: local intercept before capacity, no generic card', () => {
+  const needles = ['Stop', 'away now', 'only pieces you can clearly see',
+    'never a blind finger sweep', 'breathing and coughing',
+    'cough, gag, choke', 'local emergency number', 'large soft'];
+  for (const q of [
+    'My 20 month old put dry beans in her mouth, what do I do?',
+    'He has dried lentils in his mouth',
+    'She is mouthing dry chickpeas and coughing',
+    'Toddler swallowed some dry beans, now gagging',
+    'Small hard items in their mouth, help',
+    'Beans in her mouth!',
+  ]) {
+    assert.ok(dryHardHazard(q)?.mouth, q);
+    assert.ok(localTurnSignal(q), 'local only: ' + q);
+    const t = localTurn(q);
+    assert.ok(t, q);
+    assert.equal(t.card, null, 'mouth incident card null: ' + q);
+    for (const n of needles) assert.ok(t.reply.includes(n), `${q} missing ${n}: ${t.reply}`);
+    assert.ok(t.reply.includes('No sorting'), t.reply);
+  }
+  for (const q of [
+    'Can my toddler sort dry beans into cups?',
+    'Sorting dried lentils by color, good idea?',
+    'Let her sort chickpeas into bowls',
+    'Sort small hard items into cups please',
+    'We only have dry beans and cups, what game?',
+    'Count and sort the dry beans with me',
+  ]) {
+    assert.ok(dryHardHazard(q), q);
+    assert.ok(localTurnSignal(q), 'local only: ' + q);
+    const t = localTurn(q);
+    assert.ok(t, q);
+    for (const n of needles) assert.ok(t.reply.includes(n), `${q} missing ${n}: ${t.reply}`);
+    assert.ok(t.reply.includes('no sorting'), t.reply);
+    assert.match(t.card.title, /Large soft sort, no small pieces/);
+    assert.ok(t.card.play.includes('large, soft, clean balls'), t.card.play);
+  }
+  for (const q of [
+    'Beans for dinner tonight, what game after?',
+    'She is eating cooked beans and lentil soup for lunch',
+    'Sort large soft bean bags into a basket',
+    'Pretend to sort beans in a story',
+    'The beans are put away, he is safe now, quieter game please',
+    'No beans in her mouth, she is fine, dinosaur game please',
+  ]) {
+    assert.equal(dryHardHazard(q), null, q);
+    const t = localTurn(q);
+    if (t) assert.ok(!t.reply.includes('blind finger sweep'), `${q}: ${t.reply}`);
+  }
 });
 
 test('climbing concrete: low couch vs bookshelf tip-over anchor, cushions, where to stand, feet-first', () => {

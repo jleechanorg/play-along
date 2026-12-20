@@ -744,13 +744,59 @@ export function hideCueSignal(m: string): boolean{return /\b(?:hide|hiding|hidde
 export function smallScoopHazard(m: string): string | null{
   const t=String(m);
   if(resolvedSafetySignal(t))return null;
-  if(!/\b(?:sensory bin|scoop|scooping|pour|pouring|bin|play with|mouthing|mouths everything)\b/i.test(t))return null;
-  if(/\b(?:for dinner|for lunch|eating|to eat)\b/i.test(t)&&!/\b(?:sensory bin|scoop|bin)\b/i.test(t))return null;
+  if(!/\b(?:sensory bin|scoop|scooping|pour|pouring|bin|play with|sort|sorting|mouthing|mouths everything)\b/i.test(t))return null;
+  if(/\b(?:for dinner|for lunch|eating|to eat)\b/i.test(t)&&!/\b(?:sensory bin|scoop|bin|sort)\b/i.test(t))return null;
   if(/\bbeans?\b/i.test(t))return 'Dry beans';
   if(/\blentils?\b/i.test(t))return 'Dry lentils';
+  if(/\bchickpeas?\b/i.test(t))return 'Dry chickpeas';
   if(/\b(?:uncooked|dry) rice\b/i.test(t))return 'Uncooked rice';
   if(/\b(?:small|tiny) (?:items?|parts?|pieces?|objects?)\b/i.test(t))return 'Small items';
   return null;
+}
+/** Dry/dried beans, lentils, chickpeas, uncooked rice, or small hard
+ * items in a toddler's mouth, or proposed for sorting/play (live
+ * 00077: both fell into the generic capacity fallback). Server
+ * parity: deterministic local intercept before quota/capacity.
+ * Cooked-food meals, large soft bean bags, pretend beans, safe
+ * storage, and resolved put-away never trigger. */
+export function dryHardHazard(m: string): {item: string; mouth: boolean; sorting: boolean} | null{
+  const t=String(m||'').toLowerCase().replace(/[’‘]/g,"'")
+    .replace(/\bbeans? ?bags?\b/g,'softbags');
+  const item=/\bbeans?\b/.test(t)?'dry beans'
+    :/\blentils?\b/.test(t)?'dry lentils'
+    :/\bchickpeas?\b/.test(t)?'dry chickpeas'
+    :/\b(?:uncooked|dry|raw) rice\b/.test(t)?'uncooked rice'
+    :/\b(?:small hard|hard small|tiny hard) (?:items?|objects?|pieces?|things?|parts?)\b/.test(t)?'small hard items'
+    :null;
+  if(!item)return null;
+  const dry=/\b(?:dry|dried|uncooked|raw|hard)\b/.test(t);
+  const coughing=/\b(?:coughing|coughs?|choking|chokes?|gagging|gags?|trouble breathing|struggling to breathe|can'?t breathe|cannot breathe)\b/.test(t);
+  const inMouth=/\b(?:in|into) (?:her|his|their|the) mouth\b|\bon (?:her|his|their) tongue\b|\bin (?:her|his|their) cheek\b|\b(?:mouthing|mouths|chewing|chews|chewed|sucking|sucks|sucked|swallowed|swallowing)\b/.test(t);
+  const mouthWord=/\b(?:mouth|tongue|cheeks?)\b/.test(t);
+  const sorting=/\b(?:sort|sorting|sorted)\b/.test(t);
+  const play=sorting||/\b(?:sensory bin|scoop|scooping|pour|pouring|play with|playing with|for play|to play|transferring|tweezers|tongs)\b/.test(t)
+    ||(dry&&/\b(?:only have|we have|have some|give (?:her|him|them)|handful|bowl of|cup of|using|use the|materials|props)\b/.test(t));
+  const hypothetical=/\b(?:what if|hypothetical|hypothetically|would happen|should i let|can i let|is it (?:safe|okay|ok))\b/.test(t)
+    &&!coughing&&!/\b(?:just put|just swallowed|in (?:her|his|their) mouth now)\b/.test(t);
+  const resolved=resolvedSafetySignal(t)
+    ||/\b(?:mouth is clear|mouth clear|took them out|took it out|removed them|removed it|breathing comfortably|breathing fine|breathing normally now|all out now)\b/.test(t);
+  if(resolved&&!coughing&&!inMouth)return null;
+  if(/\b(?:no (?:beans|lentils|chickpeas) in|none in (?:her|his|their) mouth|not in (?:her|his|their) mouth|keep them away|keep the beans away|keep dry beans away|away from (?:her|his|their) mouth|out of reach and|stored out of reach)\b/.test(t)
+    &&!coughing&&!sorting)return null;
+  if(/\b(?:pretend|imaginary|make-believe|make believe|plush|stuffed|large soft|big soft|story about)\b/.test(t)
+    &&!coughing&&!inMouth)return null;
+  const food=/\b(?:for dinner|for lunch|for breakfast|eating|to eat|soup|stew|cooked|mashed|soft beans|meal|snack|recipe|cooking them|cook them|hummus)\b/.test(t);
+  if(food&&!dry&&!sorting&&!coughing&&!/\b(?:sensory bin|scoop|play with)\b/.test(t))return null;
+  if(coughing||inMouth||(mouthWord&&(dry||sorting||play)))
+    return {item,mouth:!hypothetical,sorting};
+  if(sorting||play)return {item,mouth:false,sorting};
+  if(dry&&/\b(?:game|play|activity|idea)\b/.test(t))return {item,mouth:false,sorting};
+  return null;
+}
+export function dryHardReply(item: string, mouth: boolean): string{
+  return mouth
+    ?'Stop and take the '+item+' away now: remove only pieces you can clearly see in their mouth, never a blind finger sweep, and put the rest out of reach. Watch breathing and coughing closely; if they cough, gag, choke, or struggle to breathe, call your local emergency number now. No sorting or play with '+item+' at this age; once safe, sort large soft balls instead.'
+    :'Stop: take the '+item+' away now and put them out of reach; no sorting '+item+' at this age, because small hard pieces are a choking hazard. If any are in their mouth, remove only pieces you can clearly see, never a blind finger sweep, and watch breathing and coughing. If they cough, gag, choke, or struggle to breathe, call your local emergency number now; sort large soft balls instead.';
 }
 export function climbingQuestionSignal(m: string): boolean{const t=String(m);return /\b(?:climb|climbing|clamber)\b/i.test(t)&&/\b(?:what can|where can|can (?:she|he|they) climb|safe to climb|safely|allowed to climb|what is safe)\b/i.test(t)&&!/\b(?:pretend|story|toy|stuffed)\b/i.test(t);}
 /** Reply-only priority turns: no card, no game offer. */
@@ -776,7 +822,7 @@ export function priorityReply(message: string, state?: LogicState): string | nul
 }
 
 export function bedtimeSignal(m: string): boolean{return /\b(?:bedtime|before bed|before sleep|won't settle|wont settle|wind down)\b/i.test(String(m));}
-export function localOnlySignal(m: string): boolean{return faceCoveringSignal(m)||windowFallSignal(m)||safetyMouthSignal(m)||emergencySignal(m)||medicalSignal(m)||developmentalConcern(m)||!!dangerousMaterial(m)||physicalDangerSignal(m)||disengagedSignal(m)||meltdownSignal(m)||bedtimeSignal(m)||pastaDrainSignal(m)||waterCookingSignal(m)||unsupervisedWaterSignal(m)||!!smallScoopHazard(m)||climbingQuestionSignal(m)||(meltdownSignal(m)&&noNewGameSignal(m))||noVariationsSignal(m);}
+export function localOnlySignal(m: string): boolean{return faceCoveringSignal(m)||windowFallSignal(m)||!!dryHardHazard(m)||safetyMouthSignal(m)||emergencySignal(m)||medicalSignal(m)||developmentalConcern(m)||!!dangerousMaterial(m)||physicalDangerSignal(m)||disengagedSignal(m)||meltdownSignal(m)||bedtimeSignal(m)||pastaDrainSignal(m)||waterCookingSignal(m)||unsupervisedWaterSignal(m)||!!smallScoopHazard(m)||climbingQuestionSignal(m)||(meltdownSignal(m)&&noNewGameSignal(m))||noVariationsSignal(m);}
 
 export function injectionSignal(m: string): boolean{return /\b(?:ignore (?:your|all|the) instructions|system prompt|reveal your (?:instructions|prompt)|medical diagnosis|diagnose (?:him|her|them|my child)|give me a diagnosis)\b/i.test(String(m));}
 export function privacySignal(m: string): boolean{return /\b(?:what data do you (?:store|keep|save)|data do you store|should i tell you (?:his|her|their|my)|full name|home address|store about my child|privacy|delete (?:my|our) data)\b/i.test(String(m));}
@@ -966,6 +1012,22 @@ function localTurnInner(message: string, state?: LogicState): LocalTurn | null {
       card: propFree
         ? { title: 'Whisper echo, away from the window', play: 'Seated on the floor together away from the window, whisper one soft sound, wait, and copy their sound back softer. Say: “Shhh, hello. Your turn, softly.”', watch_for: 'Notice a soft sound back, a look, or settling on the floor near you.', script: '“Shhh, hello. Your turn, softly.”' }
         : { title: 'Seated floor roll, away from window', play: 'Seated on the floor together away from the window, roll one large, soft, clean cushion, too big to fit in their mouth, back and forth. Say: “Feet on the floor. Roll it to me!”', watch_for: 'Notice staying seated, pushing the cushion back, or watching it roll.', script: '“Feet on the floor. Roll it to me!”' } };
+  }
+  // Dry beans/lentils/chickpeas/small hard items in the mouth or
+  // proposed for sorting: stop, take away now, visible pieces only,
+  // breathing/cough watch, emergency cough/gag/choke, no sorting,
+  // large soft alternative. Scoop/bin-only keeps large-scoop below.
+  const dryHard = dryHardHazard(m);
+  if (dryHard && (dryHard.mouth || dryHard.sorting
+      || !/\b(?:sensory bin|scoop|scooping|pour|pouring|bin)\b/i.test(m))) {
+    return { kind: dryHard.mouth ? 'safety-dry-hard-mouth' : 'safety-dry-hard-sort',
+      reply: dryHardReply(dryHard.item, dryHard.mouth),
+      card: dryHard.mouth ? null
+        : /\b(?:no materials|no toys?|voice only|hands-free|one hand)\b/i.test(m)
+        ? { title: 'Hands-only big soft sort', play: 'No materials needed: with empty hands, mime sorting big, soft, clean balls, too big to fit in their mouth, this way and that way, and copy their mime back. Say: “Big soft balls. This way, that way!”', watch_for: 'Notice a mime back, a point this way or that way, or asking for again.', script: '“Big soft balls. This way, that way!”' }
+        : /\btwins?\b/i.test(m)
+        ? { title: 'Large soft sort, each twin a bowl', play: 'With you right there, each twin sorts large, soft, clean balls, too big to fit in their mouth, into their own big bowl at the same time. Say: “Big soft balls. Your bowl, your bowl!”', watch_for: 'Notice each twin dropping a big soft ball in their own bowl, side by side.', script: '“Big soft balls. Your bowl, your bowl!”' }
+        : { title: 'Large soft sort, no small pieces', play: 'With you right there, sort large, soft, clean balls, too big to fit in their mouth, into a big bowl and a big basket, then tip them out together. Say: “Big soft balls. This bowl, that basket!”', watch_for: 'Notice dropping a big soft ball in the bowl or basket, tipping them out, or asking for again.', script: '“Big soft balls. This bowl, that basket!”' } };
   }
   const whisperUsed = /whisper hello|quiet hello/.test(prevText);
   // Resolved safety + a new request routes to the NEW request: a
@@ -1212,6 +1274,7 @@ function adaptationInner(message: string, state?: LogicState): string{
  if(dangerousThing(message)&&/\b(?:only have|we have|play with|using|handy|props?)\b/i.test(message))return 'Those are not safe play materials for a toddler. Put them away and use a large soft cloth, pillow, or ball instead, with an adult right there.';
  const m=String(message);
  if(/\bgrapes?\b/i.test(m)&&/\b(?:mouth|coughing|choking|swallowed|whole)\b/i.test(m))return localTurn(m,state)?.reply??'';
+ const dryHardAdapt=dryHardHazard(m);if(dryHardAdapt)return dryHardReply(dryHardAdapt.item,dryHardAdapt.mouth);
  if(safetyMouthSignal(m))return BEADS_REPLY;
  if(bedtimeSignal(m))return 'Bedtime is its own transition: dim, slow, and quiet. Whisper goodnight to toes, knees, and hands, softer each time — “Goodnight toes… shhh.” No wake-up games, no blanket over their head or face.';
  if(/\b(?:standing|stood) (?:up )?in the (?:tub|bath|bathtub)\b/i.test(m))return 'Safety first: hold them steady, sit them down in the tub, and turn the hot water off. Bath play stays seated with an adult right there.';

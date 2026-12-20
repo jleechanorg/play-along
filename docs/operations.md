@@ -104,6 +104,16 @@ Firestore rules + server-side Firebase ID-token verification.
   with breathing/responsive confirmed, and looking through a closed
   window stay ordinary turns. Model output suggesting a cloth over
   a face/head or climbing a windowsill fails validation.
+- Dry/dried beans, lentils, chickpeas, uncooked rice, and small
+  hard items in the mouth or proposed for sorting/play are answered
+  locally before quota/capacity (live 00077 retest: both fell into
+  the generic capacity fallback): stop and take them away now,
+  remove only visible pieces with no blind finger sweep, watch
+  breathing/coughing, emergency help for cough/gag/choke, no
+  sorting at toddler age, large soft sort instead. Cooked-food
+  meals, large soft bean bags, pretend beans, and resolved
+  put-away turns stay ordinary. Scoop/bin-only asks keep the
+  large-scoop answer.
 - `GET /api/capabilities` returns this browser's real remaining quota
   before the first coach turn; the UI shows it and retries once.
 - Quota state is in-memory per instance: keep **max instances 1**
