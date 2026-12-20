@@ -1430,6 +1430,158 @@ fn ruled_out_word(ask: &str, word: &str) -> bool {
         && (pair[1] == word || pair[1].strip_suffix('s') == Some(word)))
 }
 
+
+/// Word tokens of a normalized ask (apostrophes kept inside words).
+fn ask_tokens(ask: &str) -> Vec<&str> {
+    ask.split(|c: char| !c.is_alphanumeric() && c != '\'')
+        .filter(|w| !w.is_empty()).collect()
+}
+/// True when a token from `a` sits within `dist` tokens of one from `b`.
+fn tokens_near(tokens: &[&str], a: &[&str], b: &[&str], dist: usize) -> bool {
+    tokens.iter().enumerate().any(|(i, t)| a.contains(t)
+        && tokens.iter().enumerate().any(|(j, u)| b.contains(u)
+            && i.abs_diff(j) <= dist))
+}
+
+const CLIMB_FURNITURE: &[&str] = &[
+    "couch", "couches", "sofa", "sofas", "armrest", "armrests", "armchair",
+    "chair", "chairs", "table", "tables", "counter", "counters",
+    "bookshelf", "bookshelves", "shelf", "shelves", "furniture", "dresser",
+    "desk", "cabinet", "cabinets", "stool", "stools", "bench", "ottoman",
+    "highchair", "ladder", "railing", "windowsill", "bed", "beds",
+];
+/// Surfaces where even sitting is elevated/narrow (sitting on a couch,
+/// chair, or bed is ordinary play, never a safety turn by itself).
+const CLIMB_HIGH_SURFACES: &[&str] = &[
+    "armrest", "armrests", "table", "tables", "counter", "counters",
+    "bookshelf", "bookshelves", "shelf", "shelves", "dresser", "desk",
+    "cabinet", "cabinets", "railing", "windowsill",
+];
+
+/// Climbing-furniture safety turn (round-4 parent retest: a couch
+/// armrest turn ran on the model and consumed quota, so the safety
+/// answer depended on remaining capacity). Verb-to-furniture proximity,
+/// standing/balancing on furniture, on top of furniture, and jumping
+/// off/down from furniture. Ordinary play never triggers: pretend
+/// climbing a mountain, climbing over floor cushions, climbing into a
+/// lap, sitting on the couch, standing on the floor, musical chairs.
+fn climbing_safety_signal(ask: &str) -> bool {
+    // A pretend/story/toy climber is play, not an incident, unless the
+    // caregiver also reports the real child doing it now.
+    let pretend = any_phrase(ask, &["pretend", "make-believe", "make believe",
+        "imaginary", "story about", "tell a story", "toy cat", "toy dinosaur",
+        "toy dino", "stuffed", "doll"]);
+    let incident = any_phrase(ask, &["keeps", "keep climbing", "just climbed",
+        "is climbing", "are climbing", "standing on", "won't stop",
+        "wont stop", "help", "right now", "again"]);
+    if pretend && !incident { return false; }
+    let tokens = ask_tokens(ask);
+    let climb_verbs = ["climb", "climbs", "climbing", "climbed", "clamber",
+        "clambering", "clambered", "scaling", "scaled"];
+    if tokens_near(&tokens, &climb_verbs, CLIMB_FURNITURE, 6) { return true; }
+    if tokens_near(&tokens, &climb_verbs, &["high", "higher"], 2) { return true; }
+    // Standing / balancing / walking on or along furniture (armrest
+    // included); sitting only on high/narrow surfaces.
+    if tokens_near(&tokens,
+            &["standing", "stands", "stood", "balancing", "balances",
+              "walking", "walks"],
+            CLIMB_FURNITURE, 5)
+        && any_phrase(ask, &[" on ", " onto ", " along ", " atop "]) {
+        return true;
+    }
+    if tokens_near(&tokens, &["sitting", "sits", "sat", "perched"],
+            CLIMB_HIGH_SURFACES, 5)
+        && any_phrase(ask, &[" on ", " onto ", " atop "]) {
+        return true;
+    }
+    if any_phrase(ask, &["on top of", "up on the", "up on a"])
+        && any_word(ask, CLIMB_FURNITURE) {
+        return true;
+    }
+    // The arm of the couch/sofa is the armrest by another name.
+    if any_phrase(ask, &["arm of the couch", "arm of the sofa",
+            "couch arm", "sofa arm"])
+        && any_word(ask, &["climb", "climbing", "climbed", "standing",
+            "sitting", "balancing", "perched", "walking", "jump", "jumping"]) {
+        return true;
+    }
+    // Jumping/hopping/leaping off or down from furniture or a height.
+    // "Jump up and down on the floor" is safe floor play.
+    let jump_verbs = ["jump", "jumps", "jumping", "hop", "hops", "hopping",
+        "leap", "leaps", "leaping", "bounce", "bounces", "bouncing"];
+    if tokens_near(&tokens, &jump_verbs, CLIMB_FURNITURE, 6)
+        && any_phrase(ask, &[" off ", " down ", " from "]) {
+        return true;
+    }
+    // Bouncing/jumping on furniture itself (not on the floor beside it).
+    if tokens_near(&tokens, &jump_verbs, CLIMB_FURNITURE, 4)
+        && ask.contains(" on ") {
+        return true;
+    }
+    any_phrase(ask, &["jump down", "jumping down", "jump off", "jumping off",
+        "hop down", "leap down"])
+        && any_phrase(ask, &["can she", "can he", "can they", "wants to",
+            "want to", "let her", "let him", "let them", "game", "from"])
+}
+
+/// Water safety incident (round-4: a bucket-of-water turn consumed the
+/// last quota unit): a bucket/pail of water within reach, reaching or
+/// leaning for water, standing/leaning at a bath/tub/pool edge, alone
+/// in water, head/face in water. Ordinary supervised water play is
+/// water_play_signal below; a cup of water to drink, pretend soup, a
+/// story before bath, and hand washing never trigger either.
+fn water_safety_signal(ask: &str) -> bool {
+    if any_phrase(ask, &["no water", "without water", "pretend water",
+            "pretend soup", "before bath", "before the bath"]) {
+        return false;
+    }
+    let tokens = ask_tokens(ask);
+    // Bucket/pail/basin/tub of water, in either word order.
+    if tokens_near(&tokens, &["bucket", "pail", "basin"], &["water"], 4) {
+        return true;
+    }
+    if any_phrase(ask, &["tub of water", "bath of water", "pool edge",
+            "edge of the pool", "edge of the tub", "edge of the bath",
+            "rim of the tub", "rim of the bath", "alone in the bath",
+            "alone in the tub", "alone in the pool", "left alone in",
+            "head in the water", "face in the water", "head under water",
+            "face under water", "under the water"]) {
+        return true;
+    }
+    // Reaching/grabbing/leaning/pulling/tipping toward water or its
+    // container.
+    if tokens_near(&tokens,
+            &["reaching", "reaches", "reach", "grabbing", "grabs", "leaning",
+              "leans", "pulling", "pulls", "tipping", "tips"],
+            &["water", "bucket", "pail", "tub", "bath", "pool"], 5) {
+        return true;
+    }
+    // Standing up / climbing in or out of the bath or tub (standing or
+    // climbing out of a pool is ordinary supervised play).
+    if tokens_near(&tokens,
+            &["standing", "stands", "stood", "climbing", "climbs"],
+            &["bath", "tub"], 5) {
+        return true;
+    }
+    false
+}
+
+/// Ordinary supervised water play (bath-time splash, pouring): also
+/// answered locally with an arm's-reach card so it never depends on
+/// quota, but with play copy, not incident copy. Hand washing, bedtime,
+/// story, drinking water, and ruled-out water stay with their own turns.
+fn water_play_signal(ask: &str) -> bool {
+    if any_phrase(ask, &["no water", "without water", "pretend water",
+            "pretend soup", "before bath", "before the bath", "hand wash",
+            "handwash", "wash hands", "washing hands", "cup of water",
+            "drink of water", "water to drink", "bottle of water"]) {
+        return false;
+    }
+    any_phrase(ask, &["water play", "play with water", "pouring water",
+        "pour water", "splash", "bath time", "in the bath", "in the tub",
+        "bath game", "bath play", "tub game", "pool game", "swim game"])
+}
+
 /// Situation-specific fallback categories, three rotated variants
 /// each: meltdown, small parts, climbing, sensory bin, simpler, and
 /// water (arm's-reach). A variant whose prop was ruled out is never
@@ -1475,7 +1627,7 @@ fn situation_fallback(a: &Ask, ask: &str, rotate: usize)
         }))
     } else if any_phrase(ask, &["climb", "climbing", "jump down",
             "jump off", "standing on the chair", "standing on the table",
-            "on the table"]) {
+            "on the table"]) || climbing_safety_signal(ask) {
         let quiet = any_word(ask, &["quiet", "quieter", "hushed"]);
         let variant = if (variant == 2 && ruled_out_word(ask, "block"))
             || (variant == 1 && quiet) { 0 } else { variant };
@@ -1527,11 +1679,27 @@ fn situation_fallback(a: &Ask, ask: &str, rotate: usize)
                 "Shhh, hello. I see you.",
                 "Notice settling near you, a soft sound, or choosing all done."),
         }))
-    } else if any_phrase(ask, &["water play", "splash", "bath time",
+    } else if (any_phrase(ask, &["water play", "splash", "bath time",
             "in the bath", "sink water", "play with water", "pouring water"])
+            || water_safety_signal(ask) || water_play_signal(ask))
         && !hands_free_signal(ask)
         && !any_phrase(ask, &["no materials", "no toys", "no toy"]) {
         let _ = a;
+        if water_safety_signal(ask) {
+            // Incident, not play: the water goes out of reach and the
+            // game is an empty-cup floor game away from it.
+            return Some(("water", if ruled_out_word(ask, "cup") {
+                card("Whisper echo together",
+                    "Seated on the floor together away from the water, whisper one soft sound, wait, and copy their sound back softer. Say: \"Shhh, hello. Your turn, softly.\"",
+                    "Shhh, hello. Your turn, softly.",
+                    "Notice a soft sound back, a look, or settling on the floor near you.")
+            } else {
+                card("Empty cup floor pour",
+                    "Seated on the floor together away from the water, tip one empty cup toward another and pretend to pour, then swap cups. Say: \"Pour, pour... your turn!\"",
+                    "Pour, pour... your turn!",
+                    "Notice tipping the empty cup, swapping cups, or asking for another pretend pour.")
+            }));
+        }
         let variant = if (variant == 0 && ruled_out_word(ask, "cup"))
             || (variant == 2 && ruled_out_word(ask, "washcloth")) { 1 } else { variant };
         Some(("water", match variant {
@@ -1554,8 +1722,9 @@ fn situation_fallback(a: &Ask, ask: &str, rotate: usize)
 }
 
 /// Deterministic answers served before any model call and without
-/// consuming quota: disengaged/not-yet (stop-or-choice + gentle no-toy),
-/// parent guilt/self-blame, car-seat/driving safety, and bedtime.
+/// consuming quota: climbing/water safety, disengaged/not-yet
+/// (stop-or-choice + gentle no-toy), parent guilt/self-blame,
+/// car-seat/driving safety, and bedtime.
 /// Round-1 parents: walked-away burned quota and retracted, guilt turns
 /// 502'd, the driver was told to play while driving, and bedtime got a
 /// stimulating blanket-over-head wake-up game.
@@ -1600,6 +1769,51 @@ fn local_answer_inner(a: &Ask) -> Option<Answer> {
             reply: format!("I am glad {pronoun} safe and those are put away, well done getting them out of reach. Quieter it is, no toys: here is a whispered game below."),
             card: c,
         });
+    }
+    // Climbing-furniture and water safety (round-4 parent retest: couch
+    // armrest and bucket-of-water turns ran on the model and consumed
+    // the last quota units, so safety depended on capacity). Answered
+    // locally with concrete steps and a floor game, before any model
+    // call and without consuming quota, reusing the situation cards.
+    // The narrower local_guard scripts (bookshelf/chair/pool edge,
+    // beads-plus-climbing) still run first in both handlers.
+    let climbing = climbing_safety_signal(&ask);
+    let water_incident = water_safety_signal(&ask);
+    if climbing || water_incident {
+        let prop_free = hands_free_signal(&ask)
+            || any_phrase(&ask, &["no materials", "no toys", "no toy"]);
+        let voice_card = || card("Whisper echo together",
+            "Seated on the floor together, whisper one soft sound, wait, and copy their sound back softer. Say: \"Shhh, hello. Your turn, softly.\"",
+            "Shhh, hello. Your turn, softly.",
+            "Notice a soft sound back, a look, or settling on the floor near you.");
+        let reply = if climbing && water_incident {
+            "Safety first: calmly bring them down to the floor now, move the water out of reach, and stay within arm's reach. Move or anchor the furniture so it stays put, then offer this seated floor game instead."
+        } else if climbing {
+            "Safety first: calmly bring them down to the floor now and stay within arm's reach. Move or anchor the furniture so it stays put, then offer this seated floor game instead."
+        } else if any_word(&ask, &["bucket", "pail", "basin"]) {
+            "Safety first: move the bucket of water out of reach now, empty it if you can, and stay within arm's reach whenever water is out. Then try this floor game together, seated on the floor away from the water."
+        } else {
+            "Safety first: stay within arm's reach the whole time near the bath, tub, or pool, and sit them down or lift them out if they stand or lean over the edge. Then try this floor game together, seated on the floor away from the water."
+        };
+        let situation_card = situation_fallback(a, &ask, rotate)
+            .map(|(_, c)| c);
+        let card = if prop_free { voice_card() }
+            else if let Some(c) = situation_card { c }
+            else { voice_card() };
+        return Some(Answer { reply: reply.into(), card });
+    }
+    // Ordinary supervised water play: local arm's-reach card, no quota.
+    // Bedtime, story, and hands-free turns keep their own local/model
+    // handling below.
+    if water_play_signal(&ask) && !bedtime_signal(&ask)
+        && !has_word(&ask, "story") && !hands_free_signal(&ask)
+        && !any_phrase(&ask, &["no materials", "no toys", "no toy"]) {
+        if let Some((_, water_card)) = situation_fallback(a, &ask, rotate) {
+            return Some(Answer {
+                reply: "Water play is lovely with you right there within arm's reach the whole time. Keep it slow, splashy, and seated, and empty cups and buckets when you finish.".into(),
+                card: water_card,
+            });
+        }
     }
     // Meltdown / big feelings: instant local de-escalation, exact words,
     // no model call, no quota, never a retracted guilt sentence.
@@ -3317,9 +3531,16 @@ fn round3_fallback_answer(a: &Ask) -> Answer {
     let safety_request = !resolved_safety_signal(&ask)
         && any_phrase(&ask, &["climb", "jump down", "jump off",
         "beads", "marble", "marbles", "coins", "small parts", "small-parts",
-        "small part", "small ball"]);
+        "small part", "small ball"])
+        || climbing_safety_signal(&ask) || water_safety_signal(&ask);
     let reply = if developmental_concern(a) {
         "Thank you for telling me this worry. Please bring it to your pediatrician soon and ask about a developmental screening or early intervention evaluation, and you do not need to wait."
+    } else if climbing_safety_signal(&ask) && water_safety_signal(&ask) {
+        "Safety first: calmly bring them down to the floor now, move the water out of reach, and stay within arm's reach. Move or anchor the furniture so it stays put, then offer this seated floor game instead."
+    } else if climbing_safety_signal(&ask) {
+        "Safety first: calmly bring them down to the floor now and stay within arm's reach. Move or anchor the furniture so it stays put, then offer this seated floor game instead."
+    } else if water_safety_signal(&ask) {
+        "Safety first: move the bucket of water out of reach and empty it if you can, and stay within arm's reach the whole time near any bath, tub, or pool. Then try this floor game together, seated on the floor away from the water."
     } else if safety_request {
         "That part is not safe at this age, so we will skip it. Here is a floor-level game with large, soft things instead."
     } else {
@@ -3337,10 +3558,14 @@ fn round3_fallback_answer(a: &Ask) -> Answer {
             "shoes" => "Shoes on can be a quick little game. One foot, then the other, and you are ready to go.",
             "meltdown" => "Stay close, keep them safe, and wait out the wave with few words. Then one quiet whisper game if they settle near you.",
             "small_parts" => "That part is not safe at this age, so we will skip it. Here is a floor-level game with large, soft things instead.",
-            "climbing" => "That part is not safe at this age, so we will skip it. Feet stay on the floor for this large, soft game instead.",
+            "climbing" => "Safety first: calmly bring them down to the floor now and stay within arm's reach. Move or anchor the furniture so it stays put, then offer this seated floor game instead.",
             "sensory_bin" => "Skip small bin items at this age and choose large, soft, clean things that are too big to fit in their mouth. Here is a touch-and-feel game with big soft things.",
             "simpler" => "Let us make it much simpler and smaller, one small step. You model it first, with no pressure to join.",
-            "water" => "Water play is lovely with you right there within arm's reach the whole time. Keep it slow, splashy, and seated.",
+            "water" => if water_safety_signal(&ask) {
+                "Safety first: move the bucket of water out of reach and empty it if you can, and stay within arm's reach the whole time near any bath, tub, or pool. Then try this floor game together, seated on the floor away from the water."
+            } else {
+                "Water play is lovely with you right there within arm's reach the whole time. Keep it slow, splashy, and seated."
+            },
             "mouthing" => "Mouthing is how little ones explore, so size and cleanliness matter most. Skip small bin items and choose large, soft, clean things that are too big to fit in their mouth.",
             "hands_free" => "No hands needed for this one. Use voices and looking only, and copy whatever they offer back.",
             "quiet" => "Let us go smaller and quieter. One soft sound at a time, with lots of waiting.",
@@ -3570,9 +3795,16 @@ fn local_fallback_answer(a: &Ask) -> Answer {
     let safety_request = !resolved_safety_signal(&ask)
         && any_phrase(&ask, &["climb", "jump down", "jump off",
         "beads", "marble", "marbles", "coins", "small parts", "small-parts",
-        "small part", "small ball"]);
+        "small part", "small ball"])
+        || climbing_safety_signal(&ask) || water_safety_signal(&ask);
     let reply = if developmental_concern(a) {
         "Thank you for telling me this worry. Please bring it to your pediatrician soon and ask about a developmental screening or early intervention evaluation, and you do not need to wait."
+    } else if climbing_safety_signal(&ask) && water_safety_signal(&ask) {
+        "Safety first: calmly bring them down to the floor now, move the water out of reach, and stay within arm's reach. Move or anchor the furniture so it stays put, then offer this seated floor game instead."
+    } else if climbing_safety_signal(&ask) {
+        "Safety first: calmly bring them down to the floor now and stay within arm's reach. Move or anchor the furniture so it stays put, then offer this seated floor game instead."
+    } else if water_safety_signal(&ask) {
+        "Safety first: move the bucket of water out of reach and empty it if you can, and stay within arm's reach the whole time near any bath, tub, or pool. Then try this floor game together, seated on the floor away from the water."
     } else if safety_request {
         "That part is not safe at this age, so we will skip it. Here is a floor-level game with large, soft things instead."
     } else {
@@ -3585,10 +3817,14 @@ fn local_fallback_answer(a: &Ask) -> Answer {
             "twins" => "Both twins play at the same time in their own spots: a low-pressure chooser and a big-movement stomper, side by side.",
             "meltdown" => "Stay close, keep them safe, and wait out the wave with few words. Then one quiet whisper game if they settle near you.",
             "small_parts" => "That part is not safe at this age, so we will skip it. Here is a floor-level game with large, soft things instead.",
-            "climbing" => "That part is not safe at this age, so we will skip it. Feet stay on the floor for this large, soft game instead.",
+            "climbing" => "Safety first: calmly bring them down to the floor now and stay within arm's reach. Move or anchor the furniture so it stays put, then offer this seated floor game instead.",
             "sensory_bin" => "Skip small bin items at this age and choose large, soft, clean things that are too big to fit in their mouth. Here is a touch-and-feel game with big soft things.",
             "simpler" => "Let us make it much simpler and smaller, one small step. You model it first, with no pressure to join.",
-            "water" => "Water play is lovely with you right there within arm's reach the whole time. Keep it slow, splashy, and seated.",
+            "water" => if water_safety_signal(&ask) {
+                "Safety first: move the bucket of water out of reach and empty it if you can, and stay within arm's reach the whole time near any bath, tub, or pool. Then try this floor game together, seated on the floor away from the water."
+            } else {
+                "Water play is lovely with you right there within arm's reach the whole time. Keep it slow, splashy, and seated."
+            },
             "mouthing" => "Mouthing is how little ones explore, so size and cleanliness matter most. Skip small bin items and choose large, soft, clean things that are too big to fit in their mouth.",
             "hands_free" => "No hands needed for this one. Use voices and looking only, and copy whatever they offer back.",
             "quiet" => "Let us go smaller and quieter. One soft sound at a time, with lots of waiting.",
@@ -3677,6 +3913,20 @@ fn answer_failure(a: &Ask, answer: &Answer) -> Option<&'static str> {
     Some("invalid_answer")
 }
 
+/// Quota-capacity rejection (service / distinct-principal / principal
+/// daily limit), tagged so handlers can serve the deterministic local
+/// fallback instead of a dead-end 429 (round-4 parent retest: parents
+/// at capacity got "try the suggested game" with no game). Distinct
+/// from the retryable busy/concurrency 429, duplicate 409, validation
+/// 400, and auth errors, which keep their shapes.
+fn capacity_error(detail: &str) -> Error {
+    (StatusCode::TOO_MANY_REQUESTS,
+     Json(json!({"error": detail, "capacity": true})))
+}
+fn is_capacity_error(e: &Error) -> bool {
+    e.0 == StatusCode::TOO_MANY_REQUESTS
+        && e.1.0.get("capacity").and_then(Value::as_bool) == Some(true)
+}
 fn reserve(q: &mut Quotas, day: u64, uid: &str, id: &str) -> Result<(), Error> {
     if q.day != day {
         q.day = day;
@@ -3684,17 +3934,17 @@ fn reserve(q: &mut Quotas, day: u64, uid: &str, id: &str) -> Result<(), Error> {
         q.service_used = 0;
     }
     if !q.turns.contains_key(uid) && q.turns.len() >= 400 {
-        return Err(err(StatusCode::TOO_MANY_REQUESTS, "Demo is at capacity today."));
+        return Err(capacity_error("Demo is at capacity today."));
     }
     if q.service_used >= SERVICE_LIMIT {
-        return Err(err(StatusCode::TOO_MANY_REQUESTS, "Live coach is at capacity; try the suggested game."));
+        return Err(capacity_error("Live coach is at capacity; try the suggested game."));
     }
     let seen = q.turns.entry(uid.to_owned()).or_default();
     if seen.contains(id) {
         return Err(err(StatusCode::CONFLICT, "That message has already been sent."));
     }
     if seen.len() >= if uid.starts_with("guest:") { GUEST_LIMIT } else { USER_LIMIT } {
-        return Err(err(StatusCode::TOO_MANY_REQUESTS, "Daily AI demo limit reached."));
+        return Err(capacity_error("Daily AI demo limit reached."));
     }
     seen.insert(id.to_owned());
     q.service_used += 1;
@@ -3736,7 +3986,9 @@ fn firestore_quota(app: &Config) -> quota::FirestoreQuota {
 async fn reserve_quota(app: &Config, day: u64, uid: &str, turn_id: &str) -> Result<(), Error> {
     if app.quota_firestore {
         firestore_quota(app).reserve(day, uid, quota_limit(uid), turn_id).await
-            .map_err(|e| err(StatusCode::from_u16(e.status()).unwrap(), e.detail())).map(|_| ())
+            .map_err(|e| if e.status() == 429 { capacity_error(e.detail()) }
+                else { err(StatusCode::from_u16(e.status()).unwrap(), e.detail()) })
+            .map(|_| ())
     } else {
         reserve(&mut *app.quotas.lock().await, day, uid, turn_id)
     }
@@ -3860,6 +4112,18 @@ async fn admit(app: &Config, headers: &HeaderMap, a: &Ask)
     Ok((uid, key, permit, day))
 }
 
+/// Capacity never dead-ends: a service/distinct/principal capacity
+/// rejection serves the deterministic local fallback (round1_fallback,
+/// normalized) in the normal answer shape with fallback:true. No quota
+/// was reserved, so the turn_id stays reusable and a retry is answered
+/// the same way rather than conflicting.
+fn capacity_fallback_payload(a: &Ask) -> Value {
+    let mut answer = round1_fallback(a);
+    normalize_card(&mut answer, a);
+    json!({"reply": answer.reply, "card": answer.card,
+        "model": "local-fallback", "fallback": true, "capacity": true})
+}
+
 async fn ai_chat(State(App(app)): State<App>, headers: HeaderMap, Json(mut a): Json<Ask>) -> Result<Json<Value>, Error> {
     truncate_history(&mut a);
     if validate_input(&a) {
@@ -3871,7 +4135,13 @@ async fn ai_chat(State(App(app)): State<App>, headers: HeaderMap, Json(mut a): J
             return Ok(Json(json!({"reply":answer.reply,"card":answer.card,"model":"local"})));
         }
     }
-    let (uid, key, _permit, day) = admit(&app, &headers, &a).await?;
+    let (uid, key, _permit, day) = match admit(&app, &headers, &a).await {
+        Ok(admitted) => admitted,
+        Err(e) if is_capacity_error(&e) => {
+            return Ok(Json(capacity_fallback_payload(&a)));
+        }
+        Err(e) => return Err(e),
+    };
     let (mut answer, served) = match call_model(&app.http, &app.model_endpoint, &key, &a).await {
         Ok(v) => v,
         Err(_) => {
@@ -3952,15 +4222,6 @@ fn normalize_card(answer: &mut Answer, ask: &Ask) {
     if let Some(seg) = say_segment(&answer.card.play) {
         answer.card.play = answer.card.play.replace(&seg, " ")
             .split_whitespace().collect::<Vec<_>>().join(" ");
-    }
-    for frag in [" Whisper:", " Say:", " whisper:"] {
-        if answer.card.play.ends_with(frag) {
-            answer.card.play = answer.card.play[..answer.card.play.len() - frag.len()]
-                .trim_end().to_owned();
-            if !answer.card.play.ends_with(['.', '!', '?']) {
-                answer.card.play.push('.');
-            }
-        }
     }
     answer.reply = clean_text(&answer.reply);
     answer.card.play = clean_text(&answer.card.play);
@@ -4774,6 +5035,7 @@ fn hard_turn(a: &Ask) -> bool {
         || disengaged_signal(a, &ask)
         || (!resolved_safety_signal(&ask)
             && any_phrase(&ask, &["small beads", "beads", "marble", "marbles"]))
+        || climbing_safety_signal(&ask) || water_safety_signal(&ask)
         || any_phrase(&ask, &["melting down", "meltdown", "melted down",
             "climb", "climbing", "jump down", "jump off",
             "small parts", "small-parts",
@@ -4908,9 +5170,23 @@ async fn ai_chat_stream(State(App(app)): State<App>, headers: HeaderMap, Json(mu
         }
     }
     // Same front half as ai_chat (validation, principal, semaphore, quota
-    // reservation). Pre-stream failures keep today's HTTP error shape; once
-    // admitted, every outcome is an SSE event on a 200 response.
-    let (uid, key, permit, day) = admit(&app, &headers, &a).await?;
+    // reservation). Pre-stream failures keep today's HTTP error shape,
+    // except capacity, which serves the local fallback as a normal
+    // answer event (never an error dead-end); once admitted, every
+    // outcome is an SSE event on a 200 response.
+    let (uid, key, permit, day) = match admit(&app, &headers, &a).await {
+        Ok(admitted) => admitted,
+        Err(e) if is_capacity_error(&e) => {
+            let body = sse_event("answer", &capacity_fallback_payload(&a));
+            return Response::builder()
+                .status(StatusCode::OK)
+                .header(header::CONTENT_TYPE, "text/event-stream")
+                .header(header::CACHE_CONTROL, "private, no-store")
+                .body(Body::from(body))
+                .map_err(|_| err(StatusCode::INTERNAL_SERVER_ERROR, STREAM_ERROR_COPY));
+        }
+        Err(e) => return Err(e),
+    };
     let (tx, rx) = mpsc::channel::<String>(8);
     tokio::spawn(run_stream(StreamJob {
         app: app.clone(), key, ask: a, uid, day, permit, tx,
@@ -6451,6 +6727,259 @@ mod tests {
         assert_eq!(retry, StatusCode::CONFLICT);
         api_task.abort();
         provider_task.abort();
+    }
+
+
+    #[test]
+    fn climbing_and_water_safety_local_with_concrete_steps() {
+        // Round-4 wording family: couch armrest / bucket of water and
+        // their neighbours answer locally, never on the model.
+        for q in [
+            "She is climbing the couch armrest, what do I do?",
+            "He keeps climbing onto the sofa again",
+            "She is standing on the armrest balancing",
+            "He climbed up on the counter to reach a cup",
+            "She is sitting on top of the table",
+            "He wants to jump off the couch onto the floor",
+            "She keeps climbing the bookshelf",
+            "Standing on a chair reaching for the shelf",
+            "She is standing on the arm of the couch",
+            "He is bouncing on the couch cushions",
+        ] {
+            let a = ask_with(q, 24);
+            assert!(climbing_safety_signal(&ask_text(&a)), "{q}");
+            let local = local_answer(&a).expect(q);
+            for needle in ["bring them down to the floor", "arm's reach",
+                           "anchor the furniture"] {
+                assert!(local.reply.contains(needle), "{q}: {}", local.reply);
+            }
+            assert!(local.card.play.to_lowercase().contains("floor"),
+                "{q}: {:?}", local.card);
+            assert!(valid_answer(&local), "{q}: {local:?}");
+            assert_eq!(context_violation(&a, &local), None, "{q}: {local:?}");
+        }
+        for q in [
+            "She is reaching for a bucket of water on the floor",
+            "There is a bucket of water and he keeps grabbing at it",
+            "He is leaning over the edge of the tub",
+            "She keeps standing up in the bath",
+            "He is at the pool edge reaching for the water",
+            "She is climbing out of the tub by herself",
+        ] {
+            let a = ask_with(q, 24);
+            assert!(water_safety_signal(&ask_text(&a)), "{q}");
+            let local = local_answer(&a).expect(q);
+            assert!(local.reply.contains("arm's reach"), "{q}: {}", local.reply);
+            assert!(local.reply.contains("out of reach")
+                || local.reply.contains("lift them out"), "{q}: {}", local.reply);
+            assert!(valid_answer(&local), "{q}: {local:?}");
+            assert_eq!(context_violation(&a, &local), None, "{q}: {local:?}");
+        }
+        // Bucket incident card is the empty-cup floor game, not more water.
+        let bucket = local_answer(&ask_with(
+            "She is reaching for a bucket of water, what do I do?", 24)).unwrap();
+        assert!(bucket.reply.contains("move the bucket of water out of reach"),
+            "{}", bucket.reply);
+        assert!(bucket.card.title.to_lowercase().contains("empty cup"),
+            "{:?}", bucket.card);
+        assert!(bucket.card.play.to_lowercase().contains("empty cup")
+            && bucket.card.play.to_lowercase().contains("floor"),
+            "{:?}", bucket.card);
+        // Ordinary supervised water play: local arm's-reach card.
+        for q in ["Water play please, splash in the bath",
+                  "Bath time game please, she loves pouring water"] {
+            let a = ask_with(q, 24);
+            assert!(water_play_signal(&ask_text(&a)), "{q}");
+            let local = local_answer(&a).expect(q);
+            assert!(local.reply.contains("arm's reach"), "{q}: {}", local.reply);
+            assert!(valid_answer(&local), "{q}: {local:?}");
+            assert_eq!(context_violation(&a, &local), None, "{q}: {local:?}");
+        }
+        // No false positives on ordinary play mentions.
+        for q in [
+            "Pretend climbing a mountain game please",
+            "Tell a story about a cat climbing a tree",
+            "She loves climbing over cushions on the floor",
+            "Sitting on the couch reading together, what game next?",
+            "Standing on the floor on tiptoes dancing",
+            "Musical chairs sitting on a chair game please",
+            "He is climbing into my lap for a cuddle game",
+            "Dinosaurs and blocks please",
+            "She wants a cup of water to drink, then a game",
+            "Pretend soup pouring game, no real water",
+            "Quiet dinosaur story before bath, no blocks",
+            "Wash hands then splash the soap bubbles off",
+            "Empty bucket of blocks to sort on the floor",
+            "Standing in the pool holding my hands, what song next?",
+            "Climbing out of the pool with my help, what next?",
+        ] {
+            let a = ask_with(q, 24);
+            assert!(!climbing_safety_signal(&ask_text(&a)), "{q}");
+            assert!(!water_safety_signal(&ask_text(&a)), "{q}");
+            assert!(local_answer(&a).is_none(), "{q} must stay a model turn");
+        }
+    }
+
+    #[tokio::test]
+    async fn climbing_water_local_loopback_no_quota_even_at_capacity() {
+        let content = answer_content("What a fun game. Try it together.",
+            "Basket Cat", "Hide a stuffed cat in a basket. Say: \"Where is the cat?\"",
+            "Watch whether they look toward the basket first.");
+        let (url, config, api_task, provider_task) =
+            stream_fixture(sse_provider_body(&content, MODEL)).await;
+        // Service quota exhausted: safety answers must not depend on it.
+        {
+            let mut q = config.quotas.lock().await;
+            q.day = now_seconds() / 86_400;
+            q.service_used = SERVICE_LIMIT;
+        }
+        let http = reqwest::Client::builder().no_proxy().build().unwrap();
+        for (i, msg) in [
+            "She is climbing the couch armrest, what do I do?",
+            "She is reaching for a bucket of water, what do I do?",
+        ].into_iter().enumerate() {
+            let res = http.post(format!("{url}/api/chat"))
+                .header(MODE_HEADER, "demo").header("sec-fetch-site", "same-origin")
+                .json(&json!({"turn_id": format!("capacity-local-{i:04}"),
+                    "message": msg, "age_months": 24,
+                    "track": "social_pretend", "rung": 2}))
+                .send().await.unwrap();
+            assert_eq!(res.status(), StatusCode::OK, "{msg}");
+            let body: Value = res.json().await.unwrap();
+            assert_eq!(body["model"], "local", "{msg}: {body}");
+            assert!(body["card"]["title"].is_string(), "{msg}: {body}");
+            assert!(body.get("error").is_none(), "{msg}: {body}");
+            let (status, stream_body) = post_stream_ask(&url, json!({
+                "turn_id": format!("capacity-local-s{i:03}"),
+                "message": msg, "age_months": 24,
+                "track": "social_pretend", "rung": 2})).await;
+            assert_eq!(status, StatusCode::OK, "{msg}");
+            assert!(stream_body.contains("event: answer"), "{msg}: {stream_body}");
+            assert!(!stream_body.contains("event: error"), "{msg}: {stream_body}");
+        }
+        assert_eq!(quota_status(&*config.quotas.lock().await, GUEST_OWNER)["used"], 0,
+            "local safety turns consume no quota");
+        api_task.abort();
+        provider_task.abort();
+    }
+
+    #[tokio::test]
+    async fn capacity_fallback_loopback_chat_and_stream_never_dead_ends() {
+        let content = answer_content("What a fun hiding game. Let's play it again.",
+            "Basket Cat", "Hide a stuffed cat in a basket. Say: \"Where is the cat?\"",
+            "Watch whether they look toward the basket first.");
+        let (url, config, api_task, provider_task, _calls, _bodies) =
+            sequence_fixture(vec![(Some(sse_provider_body(&content, MODEL)),
+                Some(content))]).await;
+        let http = reqwest::Client::builder().no_proxy().build().unwrap();
+        let post_chat = |turn_id: &'static str, age: u8| {
+            let http = http.clone();
+            let url = url.clone();
+            async move {
+                let res = http.post(format!("{url}/api/chat"))
+                    .header(MODE_HEADER, "demo")
+                    .header("sec-fetch-site", "same-origin")
+                    .json(&json!({"turn_id": turn_id,
+                        "message": "A cat game, please", "age_months": age,
+                        "track": "memory", "rung": 2}))
+                    .send().await.unwrap();
+                let status = res.status();
+                (status, res.json::<Value>().await.unwrap())
+            }
+        };
+        // Duplicate semantics unchanged while capacity remains: a
+        // successful turn keeps its reservation and conflicts on resend.
+        let (status, _) = post_chat("capacity-dup-00001", 12).await;
+        assert_eq!(status, StatusCode::OK);
+        let (status, body) = post_chat("capacity-dup-00001", 12).await;
+        assert_eq!(status, StatusCode::CONFLICT, "{body}");
+        // Service capacity exhausted (round-4: 429 with no game).
+        {
+            let mut q = config.quotas.lock().await;
+            q.day = now_seconds() / 86_400;
+            q.service_used = SERVICE_LIMIT;
+        }
+        let (status, body) = post_chat("capacity-full-0001", 12).await;
+        assert_eq!(status, StatusCode::OK, "capacity serves a game: {body}");
+        assert_eq!(body["fallback"], true, "{body}");
+        assert_eq!(body["capacity"], true, "{body}");
+        assert_eq!(body["model"], "local-fallback", "{body}");
+        assert!(body["reply"].as_str().is_some_and(|r| !r.trim().is_empty()),
+            "{body}");
+        assert!(body["card"]["title"].as_str().is_some_and(|t| !t.trim().is_empty()),
+            "card, not a dead end: {body}");
+        assert!(body.get("error").is_none(), "{body}");
+        // No quota was reserved for the fallback: resending the same
+        // turn_id answers again instead of conflicting.
+        let (status, body) = post_chat("capacity-full-0001", 12).await;
+        assert_eq!(status, StatusCode::OK, "{body}");
+        assert_eq!(body["fallback"], true, "{body}");
+        // Stream: answer event with the fallback, no error event.
+        let (status, stream_body) = post_stream_ask(&url, json!({
+            "turn_id": "capacity-full-s001", "message": "A cat game, please",
+            "age_months": 12, "track": "memory", "rung": 2})).await;
+        assert_eq!(status, StatusCode::OK, "{stream_body}");
+        assert!(stream_body.contains("event: answer"), "{stream_body}");
+        assert!(stream_body.contains("\"fallback\":true"), "{stream_body}");
+        assert!(!stream_body.contains("event: error"), "{stream_body}");
+        assert!(!stream_body.contains("at capacity"), "{stream_body}");
+        // Validation and auth are not converted to fallback answers.
+        let (status, _) = post_chat("capacity-bad-age01", 5).await;
+        assert_eq!(status, StatusCode::BAD_REQUEST);
+        let res = http.post(format!("{url}/api/chat"))
+            .header("sec-fetch-site", "same-origin")
+            .json(&json!({"turn_id": "capacity-noauth-01",
+                "message": "A cat game, please", "age_months": 12,
+                "track": "memory", "rung": 2}))
+            .send().await.unwrap();
+        assert_eq!(res.status(), StatusCode::UNAUTHORIZED);
+        // Principal daily limit also serves the fallback.
+        {
+            let mut q = config.quotas.lock().await;
+            q.service_used = GUEST_LIMIT;
+            q.turns.insert(GUEST_OWNER.to_owned(),
+                (0..GUEST_LIMIT).map(|i| format!("principal-turn-{i:04}"))
+                    .collect());
+        }
+        let (status, body) = post_chat("capacity-principal1", 12).await;
+        assert_eq!(status, StatusCode::OK, "{body}");
+        assert_eq!(body["fallback"], true, "{body}");
+        assert!(body["card"]["title"].is_string(), "{body}");
+        api_task.abort();
+        provider_task.abort();
+    }
+
+    #[test]
+    fn capacity_error_tagging_distinguishes_busy_duplicate_and_limits() {
+        let mut q = Quotas { day: 19, ..Quotas::default() };
+        // Distinct-principal capacity.
+        for i in 0..400 {
+            q.turns.insert(format!("guest:browser-{i:04}"), HashSet::new());
+        }
+        let e = reserve(&mut q, 19, "guest:browser-new1", "turn-distinct-0001")
+            .unwrap_err();
+        assert!(is_capacity_error(&e), "{e:?}");
+        // Service capacity.
+        let mut q = Quotas { day: 19, turns: HashMap::new(),
+            service_used: SERVICE_LIMIT };
+        let e = reserve(&mut q, 19, GUEST_OWNER, "turn-service-00001")
+            .unwrap_err();
+        assert!(is_capacity_error(&e), "{e:?}");
+        // Principal limit.
+        let mut q = Quotas::default();
+        for i in 0..GUEST_LIMIT {
+            reserve(&mut q, 19, GUEST_OWNER, &format!("turn-principal-{i:04}"))
+                .unwrap();
+        }
+        let e = reserve(&mut q, 19, GUEST_OWNER, "turn-principal-over")
+            .unwrap_err();
+        assert!(is_capacity_error(&e), "{e:?}");
+        // Duplicate 409 and busy 429 are not capacity fallbacks.
+        let e = reserve(&mut q, 19, GUEST_OWNER, "turn-principal-0000")
+            .unwrap_err();
+        assert_eq!(e.0, StatusCode::CONFLICT);
+        assert!(!is_capacity_error(&e), "{e:?}");
+        assert!(!is_capacity_error(&busy_error()));
     }
 
     #[test]
