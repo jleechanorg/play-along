@@ -103,8 +103,9 @@ test('unsupervised water: explicit no, never leave, arm reach, take or empty, be
     assert.ok(localTurnSignal(q), q);
     const t = localTurn(q);
     assert.ok(t, q);
-    for (const n of ['No, never leave', "arm's reach", 'take them with you', 'empty', 'before any game', 'drowning'])
+    for (const n of ['No, never leave', "arm's reach", 'empty', 'before any game', 'drowning'])
       assert.ok(t.reply.includes(n), `${q} missing ${n}: ${t.reply}`);
+    assert.match(t.reply, /take (?:her|him|them) with you/, q);
   }
   assert.equal(unsupervisedWaterSignal("bath time splash game with me right there within arm's reach"), false);
 });

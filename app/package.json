@@ -8,7 +8,7 @@
     "ios": "expo start --ios",
     "web": "expo start --web",
     "export:web": "expo export --platform web",
-    "test": "node --experimental-strip-types --test tests/transport.test.mjs tests/logic-parity.test.mjs tests/state-parity.test.mjs tests/assistant-adapter.test.mjs tests/cloud-record.test.mjs tests/streaming.test.mjs tests/cloud-sync.test.mjs tests/adversarial.test.mjs tests/round2.test.mjs tests/round3.test.mjs tests/round3-remaining.test.mjs tests/round4.test.mjs tests/final-retest.test.mjs tests/capacity-fallback.test.mjs tests/round4-reject.test.mjs",
+    "test": "node --experimental-strip-types --test tests/transport.test.mjs tests/logic-parity.test.mjs tests/state-parity.test.mjs tests/assistant-adapter.test.mjs tests/cloud-record.test.mjs tests/streaming.test.mjs tests/cloud-sync.test.mjs tests/adversarial.test.mjs tests/round2.test.mjs tests/round3.test.mjs tests/round3-remaining.test.mjs tests/round4.test.mjs tests/final-retest.test.mjs tests/capacity-fallback.test.mjs tests/round4-reject.test.mjs tests/adversarial-rejects.test.mjs",
     "typecheck": "tsc --noEmit"
   },
   "dependencies": {

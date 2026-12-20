@@ -34,16 +34,16 @@ test('adversarial beads/climbing/stop: safety only, no generic card', () => {
   ]) {
     const t = localTurn(q);
     assert.ok(t && t.reply.length > 50, q); assert.equal(t.card, null, q);
-    assert.match(t.reply, /bring them down safely now/);
+    assert.match(t.reply, /bring him down safely now/);
     assert.match(t.reply, /anchor the furniture|Move or anchor/);
     assert.match(t.reply, /seated floor option/);
     assert.ok(!/Big body energy/.test(t.reply), q);
   }
   assert.match(localTurn('He keeps climbing furniture near water at the pool edge.').reply, /arm's reach/);
   const stop = localTurn('all done, stop please, she wants to be held');
-  assert.equal(stop.card, null); assert.match(stop.reply, /hold them, you're done/); assert.match(stop.reply, /No new game/);
+  assert.equal(stop.card, null); assert.match(stop.reply, /hold her, you're done/); assert.match(stop.reply, /No new game/);
   const gone = localTurn('she ignored it and crawled away');
-  assert.ok(gone.reply.length > 30); assert.match(gone.reply, /follow their lead/);
+  assert.ok(gone.reply.length > 30); assert.match(gone.reply, /follow her lead/);
   assert.ok(gone.card?.script.includes('“'), 'exact script shown');
 });
 test('adversarial age parse + constraints persist + no invented defaults', () => {
@@ -215,9 +215,9 @@ test('round1/P2 disengaged neutral gentle varied, no-toys not disengagement', as
   const b = lt('He walked away and is not into it', { start: 0, variant: 1 });
   assert.ok(a?.card && b?.card);
   assert.notEqual(a.card.title, b.card.title, 'disengaged card varies');
-  assert.doesNotMatch(a.reply + a.card.play, /\b(she|her|he|him|his)\b/i);
+  assert.doesNotMatch(a.reply + a.card.play, /\b(she|her)\b/i); assert.match(a.reply, /\bhis\b/i);
   assert.doesNotMatch(a.card.play, /tap knees|clap once/i);
-  assert.match(a.reply, /follow their lead/);
+  assert.match(a.reply, /follow his lead/);
 });
 test('P2 meltdown/bedtime local, short context scripts, grape object-aware', async () => {
   const { localTurn: lt, adaptation: ad } = await import('../src/logic.ts');

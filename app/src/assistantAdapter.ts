@@ -11,7 +11,7 @@
 // SDK, no Uniwind/Tailwind: the primitives are unstyled and we style
 // them with plain RN styles.
 import type { ChatModelAdapter, ChatModelRunResult, ThreadAssistantMessagePart } from '@assistant-ui/react-native';
-import { localTurn, flexibleGame, localTurnSignal, disengagedSignal, cleanInterest, explicitMechanicMaterialSignal, guaranteeSignal, freezeCushionSignal, fixPronounGrammar, repairTruncatedPlay, playIsTruncated } from './logic.ts';
+import { localTurn, flexibleGame, localTurnSignal, disengagedSignal, cleanInterest, explicitMechanicMaterialSignal, guaranteeSignal, freezeCushionSignal, fixPronounGrammar, repairTruncatedPlay, playIsTruncated, contextAck, mirrorPronouns, statedPronoun } from './logic.ts';
 import { buildAsk, guestHeaders, msgParts, msgText, outcomeOf, parseAnswer, previousCards, updateSession, type Answer, type GameCardData, type Msg, type Session } from './transport.ts';
 import { runStreamingTurn, RetractError } from './streaming.ts';
 
@@ -288,6 +288,15 @@ export function coherentAnswer(answer: Answer, interest?: string, opts?: DedupeO
       ? answer.reply
       : `Keeping it quiet: ${card.title} is below — ${firstSentence(card.play)}.`), card };
   }
+  const ack = contextAck(opts?.note ?? '');
+  if (ack && !/skeptical|hands full|exhausted/i.test(answer.reply))
+    answer = { ...answer, reply: ack + answer.reply };
+  const pronoun = statedPronoun(opts?.note ?? '');
+  if (pronoun !== 'they' && !/\btwins\b/i.test(opts?.note ?? '')) {
+    answer = { ...answer, reply: mirrorPronouns(answer.reply, pronoun) };
+    card = { ...card, title: mirrorPronouns(card.title, pronoun), play: mirrorPronouns(card.play, pronoun), script: mirrorPronouns(card.script, pronoun), watch_for: mirrorPronouns(card.watch_for, pronoun) };
+  }
+  answer = { ...answer, reply: answer.reply.replace(/\b(dinosaurs|blocks|bunnies) is\b/gi, '$1 are').replace(/\blittle a\b/gi, 'little friend') };
   const sentences = answer.reply.split(/(?<=[.!?])\s+/).filter(Boolean);
   const nextStep = sentences.length > 1 ? sentences.slice(1).join(' ') : answer.reply;
   const replyMechanics = mechanicGroups(nextStep);
@@ -317,9 +326,9 @@ export function localFallbackAnswer(session: Session, text: string, busy = false
   return {
     // Never "the current game still works" — on an opening turn there is
     // no current game. Name the usable game being handed over instead.
-    reply: busy
+    reply: contextAck(text) + (busy
       ? `Lots of families are playing right now, so here's a game you can start this minute: ${g.title} is below. Send again in a bit for a fresh idea.`
-      : `That idea didn't come through, so here's a simple game you can start right now: ${g.title} is below.`,
+      : `That idea didn't come through, so here's a simple game you can start right now: ${g.title} is below.`),
     card: { title: g.title, play: g.prompt, watch_for: g.watch, script: g.script },
   };
 }

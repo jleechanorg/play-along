@@ -126,7 +126,7 @@ test('round3 materials: quiet socks+pillows only uses socks/pillows', () => {
 test('round3 dedupe: local reply never overwritten; crawled-away keeps follow-lead + off-ramp', () => {
   const local = localTurn('she crawled away from the song', { ageMonths: 18, intake: { interest: 'songs' } });
   assert.equal(local.kind, 'disengaged');
-  assert.match(local.reply, /follow their lead/i);
+  assert.match(local.reply, /follow her lead/i);
   assert.match(local.reply, /off-ramp|all done is fine/i);
   const d = dedupeAnswer({ reply: local.reply, card: local.card },
     [local.card.title], 'songs', { local: true, note: 'she crawled away from the song' });
