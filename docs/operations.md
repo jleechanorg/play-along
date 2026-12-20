@@ -32,6 +32,17 @@ Firestore rules + server-side Firebase ID-token verification.
 - Signed-in: 20 turns/day per account, same service cap.
 - Provider failures refund the reserved turn. Suggested games are
   deterministic/local and always work when quota is exhausted.
+- Concurrency: 6 model turns at once; further turns queue up to 12s
+  before a busy 429 (returned before any quota reservation, so never
+  charged). The client also retries busy with backoff on the same
+  turn_id, then serves an instant local game instead of a bare error.
+- Developmental-concern turns are answered deterministically on the
+  server too (pediatrician + developmental screening/early
+  intervention referral, then a gentle game), with no model call and
+  the quota reservation refunded. Stated constraints (zero prep, one
+  hand, quiet/meltdown), failure pivots, and transition completion
+  (e.g. hand washing must soap and rinse) are validated server-side;
+  a violating model answer is rejected and refunded.
 - `GET /api/capabilities` returns this browser's real remaining quota
   before the first coach turn; the UI shows it and retries once.
 - Quota state is in-memory per instance: keep **max instances 1**

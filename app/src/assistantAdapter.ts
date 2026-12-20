@@ -17,6 +17,23 @@ import { runStreamingTurn, RetractError } from './streaming.ts';
 
 const sleep = (ms: number) => new Promise<void>(r => setTimeout(r, ms));
 
+/** HTTP failure from /api/chat carrying its status, so busy (429) can be
+ *  retried and capacity/provider failures can fall back to a local game
+ *  instead of surfacing a bare error on the parent's first tap. */
+export class ChatHttpError extends Error {
+  status: number;
+  constructor(status: number, message: string) {
+    super(message);
+    this.name = 'ChatHttpError';
+    this.status = status;
+  }
+}
+export const isBusyError = (e: unknown): boolean =>
+  e instanceof ChatHttpError && e.status === 429 && /busy/i.test(e.message);
+/** Backoff before each busy retry (same turn_id: a busy 429 is returned
+ *  before any quota reservation, so retrying cannot double-charge). */
+export const BUSY_RETRY_MS = [700, 1600];
+
 /** Cumulative word-group prefixes of `text`, at most `maxChunks` of them. */
 export function revealChunks(text: string, maxChunks = 12): string[] {
   const words = text.split(/(\s+)/).filter(Boolean);
@@ -66,7 +83,7 @@ export function dedupeAnswer(answer: Answer, prevTitles: readonly string[], inte
     // When streaming, sentence one is already on screen, so the
     // "switch it up" line cannot be prepended: swap the card silently.
     reply: opts?.silent ? answer.reply : `Let's switch it up so it's not the same game again. ${answer.reply}`,
-    card: { title: g.title, play: g.prompt, watch_for: g.watch },
+    card: { title: g.title, play: `${g.prompt} Say: ${g.script}`, watch_for: g.watch },
   };
 }
 
@@ -96,30 +113,45 @@ export function createAssistantChatModel(opts: {
 
       let answer: Answer;
       let streamed = false; // >=1 validated sentence was shown to the parent
+      // Instant local game: constraint-aware (zero prep / quiet / failure
+      // pivot / transition completion via flexibleGame), exact words to
+      // say included, no quota or busy copy. First tap always playable.
+      const localAnswer = (lead: string): Answer => {
+        const g = flexibleGame({ start: 0, intake: { interest: session.interest } }, text);
+        return {
+          reply: lead,
+          card: { title: g.title, play: `${g.prompt} Say: ${g.script}`, watch_for: g.watch },
+        };
+      };
       // Safety/disengaged routing parity: local-only, never sent to the model.
       if (text && localOnlySignal(text)) {
-        const g = flexibleGame({ start: 0, intake: { interest: session.interest } }, text);
-        answer = {
-          reply: adaptation(text, { start: 0, intake: { interest: session.interest } }),
-          card: { title: g.title, play: g.prompt, watch_for: g.watch },
-        };
+        answer = localAnswer(
+          adaptation(text, { start: 0, intake: { interest: session.interest } })
+          || "Let's put that down and try something smaller instead — here's a game you can start right now.");
       } else {
         // One Ask body for both paths: the JSON fallback reuses the exact
         // same turn_id the stream attempt used.
         const askBody = JSON.stringify(buildAsk(msgs, session, turnId));
 
         const fetchJsonAnswer = async (): Promise<Answer> => {
-          const res = await doFetch(opts.apiBase + '/api/chat', {
-            method: 'POST', headers: guestHeaders(opts.guestId),
-            body: askBody, signal: abortSignal,
-          });
-          const raw = await res.text();
-          if (!res.ok) {
+          // Busy (concurrency 429) retries with backoff on the same
+          // turn_id; the server queues too, so this is the second layer.
+          for (let attempt = 0; ; attempt++) {
+            const res = await doFetch(opts.apiBase + '/api/chat', {
+              method: 'POST', headers: guestHeaders(opts.guestId),
+              body: askBody, signal: abortSignal,
+            });
+            const raw = await res.text();
+            if (res.ok) return parseAnswer(raw);
             let message: string | undefined;
             try { const p: { error?: unknown } = JSON.parse(raw); if (typeof p.error === 'string') message = p.error; } catch { /* not JSON */ }
-            throw new Error(message ?? `Request failed (${res.status})${raw ? `: ${raw.slice(0, 300)}` : ''}`);
+            const failure = new ChatHttpError(res.status,
+              message ?? `Request failed (${res.status})${raw ? `: ${raw.slice(0, 300)}` : ''}`);
+            if (!isBusyError(failure) || attempt >= BUSY_RETRY_MS.length
+              || abortSignal.aborted) throw failure;
+            await wait(BUSY_RETRY_MS[attempt]);
+            if (abortSignal.aborted) throw failure;
           }
-          return parseAnswer(raw);
         };
 
         const openStream = async (): Promise<AsyncIterable<string> | null> => {
@@ -193,15 +225,14 @@ export function createAssistantChatModel(opts: {
         const settled = outcome as { answer: Answer } | { error: unknown } | null;
         if (!settled) throw new Error('streaming turn ended without a result');
         if ('error' in settled) {
-          if (!(settled.error instanceof RetractError)) throw settled.error;
-          // A shown sentence is being retracted: replace the partial
-          // reply with the local fallback game. Never a second model
-          // call, and no quota copy.
-          const g = flexibleGame({ start: 0, intake: { interest: session.interest } }, text);
-          answer = {
-            reply: "That idea didn't come through, so here's a simple game you can start right now.",
-            card: { title: g.title, play: g.prompt, watch_for: g.watch },
-          };
+          if (abortSignal.aborted) return;
+          // Retract (shown sentence), busy/capacity 429 after retries,
+          // provider failure, or network error: the parent still gets a
+          // playable local game right now, never a bare error and never
+          // quota copy. No further model call from here.
+          answer = localAnswer(settled.error instanceof RetractError
+            ? "That idea didn't come through, so here's a simple game you can start right now."
+            : "Here's a game you can start right now.");
         } else {
           answer = settled.answer;
         }
