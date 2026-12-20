@@ -4,7 +4,7 @@
 import { parseAgeMonths, interestUpdate, localTurnSignal, sensitiveReplySignal, developmentalConcern, medicalSignal, injectionSignal, privacySignal, mergeConstraints, cleanInterestCandidate } from './logic.ts';
 
 export type Track = 'memory' | 'communication' | 'problem_solving' | 'social_pretend';
-export interface Session { ageMonths: number; track: Track; rung: number; interest?: string; note?: string; ageKnown?: boolean; constraints?: string }
+export interface Session { ageMonths: number; track: Track; rung: number; interest?: string; note?: string; ageKnown?: boolean; ageAsks?: number; constraints?: string }
 export interface GameCardData { title: string; play: string; watch_for: string; script: string }
 // Structural subset of the kit's ChatMessage (role + text parts); `content`
 // is kept so plain {role, content} fixtures stay valid in tests.
