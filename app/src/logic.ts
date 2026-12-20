@@ -800,7 +800,7 @@ export function localTurn(message: string, state?: LogicState): LocalTurn | null
     const card = whisperUsed
       ? { title: 'Whispered hum together', play: 'No toys needed. Sit close, hum one soft note together, then copy their softest sound back even quieter. Say: “Mmm… I hear you… shhh.”', watch_for: 'Notice a softer sound back, slower breathing, or leaning in close.', script: '“Mmm… I hear you… shhh.”' }
       : { title: 'Quiet whisper hello', play: 'No toys needed. Sit close and whisper hello slowly, then copy any soft sound or look they offer back, softer. Say: “Shhh… hello… I see you.”', watch_for: 'Notice a look back, a soft sound, or settling near you.', script: '“Shhh… hello… I see you.”' };
-    return { kind: 'resolved-quieter', reply: 'I’m glad ' + (statedPronoun(m)==='he' ? 'he’s' : statedPronoun(m)==='she' ? 'she’s' : 'they’re') + ' safe and those are put away — well done getting them out of reach. Quieter it is, no toys: here is a whispered game below.', card };
+    return { kind: 'resolved-quieter', reply: 'I’m glad ' + (statedPronoun(m)==='he' ? 'he’s' : statedPronoun(m)==='she' ? 'she’s' : 'they’re') + ' safe and those are put away — well done putting those out of reach. Quieter it is, no toys: here is a whispered game below.', card };
   }
   // Suppression first: no-new-game meltdown, not-interested with
   // no variations, and a both-hands pasta drain get an exact calm

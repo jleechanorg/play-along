@@ -3395,7 +3395,7 @@ fn local_answer_inner(a: &Ask) -> Option<Answer> {
                 "Notice a look back, a soft sound, or settling near you.")
         };
         return Some(Answer {
-            reply: format!("I am glad {pronoun} safe and those are put away, well done getting them out of reach. Quieter it is, no toys: here is a whispered game below."),
+            reply: format!("I am glad {pronoun} safe and those are put away, well done putting those out of reach. Quieter it is, no toys: here is a whispered game below."),
             card: c,
         });
     }
@@ -10803,6 +10803,8 @@ let repair = repair_text(&bodies, 1);
             let ans = local_answer(&ask(q, 24)).expect(q);
             let t = all(&ans);
             assert!(!t.contains("poison control") && !t.contains("choking hazard"),
+                "{q}: {t}");
+            assert!(!t.contains("getting her out") && !t.contains("getting him out"),
                 "{q}: {t}");
             assert!(valid_answer(&ans), "{q}: {ans:?}");
         }
