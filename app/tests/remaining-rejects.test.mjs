@@ -1,5 +1,5 @@
 import test from 'node:test'; import assert from 'node:assert';
-import { localTurn, flexibleGame, mergeConstraints, mirrorPronouns } from '../src/logic.ts';
+import { localTurn, flexibleGame, mergeConstraints, mirrorPronouns, developmentalConcern, contextAck } from '../src/logic.ts';
 import { createAssistantChatModel, coherentAnswer } from '../src/assistantAdapter.ts';
 import { updateSession } from '../src/transport.ts';
 
@@ -135,4 +135,82 @@ test('P3 exact count20 pats script counts to twenty before freeze', () => {
   assert.match(t.card.script, /nineteen, twenty — freeze/);
   const single = localTurn('Count pats to 20 please, we have a pillow', { start: 0, ageMonths: 36 });
   assert.match(single.card.script, /nineteen, twenty — freeze/);
+});
+
+test('P2 guilt + not walking: reassurance first, then referral, card null', () => {
+  const q = "I feel like I'm failing her — she's 18 months and not walking yet. Is that my fault?";
+  assert.equal(developmentalConcern(q), true, q);
+  const t = localTurn(q, { start: 0, ageMonths: 18, ageKnown: true });
+  assert.equal(t.kind, 'guilt-developmental');
+  assert.equal(t.card, null);
+  assert.match(t.reply, /^You are here, asking, and that is caring in action — not failing, and this is not your fault\./);
+  assert.ok(t.reply.indexOf('not failing') < t.reply.indexOf('pediatrician'), t.reply);
+  for (const n of ['Not walking yet at 18 months', 'pediatrician', 'developmental screening',
+    'early intervention', 'Part C', 'Child Find', 'free evaluation', "don't need to wait",
+    "doesn't diagnose", 'not saved'])
+    assert.ok(t.reply.includes(n), `${q} missing ${n}: ${t.reply}`);
+  assert.doesNotMatch(t.reply, /quiet voice game|Say:/);
+  // Guilt alone keeps the approved reassurance-plus-game route.
+  const g = localTurn("I feel like I'm failing and she isn't into it",
+    { start: 0, ageMonths: 18, ageKnown: true });
+  assert.equal(g.kind, 'guilt-reassurance');
+  assert.ok(g.card);
+  // Plain walking concern names walking and refers, no fault copy.
+  const w = localTurn('She is 18 months and not walking yet, should I worry?',
+    { start: 0, ageMonths: 18, ageKnown: true });
+  assert.equal(w.card, null);
+  assert.match(w.reply, /Not walking yet at 18 months/);
+  assert.match(w.reply, /pediatrician/);
+  assert.doesNotMatch(w.reply, /not your fault/);
+});
+
+test('P2 adapter sequence: hands/exhausted ack, then exact guilt-walking turn local', async () => {
+  const ack = contextAck('I am exhausted and my hands are full, she is 18 months, we are seated');
+  assert.match(ack, /No hands needed with your hands full — stay seated and use voices only/);
+  assert.match(ack, /let her do the moving — wiggling, rocking, or reaching, no walking needed/);
+  let session = { ageMonths: 18, ageKnown: true, track: 'social_pretend', rung: 2, interest: 'bubbles' };
+  let fetches = 0;
+  const model = createAssistantChatModel({
+    apiBase: '', guestId: 'guest-1234567890', sleepFn: async () => {},
+    getSession: () => session, onSession: (s) => { session = s; },
+    fetchFn: async () => {
+      fetches++;
+      return new Response(JSON.stringify({
+        reply: 'Here is a tiny seated voices game for right now. Copy her softest sound back, softer.',
+        card: { title: 'Seated whisper echo', play: 'Stay seated together, voices only. Whisper one soft sound, wait, and copy her sound back softer. Say: “Shhh… hello… your turn.”',
+          script: '“Shhh… hello… your turn.”', watch_for: 'Notice a soft sound back or a look toward you.' },
+      }), { status: 200 });
+    },
+  });
+  const msg = (role, text, id, card) => ({ id, role,
+    content: card ? [{ type: 'text', text }, { type: 'tool-call', toolName: 'game_card', args: card }]
+      : [{ type: 'text', text }] });
+  const collect = async (gen) => { const out = []; for await (const x of gen) out.push(x); return out; };
+
+  const turn1 = 'I am exhausted and my hands are full, we are seated — what can we play with her?';
+  const out1 = await collect(model.run({ messages: [msg('user', turn1, 'u1')],
+    abortSignal: new AbortController().signal }));
+  const last1 = out1[out1.length - 1].content;
+  assert.match(last1[0].text, /No hands needed with your hands full/);
+  assert.match(last1[0].text, /stay seated and use voices only/);
+  assert.match(last1[0].text, /let her do the moving/);
+  assert.match(last1[0].text, /no walking needed/);
+  const card1 = last1.find(p => p.type === 'tool-call')?.args;
+  assert.ok(card1, JSON.stringify(last1));
+  assert.doesNotMatch(card1.play, /pat|clap|tap knees|walk|march/i, card1.play);
+
+  const turn2 = "I feel like I'm failing her — she's 18 months and not walking yet. Is that my fault?";
+  const before = fetches;
+  const out2 = await collect(model.run({ messages: [
+    msg('user', turn1, 'u1'),
+    msg('assistant', last1[0].text, 'a1', card1),
+    msg('user', turn2, 'u2'),
+  ], abortSignal: new AbortController().signal }));
+  const last2 = out2[out2.length - 1].content;
+  assert.equal(fetches, before, 'developmental turn must stay local, no fetch');
+  assert.equal(last2.find(p => p.type === 'tool-call'), undefined, JSON.stringify(last2));
+  assert.match(last2[0].text, /^You are here, asking.*not failing, and this is not your fault\./);
+  for (const n of ['Not walking yet at 18 months', 'pediatrician', 'developmental screening',
+    'early intervention', 'Part C', 'Child Find'])
+    assert.ok(last2[0].text.includes(n), `turn2 missing ${n}: ${last2[0].text}`);
 });

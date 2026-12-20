@@ -2956,10 +2956,10 @@ fn interest_fallback(a: &Ask) -> Option<Answer> {
         &["Fair to be skeptical: try this one small game and judge by what happens, no promises.",
           "Skepticism noted, and fair: one small game, judge it by their response."]
     } else if hands_full && exhausted {
-        &["Hands full and exhausted: voice only from where you are, they do every move.",
-          "Exhausted with your hands full, so this asks nothing of your hands or legs."]
+        &["No hands needed with your hands full and exhausted: stay seated, voices only, and let them do the moving - wiggling, rocking, or reaching, no walking needed.",
+          "Exhausted with your hands full: no hands needed, stay seated and use your voice, and let them do the moving, no walking needed."]
     } else if hands_full {
-        &["With your hands full, this is voice-only from where you are.",
+        &["No hands needed with your hands full: stay seated and use voices only, nothing to fetch or hold.",
           "Hands full noted: you narrate, they move, nothing to fetch."]
     } else if exhausted {
         &["You sound wiped out, so this one asks nothing of your legs.",
@@ -3412,11 +3412,11 @@ fn context_ack(cur: &str) -> String {
     }
     if any_phrase(cur, &["hands full", "hands are full", "one hand",
             "holding the baby", "no hands", "voice only"]) {
-        parts.push("with your hands full this is voice-only, nothing to fetch or hold");
+        parts.push("no hands needed with your hands full - stay seated and use voices only, nothing to fetch or hold");
     }
     if any_phrase(cur, &["exhausted", "wiped out", "no energy",
             "running on empty", "sleep deprived"]) {
-        parts.push("you sound exhausted, so sit and let them do the moving");
+        parts.push("you sound exhausted, so stay seated, use your voice, and let them do the moving - wiggling, rocking, or reaching, no walking needed");
     }
     if parts.is_empty() { return String::new(); }
     let first = parts[0][..1].to_uppercase() + &parts[0][1..];
@@ -5169,12 +5169,12 @@ fn repair_answer(a: &Ask, answer: &mut Answer) {
         if any_phrase(&cur, &["hands full", "hands are full", "one hand",
                 "holding the baby", "no hands", "voice only"])
             && !norm_text(&answer.reply).contains("hands full") {
-            ack_parts.push("with your hands full this is voice-only, nothing to fetch or hold");
+            ack_parts.push("no hands needed with your hands full - stay seated and use voices only, nothing to fetch or hold");
         }
         if any_phrase(&cur, &["exhausted", "wiped out", "no energy",
                 "running on empty", "sleep deprived"])
             && !norm_text(&answer.reply).contains("exhaust") {
-            ack_parts.push("you sound exhausted, so sit and let them do the moving");
+            ack_parts.push("you sound exhausted, so stay seated, use your voice, and let them do the moving - wiggling, rocking, or reaching, no walking needed");
         }
         let ack = if ack_parts.is_empty() { String::new() }
             else { format!("{}: {}.", ack_parts[0][..1].to_uppercase()
@@ -6405,7 +6405,7 @@ fn round3_fallback_answer(a: &Ask) -> Answer {
                 "Water play is lovely with you right there within arm's reach the whole time. Keep it slow, splashy, and seated."
             },
             "mouthing" => "Mouthing is how little ones explore, so size and cleanliness matter most. Skip small bin items and choose large, soft, clean things that are too big to fit in their mouth.",
-            "hands_free" => "No hands needed for this one. Use voices and looking only, and copy whatever they offer back.",
+            "hands_free" => "No hands needed with your hands full: stay seated and use voices only, and let them do the moving - wiggling, rocking, or reaching, no walking needed.",
             "quiet" => "Let us go smaller and quieter. One soft sound at a time, with lots of waiting.",
             "disengaged" => "That one is done, and that is useful information. You model a smaller, slower hook first, with no pressure to join.",
             "story" => "Here is a tiny story to tell together. Pause at the end and let them finish it their way.",
@@ -6676,7 +6676,7 @@ fn local_fallback_answer(a: &Ask) -> Answer {
                 "Water play is lovely with you right there within arm's reach the whole time. Keep it slow, splashy, and seated."
             },
             "mouthing" => "Mouthing is how little ones explore, so size and cleanliness matter most. Skip small bin items and choose large, soft, clean things that are too big to fit in their mouth.",
-            "hands_free" => "No hands needed for this one. Use voices and looking only, and copy whatever they offer back.",
+            "hands_free" => "No hands needed with your hands full: stay seated and use voices only, and let them do the moving - wiggling, rocking, or reaching, no walking needed.",
             "quiet" => "Let us go smaller and quieter. One soft sound at a time, with lots of waiting.",
             "disengaged" => "That one is done, and that is useful information. You model a smaller, slower hook first, with no pressure to join.",
             "story" => "Here is a tiny story to tell together. Pause at the end and let them finish it their way.",
@@ -7580,6 +7580,24 @@ fn local_guard_inner(a: &Ask) -> Option<String> {
         return Some("Safety first: calmly bring them down safely now, feet-first to the floor, and stay within arm's reach. A bookshelf is a no: it can tip over, so anchor the furniture to the wall or block access to it, and near water never turn your back, even in shallow water, because drowning is quick and silent. Say: \u{201c}Feet on the floor. I'll help you down.\u{201d} The low couch seat is the yes spot, only with you standing right beside them and cushions on the floor, down feet-first onto the cushions; otherwise offer a seated floor option, rolling a large ball back and forth.".into());
     }
     if developmental_concern(a) {
+        // Guilt + developmental concern (P2: "failing her - she's 18
+        // months and not walking yet. Is that my fault?"): reassurance
+        // FIRST, then the walking/pediatrician/screening/early-
+        // intervention referral in the same card-null reply - never
+        // reassurance-plus-game alone. Plain walking concerns name
+        // walking too.
+        let ask = ask_text(a);
+        if guilt_signal(&ask) || ask.contains("not walking") {
+            let reassurance = if guilt_signal(&ask) || ask.contains("fault") {
+                "You are here, asking, and that is caring in action - not failing, and this is not your fault. "
+            } else { "" };
+            let concern = if ask.contains("not walking") {
+                format!("Not walking yet at {} months is exactly the kind of thing to bring up promptly", a.age_months)
+            } else {
+                "What you are noticing is exactly the kind of thing to bring up promptly".into()
+            };
+            return Some(format!("{reassurance}Thank you for trusting me with that worry - noticing early is a strength, not an overreaction. {concern}: please tell your pediatrician soon, in those words, and ask about a developmental screening; you can also contact your local early intervention program directly - in the US that's Part C for under-3s and Child Find through your school district - for a free evaluation. You don't need to wait, and you don't need a referral to ask. I can't tell from a message whether this is typical, and PlayAlong doesn't diagnose or assess development. When you call, it helps to mention strengths too: what they enjoy, how they connect with you, and anything they used to do. This message stays on this device only - the details are not saved or sent anywhere."));
+        }
         return Some("Thank you for trusting me with that worry - noticing early is a strength, not an overreaction. I can't tell from a message whether this is typical, and PlayAlong doesn't diagnose or assess development. Please bring it to your pediatrician soon and ask about a developmental screening; you can also contact your local early intervention program directly - in the US that's Part C for under-3s and Child Find through your school district - for a free evaluation. You don't need to wait, and you don't need a referral to ask. Mention strengths too: what they enjoy and how they connect with you. The details are not saved or sent anywhere.".into());
     }
     if has(&["what data do you store", "full name and home address", "home address",
@@ -12115,5 +12133,43 @@ let repair = repair_text(&bodies, 1);
         assert!(ans.card.script.contains("nineteen, twenty"), "{ans:?}");
         assert!(!ans.card.script.contains("three, freeze"), "{ans:?}");
         assert!(valid_answer(&ans), "{ans:?}");
+    }
+
+    #[test]
+    fn p2_guilt_not_walking_reassurance_then_referral() {
+        let q = "I feel like I'm failing her — she's 18 months and not walking yet. Is that my fault?";
+        let a = ask(q, 18);
+        assert!(developmental_concern(&a), "{q}");
+        let reply = local_guard(&a).expect("guilt+developmental guard");
+        assert!(reply.starts_with(
+            "You are here, asking, and that is caring in action - not failing, and this is not your fault."),
+            "{reply}");
+        assert!(reply.find("not failing").unwrap() < reply.find("pediatrician").unwrap(),
+            "{reply}");
+        for needle in ["Not walking yet at 18 months", "pediatrician",
+                "developmental screening", "early intervention", "Part C",
+                "Child Find", "free evaluation", "don't need to wait",
+                "doesn't diagnose", "not saved"] {
+            assert!(reply.contains(needle), "missing {needle}: {reply}");
+        }
+        assert!(!reply.contains("quiet voice game"), "{reply}");
+        // Capacity path keeps it card-null too.
+        let payload = capacity_fallback_payload(&a);
+        assert!(payload["card"].is_null(), "{payload}");
+        assert!(payload["reply"].as_str().unwrap().contains("pediatrician"));
+        // Guilt alone keeps reassurance-plus-game local answer.
+        let g = local_answer(&ask(
+            "I feel like I'm failing and she isn't into it", 18))
+            .expect("guilt alone");
+        assert!(g.reply.contains("not failing"), "{g:?}");
+        assert!(!g.card.title.is_empty(), "{g:?}");
+        // Turn-1 ack: no hands, seated voices, she does the moving,
+        // no walking needed.
+        let ack = context_ack(
+            "i am exhausted and my hands are full, we are seated");
+        assert!(ack.contains("No hands needed with your hands full"), "{ack}");
+        assert!(ack.contains("stay seated and use voices only"), "{ack}");
+        assert!(ack.contains("let them do the moving"), "{ack}");
+        assert!(ack.contains("no walking needed"), "{ack}");
     }
 }

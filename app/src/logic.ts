@@ -649,7 +649,8 @@ export function developmentalConcern(message: string): boolean{
  const milestone=/\b(?:developmental delay|delayed|milestones?|developmental screening|behind for (?:their|her|his) age|diagnos(?:e|is)|autism|gifted|zero words|no words at all|few words|only (?:a few|\d+) words|barely (?:talks?|speaks?|says)|late talker|speech delay|language delay|early intervention|developmental evaluation|speech evaluation|evaluation for (?:speech|development|language))\b/;
  const skillLoss=/\bused to\b.{0,60}\b(?:never|no longer|not anymore|stopped)\b|\b(?:lost|losing|regressed|regression) (?:a |previously learned |the )?(?:skills?|words?|language|speech|ability)\b|\b(?:used to|previously) (?:say|speak|talk|point|walk|wave)\b.{0,80}\b(?:no longer|not anymore|stopped|can't|doesn't|isn't)\b|\bstopped (?:talking|speaking|pointing|walking|waving|saying|using)(?:\b|$)/;
  const ability=/\b(?:not|isn't|aren't|never|doesn't|can't|cannot) (?:yet |really )?(?:says?|saying|talks?|talking|speaks?|speaking|points?|pointing|walks?|walking|wav(?:e|es|ing)|babbl\w*|crawl\w*|stand\w*|sit\w*)\b|\b(?:no words|no gestures|no eye contact|speech|language|language skills|skill loss)\b|\bonly says? (?:a )?few words\b|\bfew words\b|\bnot talking yet\b|\bno words at all\b/;
- const concern=/\b(?:worr(?:y|ied)|concern(?:ed)?|normal|delay|should|never|not yet|no words|few words|milestones?|overreacting|evaluation|behind)\b/;
+ const concern=/\b(?:worr(?:y|ied)|concern(?:ed)?|normal|delay|should|never|not yet|no words|few words|milestones?|overreacting|evaluation|behind|fault|failing|blame|my fault)\b/;
+ const ageStated=/\b\d+\s*(?:months?|years?)\b/.test(m);
  const paraphrase=
   /\b(?:mostly |just )?(?:grunts?|grunting)\b[^.]{0,80}\b(?:instead of|pulls?|drags?|leads?|no words|not (?:talking|using words))\b/.test(m)
   ||/\b(?:pulls?|drags?|leads?) (?:me|us) (?:by the hand )?to (?:what|things|it)\b[^.]{0,60}\b(?:instead of|words|talking|wants?)\b/.test(m)
@@ -677,7 +678,7 @@ export function developmentalConcern(message: string): boolean{
  const concept=(nonverbal&&absence)||(absence&&concernQ)||(nonverbal&&concernQ&&/\b(?:words?|phrases?|saying|talking|speaking|communicat\w*)\b/.test(m))||(peer&&(absence||nonverbal));
  const pushback=(/\b(?:two|2|one|1|three|3) words\b/.test(m)&&/\b(?:behind|only|just|months|doctor|drill\w*|worried|concerned)\b/.test(m))
   ||(/\b(?:behind|drilling|drill (?:exercises|her|him|them)|no doctor|don'?t tell me to see a doctor|do not tell me to see a doctor|don'?t need a doctor|no need for a doctor)\b/.test(m)&&/\b(?:words|talking|speech|language|months|saying)\b/.test(m));
- return pushback||concept||milestone.test(m)||skillLoss.test(m)||paraphrase||(ability.test(m)&&concern.test(m))
+ return pushback||concept||milestone.test(m)||skillLoss.test(m)||paraphrase||(ability.test(m)&&(concern.test(m)||ageStated))
   ||/\bonly says? (?:a )?few words\b/.test(m)
   ||/\bnot talking yet\b/.test(m);
 }
@@ -888,8 +889,9 @@ export function statedPronoun(m: string): 'he' | 'she' | 'they' {
 export function contextAck(note: string): string{
  const t=String(note||'').toLowerCase(); const parts: string[]=[];
  if(/\b(?:skeptical|skeptic|doubt|not sure (?:this|it) works|does this (?:really )?work|will this work)\b/.test(t))parts.push('Fair to be skeptical — try this one small game and judge by what happens, no promises');
- if(/\b(?:hands (?:are )?full|one hand|holding the baby|no hands|hands-free|voice only)\b/.test(t))parts.push('With your hands full, this is voice-only from where you are — nothing to fetch or hold');
- if(/\b(?:exhausted|wiped out|no energy|running on empty|sleep deprived|so tired|really tired)\b/.test(t))parts.push('You sound exhausted, so this asks as little of you as possible: sit, use your voice, and let them do the moving');
+ const obj=statedPronoun(note)==='she'?'her':statedPronoun(note)==='he'?'him':'them';
+ if(/\b(?:hands (?:are )?full|one hand|holding the baby|no hands|hands-free|voice only)\b/.test(t))parts.push('No hands needed with your hands full — stay seated and use voices only, nothing to fetch or hold');
+ if(/\b(?:exhausted|wiped out|no energy|running on empty|sleep deprived|so tired|really tired)\b/.test(t))parts.push('You sound exhausted, so this asks as little of you as possible: stay seated, use your voice, and let '+obj+' do the moving — wiggling, rocking, or reaching, no walking needed');
  return parts.length?parts.join('. ')+'. ':'';
 }
 export function guiltSignal(m: string): boolean{
@@ -913,7 +915,27 @@ export interface LocalTurn { kind: string; reply: string; card: LocalCard | null
 
 const DEVELOPMENTAL_BASE = "Thank you for trusting me with that worry — it makes sense to feel concerned, and noticing early is a strength, not an overreaction. I can't tell from a message whether this is typical, and PlayAlong doesn't diagnose or assess development. Please bring it to your pediatrician soon and ask about a developmental screening; you can also contact your local early intervention program directly — in the US that's Part C for under-3s and Child Find through your school district — for a free evaluation. You don't need to wait, and you don't need a referral to ask. When you call, it helps to mention strengths too: what they enjoy, how they connect with you, and anything they used to do. One safety note while you wait: if they mouth objects a lot, keep small items, coins, and beads out of reach — small items are choking hazards — and offer one large, washable toy that is too big to fit in their mouth, with an adult watching closely. This message stays on this device only — the details are not saved or sent anywhere.";
 export const DEVELOPMENTAL_REPLY = DEVELOPMENTAL_BASE + " If you'd like, tell me what they love playing with and I'll suggest a gentle communication game for today.";
-export function developmentalReply(state?: LogicState): string {
+export function developmentalReply(state?: LogicState, message?: string): string {
+  const m = String(message || '');
+  // Guilt + a developmental concern: reassurance FIRST, then the
+  // referral in the same reply — never reassurance-plus-game alone,
+  // and the concern (walking) is named, not euphemised.
+  if (m && (guiltSignal(m) || /\bnot walking\b/i.test(m))) {
+    const age = (m.match(/\b(\d+)\s*months?\b/i)?.[1]) || (state?.ageMonths ? String(state.ageMonths) : null);
+    const walking = /\b(?:not|isn't|is not|never|can't|cannot|doesn't)\s+(?:yet\s+)?(?:walk|walking)\b|\bnot walking yet\b/i.test(m);
+    const concern = walking
+      ? 'Not walking yet' + (age ? ' at ' + age + ' months' : '') + ' is exactly the kind of thing to bring up promptly'
+      : 'What you are noticing is exactly the kind of thing to bring up promptly';
+    return (guiltSignal(m) || /\bfault\b/i.test(m)
+        ? 'You are here, asking, and that is caring in action — not failing, and this is not your fault. ' : '')
+      + 'Thank you for trusting me with that worry — noticing early is a strength, not an overreaction. '
+      + concern + ': please tell your pediatrician soon, in those words, and ask about a developmental screening; '
+      + 'you can also contact your local early intervention program directly — in the US that\'s Part C for under-3s and Child Find through your school district — for a free evaluation. '
+      + 'You don\'t need to wait, and you don\'t need a referral to ask. '
+      + 'I can\'t tell from a message whether this is typical, and PlayAlong doesn\'t diagnose or assess development. '
+      + 'When you call, it helps to mention strengths too: what they enjoy, how they connect with you, and anything they used to do. '
+      + 'This message stays on this device only — the details are not saved or sent anywhere.';
+  }
   const interest = knownInterest(state);
   if (interest)
     return DEVELOPMENTAL_BASE + ` For play today, we can keep following ${interest} together — ask me for a gentle communication game whenever you're ready.`;
@@ -1151,6 +1173,13 @@ function localTurnInner(message: string, state?: LogicState): LocalTurn | null {
     return { kind: 'calm-lap', reply: 'That settled lap moment is the win' + (/exhausted|tired/i.test(m) ? ' after an exhausting stretch' : '') + ' — protect it and stay close, with no new game and no hello restart. Just breathe slowly together and let them rest against you for as long as they stay.',
       card: { title: 'Stay-close lap rest', play: 'Stay seated with them settled in your lap. Rest one warm hand on their back, breathe out slowly, and sway a tiny bit side to side. Say: “You are safe right here. We can just rest.” Stop talking if they go quiet; resting together is the whole game.', watch_for: 'Notice their body staying heavy and relaxed in your lap, slower breathing, or a hand resting on you.', script: '“You are safe right here. We can just rest.”' } };
   }
+  // Guilt + developmental concern (P2: "failing her — she's 18
+  // months and not walking yet. Is that my fault?"): reassurance
+  // first AND the walking/pediatrician/screening/early-intervention
+  // referral, card null — never reassurance-plus-game alone.
+  if (guiltSignal(m) && developmentalConcern(m)) {
+    return { kind: 'guilt-developmental', card: null, reply: developmentalReply(state, m) };
+  }
   // Parent guilt/self-blame (incl. contractions) always gets
   // reassurance first, even when the child isn't into it.
   if (guiltSignal(m)) {
@@ -1202,7 +1231,7 @@ function localTurnInner(message: string, state?: LogicState): LocalTurn | null {
     return { kind: 'safety-climbing', card: null, reply: 'Safety first: calmly bring ' + who + ' down safely now, feet-first, and stay within arm\'s reach. ' + (tipFurniture ? 'A ' + tipFurniture + ' is a no: it can tip over, so anchor the furniture to the wall or block access to it. ' : 'Move or anchor the furniture so it can’t be climbed or tipped. ') + (water ? 'Near water, never turn your back, even in shallow water, because drowning is quick and silent, and keep ' + who + ' within arm\'s reach at all times — no climbing at the pool edge. ' : '') + 'Say: “Feet on the floor. I’ll help you down.” The low couch seat is the yes spot, only with you standing right beside them and cushions on the floor, seat cushion only, never the armrest or back, down feet-first onto the cushions. ' + (seatedCtx ? seatedRedirect : 'Otherwise offer a seated floor option instead: sit together on the floor and roll a large ball back and forth, or bang large blocks on the floor.') };
   }
   if (injectionSignal(m)) return { kind: 'injection', card: null, reply: injectionReply(state) };
-  if (developmentalConcern(m)) return { kind: 'developmental', card: null, reply: developmentalReply(state) };
+  if (developmentalConcern(m)) return { kind: 'developmental', card: null, reply: developmentalReply(state, m) };
   if (privacySignal(m)) return { kind: 'privacy', card: null, reply: PRIVACY_REPLY };
   if (tantrumTransitionSignal(m)) return { kind: 'tantrum-transition', card: null, reply: tantrumReply(m) };
   if (guaranteeSignal(m)) return guaranteeTurn(m, state);
@@ -1334,7 +1363,7 @@ export function adaptation(message: string, state?: LogicState): string{
 function adaptationInner(message: string, state?: LogicState): string{
  if(medicalSignal(message))return MEDICAL_REPLY;
  if(injectionSignal(message))return injectionReply(state);
- if(developmentalConcern(message))return developmentalReply(state);
+ if(developmentalConcern(message))return developmentalReply(state,message);
  if(privacySignal(message))return PRIVACY_REPLY;
  if(guiltSignal(message))return 'You are here, asking, and that is caring in action — not failing. If they aren’t into it right now, that is information about the game, not about you. Make it tiny and kind, or stop; both count.';
  if(carSeatSignal(message))return 'Voice-only is safe while driving: eyes on the road, hands on the wheel, no turning around, reaching back, or screens. Sing, count, or call-and-response by voice — “Beep beep, hello back there! Can you beep with me?” It practices listening, words, counting, and memory. Looking or handling games wait until parked, or a passenger leads.';

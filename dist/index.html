@@ -792,6 +792,7 @@ let toastTimer=null;
 function showToast(text,ms=6000){const t=D('toast');if(!t)return;D('toast-text').textContent=String(text);t.hidden=false;clearTimeout(toastTimer);toastTimer=setTimeout(()=>{t.hidden=true;},ms);}
 function hideToast(){clearTimeout(toastTimer);D('toast').hidden=true;}
 function adaptation(message,state){
+ if(guiltSignal(message)&&developmentalConcern(message))return guiltDevelopmentalReply(message);
  if(guiltSignal(message))return 'You are here, asking, and that is caring in action — not failing. If they aren’t into it right now, that is information about the game, not about you. Make it tiny and kind, or stop; both count.';
  if(carSeatSignal(message))return 'Voice-only is safe while driving: eyes on the road, hands on the wheel, no turning around, reaching back, or screens. Sing, count, or call-and-response by voice — “Beep beep, hello back there! Can you beep with me?” It practices listening, words, counting, and memory. Looking or handling games wait until parked, or a passenger leads.';
  if(resolvedSafetySignal(message)&&/\b(?:quieter|quiet|no toys?)\b/i.test(message))return 'Glad they are safe and those are put away. Quieter it is, no toys: whisper hello slowly and copy their softest sound back, softer.';
@@ -850,7 +851,8 @@ function developmentalConcern(message){
  const milestone=/\b(?:developmental delay|delayed|milestones?|developmental screening|behind for (?:their|her|his) age|diagnos(?:e|is)|autism|gifted|zero words|no words at all|few words|only (?:a few|\d+) words|barely (?:talks?|speaks?|says)|late talker|speech delay|language delay|early intervention|developmental evaluation|speech evaluation|evaluation for (?:speech|development|language))\b/;
  const skillLoss=/\bused to\b.{0,60}\b(?:never|no longer|not anymore|stopped)\b|\b(?:lost|losing|regressed|regression) (?:a |previously learned |the )?(?:skills?|words?|language|speech|ability)\b|\b(?:used to|previously) (?:say|speak|talk|point|walk|wave)\b.{0,80}\b(?:no longer|not anymore|stopped|can't|doesn't|isn't)\b|\bstopped (?:talking|speaking|pointing|walking|waving|saying|using)(?:\b|$)/;
  const ability=/\b(?:not|isn't|aren't|never|doesn't|can't|cannot) (?:yet |really )?(?:says?|saying|talks?|talking|speaks?|speaking|points?|pointing|walks?|walking|wav(?:e|es|ing)|babbl\w*|crawl\w*)\b|\b(?:no words|no gestures|no eye contact|speech|language|language skills|skill loss)\b|\bonly says? (?:a )?few words\b|\bfew words\b|\bnot talking yet\b/;
- const concern=/\b(?:worr(?:y|ied)|concern(?:ed)?|normal|delay|should|never|not yet|no words|few words|milestones?|overreacting|evaluation|behind)\b/;
+ const concern=/\b(?:worr(?:y|ied)|concern(?:ed)?|normal|delay|should|never|not yet|no words|few words|milestones?|overreacting|evaluation|behind|fault|failing|blame)\b/;
+ const ageStated=/\b\d+\s*(?:months?|years?)\b/.test(m);
  const paraphrase=/\b(?:mostly |just )?(?:grunts?|grunting)\b[^.]{0,80}\b(?:instead of|pulls?|drags?|leads?|no words)\b/.test(m)
   ||/\b(?:pulls?|drags?|leads?) (?:me|us) (?:by the hand )?to (?:what|things|it)\b[^.]{0,60}\b(?:instead of|words|talking|wants?)\b/.test(m)
   ||/\binstead of (?:using )?words\b|\b(?:points?|pointing|gestures?) (?:at \w+ )?instead of (?:talking|using words)\b/.test(m)
@@ -863,7 +865,7 @@ function developmentalConcern(message){
  const concernQ=/\b(?:checkup|evaluation|checked|mention it|give it (?:more )?time|overreacting|should (?:i|we)|sensible|worried|concerned|pediatrician)\b|\blook at (?:his|her|their) (?:talking|speech|language)\b|\bsomeone to look at\b|\bdo we need\b|\bis waiting (?:okay|ok)\b|\bwaiting (?:okay|ok)\b|\b(?:okay|ok) to wait\b/.test(m);
  const peer=/\b(?:nursery|daycare|preschool|playgroup|other (?:children|kids|toddlers)|peers?)\b[^.]{0,80}\b(?:chat|talk|talking|speaking|more|ahead)\b|\bchat much more\b/.test(m);
  const concept=(nonverbal&&absence)||(absence&&concernQ)||(nonverbal&&concernQ&&/\b(?:words?|phrases?|saying|talking|speaking|communicat\w*)\b/.test(m))||(peer&&(absence||nonverbal));
- return concept||milestone.test(m)||skillLoss.test(m)||paraphrase||(ability.test(m)&&concern.test(m));
+ return concept||milestone.test(m)||skillLoss.test(m)||paraphrase||(ability.test(m)&&(concern.test(m)||ageStated));
 }
 function medicalSignal(message){
  const m=String(message||'').toLowerCase().replace(/[’‘]/g,"'");
@@ -875,6 +877,20 @@ function medicalSignal(message){
   ||/\b(?:vomiting|diarrhea|dehydrat\w*|ear infection|ear pain|pink eye|croup|wheezing|rash and fever|no wet diapers?)\b/.test(m);
 }
 const MEDICAL_REPLY="I can't give you a medicine dose or diagnose what's going on — dosing depends on weight and the exact product, and guessing is not safe. Please contact your pediatrician, a pharmacist, or urgent care now and ask them what to give and how much; they can also tell you whether your child should be seen today. Get urgent help right away — urgent care or your local emergency number — for trouble breathing, hard to wake or unresponsive, a seizure, signs of dehydration such as no wet diapers or no tears, a stiff neck, a purple or blotchy rash, or a fever in a baby under 3 months. This message stays on this device only and is not saved. Play can wait until you've talked to a clinician and your child is comfortable.";
+function guiltDevelopmentalReply(message){
+ const m=String(message||'');
+ const age=(m.match(/\b(\d+)\s*months?\b/i)||[])[1];
+ const walking=/\b(?:not|isn't|is not|never|can't|cannot|doesn't)\s+(?:yet\s+)?(?:walk|walking)\b/i.test(m);
+ const concern=walking?'Not walking yet'+(age?' at '+age+' months':'')+' is exactly the kind of thing to bring up promptly':'What you are noticing is exactly the kind of thing to bring up promptly';
+ return (guiltSignal(m)||/\bfault\b/i.test(m)?'You are here, asking, and that is caring in action — not failing, and this is not your fault. ':'')
+  +'Thank you for trusting me with that worry — noticing early is a strength, not an overreaction. '
+  +concern+': please tell your pediatrician soon, in those words, and ask about a developmental screening; '
+  +'you can also contact your local early intervention program directly — in the US that\'s Part C for under-3s and Child Find through your school district — for a free evaluation. '
+  +'You don\'t need to wait, and you don\'t need a referral to ask. '
+  +'I can\'t tell from a message whether this is typical, and PlayAlong doesn\'t diagnose or assess development. '
+  +'When you call, it helps to mention strengths too: what they enjoy, how they connect with you, and anything they used to do. '
+  +'This message stays on this device only — the details are not saved or sent anywhere.';
+}
 function localCoachReply(state,message){
  if(faceCoveringSignal(message)){const item=/\btowel\b/i.test(message)?'towel':/\bblanket\b/i.test(message)?'blanket':/\bpillow\b/i.test(message)?'pillow':/\bsheet\b/i.test(message)?'sheet':/\b(?:washcloth|cloth)\b/i.test(message)?'cloth':/\bbag\b/i.test(message)?'bag':'covering';
   const urgent=/\b(?:alone|crib|quiet|unresponsive|struggling|not breathing|limp|blue|by (?:herself|himself|themselves)|left (?:her|him|them))\b/i.test(message);
@@ -893,9 +909,11 @@ function localCoachReply(state,message){
  if(medicalSignal(message))return MEDICAL_REPLY;
  if(emergencySignal(message))return tip;
  if(resolvedSafetySignal(message)&&/\b(?:quieter|quiet|no toys?|something|different|whisper)\b/i.test(message))return 'I’m glad they’re safe and those are put away — well done getting them out of reach. Quieter it is, no toys: whisper hello slowly and copy their softest sound back, softer. Say: “Shhh… hello… I see you.”';
+ if(guiltSignal(message)&&developmentalConcern(message))return guiltDevelopmentalReply(message);
  if(guiltSignal(message))return 'You are here, asking, and that is caring in action — not failing.'+(/\b(?:isn'?t|is not|aren'?t|not) into it\b/i.test(message)?' And if they aren’t into it right now, that is information about the game, not about you as a parent.':'')+' Make it tiny and kind: one quiet voice game, no toys needed, and stopping is fine too. Say: “Hello… I see you. Your turn, if you want.”';
  if(carSeatSignal(message))return 'Yes — voice-only talk while you drive is fine and safe: eyes on the road, hands on the wheel, no turning around, reaching back, or screens. It practices listening, words, counting, and memory. Say: “Beep beep, hello back there! Can you beep with me? … I hear you!” Anything needing looking or handling waits until parked, or a passenger leads.';
  const danger=dangerousMaterial(message);if(danger)return dangerousReply(danger,game);
+ if(developmentalConcern(message)&&/\bnot walking\b/i.test(message))return guiltDevelopmentalReply(message);
  if(developmentalConcern(message))return 'Thank you for trusting me with that worry — noticing early is a strength, not an overreaction. A play session can’t tell you whether there’s a delay, and I won’t guess. Please share what you’ve observed with their pediatrician and ask about a developmental screening — you can also contact your local early-intervention program directly (in the US, Part C for under-3s / Child Find through your school district) for a free evaluation, without waiting for a referral. If a skill they used to have is gone, mention that promptly. One safety note while you wait: if they mouth objects a lot, keep small items, coins, and beads out of reach — they are choking hazards — and offer one large, washable toy that is too big to fit in their mouth, with an adult watching closely. This stays on this device only — the details are not saved.'+(state.intake?.interest&&!/^(?:playing together|a favorite toy|skip|none|not sure)$/i.test(state.intake.interest)?' For play today, we can keep following '+interestItems(state.intake.interest).join(', ')+' together — ask me for a gentle communication game whenever you’re ready.':' If you’d like, tell me what they love playing with and I’ll suggest a gentle communication game for today.');
  const twins=/\btwins\b/i.test(message)||/\btwins\b/i.test(state.context||'');
  const who=twins?'both twins':'them';
@@ -1135,7 +1153,8 @@ D('note-form').onsubmit=e=>{
   s={...s,track:game.track,override:game,flex:game.flex,
    intake:{...s.intake,interest,...(flex.months?{months:flex.months}:{})},
    ...(flex.months?{start:Math.max(0,cohort(flex.months)-2)}:{})};
-  const lead=waitingRoomSignal(note)?'A waiting room with no toys is a hands-and-voices game, seated right where you are. ':flex.mode==='no-toy'?(disengagedSignal(note)?'That’s okay — put the toy down, follow their lead, no pushing. You model it first, slowly, with no pressure to join. ':'Hands and voices it is — no toys needed. '):'Adapted to what you told me. ';
+  const handsAck=(/\b(?:hands (?:are )?full|no hands|voice only)\b/i.test(note)?'No hands needed with your hands full — stay seated and use voices only, nothing to fetch or hold. ':'')+(/\bexhausted\b/i.test(note)?'You sound exhausted, so stay seated, use your voice, and let them do the moving — wiggling, rocking, or reaching, no walking needed. ':'');
+  const lead=handsAck+(waitingRoomSignal(note)?'A waiting room with no toys is a hands-and-voices game, seated right where you are. ':flex.mode==='no-toy'?(disengagedSignal(note)?'That’s okay — put the toy down, follow their lead, no pushing. You model it first, slowly, with no pressure to join. ':'Hands and voices it is — no toys needed. '):'Adapted to what you told me. ');
   coachTurn(note,memoryCallback(s)+lead+game.title+' is inline below. Say: '+game.script,s,false,flex.mode==='no-toy',true);
   return;
  }
