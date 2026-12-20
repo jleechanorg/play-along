@@ -801,7 +801,7 @@ function adaptation(message,state){
  }
  if(tantrumTransitionSignal(message))return tantrumReply(message);
  if(siblingFightSignal(message)||throwingStopSignal(message)||storyRequestSignal(message)||/\brestaurant\b/i.test(message))return '';
- if(emergencySignal(message))return 'This sounds urgent — stop play and get help now: call your local emergency number or Poison Control, and follow their instructions. Do not wait on a play coach.';
+ if(emergencySignal(message))return 'This sounds urgent — stop play and get help now: call your local emergency number or Poison Control, and follow Poison Control\'s instructions. Do not wait on a play coach.';
  if(dangerousThing(message)&&/\b(?:only have|we have|play with|using|handy|props?)\b/i.test(message))return 'Those are not safe play materials for a toddler. Put them away and use a large soft cloth, pillow, or ball instead, with an adult right there.';
  const m=String(message);
  const dryHardAdapt=dryHardHazard(m);if(dryHardAdapt)return dryHardReply(dryHardAdapt.item,dryHardAdapt.mouth);

@@ -225,7 +225,9 @@ test('P2 meltdown/bedtime local, short context scripts, grape object-aware', asy
   assert.match(melt.reply, /You feel mad\. I am here\./);
   assert.match(melt.reply, /Stay close, keep them safe/);
   const bed = lt('Bedtime transition, she won\'t settle, melting down before sleep');
-  assert.equal(bed.kind, 'bedtime');
+  assert.equal(bed.kind, 'bedtime-meltdown');
+  assert.match(bed.card.title, /Wait first/);
+  assert.match(bed.card.play, /^First wait/);
   assert.doesNotMatch(bed.reply + bed.card.play, /park|car seat|slides/i);
   assert.match(ad('bedtime transition, won\'t settle'), /whisper goodnight to toes/i);
   const grape = lt('she put a whole grape in her mouth and is coughing');

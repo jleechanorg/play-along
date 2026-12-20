@@ -6,7 +6,7 @@ import { coherentAnswer, dedupeAnswer } from '../src/assistantAdapter.ts';
 const state = (extra = {}) => ({ start: 2, intake: { interest: 'dinosaurs' }, ageMonths: 36, ...extra });
 
 test('final retest: stale quieter clears on roaring re-engage', () => {
-  assert.equal(mergeConstraints('quieter', 'he is roaring, the dinosaur ate the tower'), undefined);
+  assert.doesNotMatch(mergeConstraints('quieter', 'he is roaring, the dinosaur ate the tower') || '', /quieter/);
   assert.match(mergeConstraints('quieter', 'still quieter please'), /quieter/);
 });
 

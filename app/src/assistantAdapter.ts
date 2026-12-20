@@ -113,6 +113,8 @@ function cleanMenuDemand(play: string): string {
  * broken fragments ("Whisper one soft sound —."). */
 export function cleanCardText(text: string): string {
   let out = String(text || '');
+  out = out.replace(/\bfollow (?:her|his|their) instructions\b/gi,
+    /poison control/i.test(out) ? "follow Poison Control's instructions" : "follow the dispatcher's instructions");
   out = out.replace(/\bSame (?:mission |\w+ )?game as last time(?: \([^)]*\))?[,]?/gi, 'Play it again together,')
     .replace(/\badd (?:one |exactly one )?(?:two-step|two step) demand\b[^.]*\./gi, 'stretch it once: first clap once together, then freeze.')
     .replace(/\badd exactly one step: a two-step instruction they say back[^.]*\./gi, 'Stretch it once: first clap once together, then freeze — and let them pick the next move.')
@@ -289,9 +291,10 @@ export function coherentAnswer(answer: Answer, interest?: string, opts?: DedupeO
       : `Keeping it quiet: ${card.title} is below — ${firstSentence(card.play)}.`), card };
   }
   const ack = contextAck(opts?.note ?? '');
-  if (ack && !/skeptical|hands full|exhausted/i.test(answer.reply))
+  if (ack && !/skeptic|hands full|exhaust/i.test(answer.reply))
     answer = { ...answer, reply: ack + answer.reply };
-  const pronoun = statedPronoun(opts?.note ?? '');
+  let pronoun = statedPronoun(opts?.note ?? '');
+  if (pronoun === 'they') { const cm = /pronoun: (he|she)/.exec(opts?.constraints ?? ''); if (cm) pronoun = cm[1] as 'he' | 'she'; }
   if (pronoun !== 'they' && !/\btwins\b/i.test(opts?.note ?? '')) {
     answer = { ...answer, reply: mirrorPronouns(answer.reply, pronoun) };
     card = { ...card, title: mirrorPronouns(card.title, pronoun), play: mirrorPronouns(card.play, pronoun), script: mirrorPronouns(card.script, pronoun), watch_for: mirrorPronouns(card.watch_for, pronoun) };
