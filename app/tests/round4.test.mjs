@@ -17,7 +17,7 @@ test('round4 twins fight varied simultaneous, refusal not forced, wind-down calm
   assert.match(refusal.card.play, /at the same time/i);
   const wind = localTurn('Twins fighting over the blanket, we need to wind down', st());
   assert.match(wind.card.title, /Calm blanket ending/);
-  assert.match(wind.card.play, /each with their own blanket or their own spot/);
+  assert.match(wind.card.play, /one blanket across both laps|own edge/); assert.doesNotMatch(wind.card.play, /each with their own blanket/);
   assert.doesNotMatch(wind.card.play, /swap jobs|take turns|taking turns/i);
   assert.notEqual(fight.card.title, refusal.card.title);
   assert.notEqual(fight.card.title, wind.card.title);

@@ -250,17 +250,17 @@ test('adapter: duplicate card swap is never silent, reply rewritten coherently (
     messages));
   const sLast = streamed[streamed.length - 1].content;
   assert.notEqual(sLast[1].args.title, 'Quiet Dino Nest Game', 'card swapped');
-  assert.match(sLast[0].text, /switch it up/, 'swap announced, never silent');
+  assert.match(sLast[0].text, /fresh one/, 'swap announced coherently, never silent, no meta line'); assert.doesNotMatch(sLast[0].text, /switch it up|same game again/);
   assert.ok(sLast[0].text.includes(sLast[1].args.title), 'reply names replacement card');
   const json = await collect(runModel(async (url) => url.endsWith('/stream')
     ? new Response('no', { status: 404 })
     : new Response(JSON.stringify({ reply: ANSWER.reply, card: { title: 'Quiet Dino Nest Game', play: 'p', watch_for: 'w', script: '“Go!”' } }), { status: 200 }),
     messages));
-  assert.match(json[json.length - 1].content[0].text, /^Let's switch it up/);
+  assert.match(json[json.length - 1].content[0].text, /fresh one/);
   // dedupeAnswer unit: silent opt is ignored, reply always rewritten
   const d = dedupeAnswer({ reply: 'Again!', card: { title: 'Quiet Dino Nest Game', play: 'p', watch_for: 'w', script: '“Go!”' } },
     ['Quiet Dino Nest'], 'dinosaurs', { silent: true });
-  assert.match(d.reply, /switch it up/); assert.ok(d.reply.includes(d.card.title)); assert.notEqual(d.card.title, 'Quiet Dino Nest Game');
+  assert.match(d.reply, /fresh one/); assert.doesNotMatch(d.reply, /switch it up|same game again/); assert.ok(d.reply.includes(d.card.title)); assert.notEqual(d.card.title, 'Quiet Dino Nest Game');
 });
 test('adapter: local-only safety turn never fetches (streaming included)', async () => {
   let fetched = false;

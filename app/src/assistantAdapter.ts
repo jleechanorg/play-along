@@ -130,6 +130,8 @@ export function cleanCardText(text: string): string {
 
 export interface DedupeOpts {
   silent?: boolean; ageMonths?: number; constraints?: string;
+  /** Previous card titles: coherence swaps must avoid these too. */
+  prevTitles?: readonly string[];
   outcome?: 'alone' | 'help' | 'notyet'; note?: string;
   /** Local on-device answer: its reply text is authoritative and is
    * never overwritten by a card swap (round-3 dedupe P0). */
@@ -146,6 +148,7 @@ export function keepsMechanic(opts?: DedupeOpts): boolean {
   if (opts?.note && (explicitMechanicMaterialSignal(opts.note) || guaranteeSignal(opts.note))) return true;
   const note = String(opts?.note ?? '').toLowerCase();
   if (/\b(?:different|another|new) game\b|something different/.test(note)) return false;
+  if (/\b(?:roar\w*|loud\w*|crash\w*|big energy|ate the)\b/.test(note)) return false;
   return (/\bagain\b/.test(note) && /\bstory\b/.test(note))
     || /^again\b/.test(note.trim())
     // Quieter: same game, whispered — not a subject change.
@@ -158,7 +161,8 @@ export function keepsMechanic(opts?: DedupeOpts): boolean {
 function replacementCard(prevTitles: readonly string[], clashTitle: string,
   interest: string | undefined, opts?: DedupeOpts) {
   const hay = `${opts?.constraints ?? ''} ${opts?.note ?? ''}`.toLowerCase();
-  const quiet = /\b(?:quieter|quiet|calm|hushed|whisper|baby (?:is )?sleeping|napping)\b/.test(hay);
+  const loud = /\b(?:roar\w*|loud\w*|crash\w*|stomp\w*|big energy|ate the)\b/.test(String(opts?.note ?? '').toLowerCase());
+  const quiet = !loud && /\b(?:quieter|quiet|calm|hushed|whisper|baby (?:is )?sleeping|napping)\b/.test(hay);
   const noMaterials = /\b(?:no materials|no toys?|waiting room|hands and voices)\b/.test(hay);
   const clash = (title: string) => prevTitles.some(t => similarTitle(t, title) || sameMechanic(t, title));
   for (let cycle = 0; cycle <= 11; cycle++) {
@@ -190,7 +194,7 @@ export function dedupeAnswer(answer: Answer, prevTitles: readonly string[], inte
   if (opts?.outcome === 'help') return answer;
   if (opts?.note && (localTurnSignal(opts.note) || disengagedSignal(opts.note))) return answer;
   if (keepsMechanic(opts)) {
-    const coherent = coherentAnswer(answer, interest, opts);
+    const coherent = coherentAnswer(answer, interest, { ...opts, prevTitles });
     return { reply: cleanReply(coherent.reply), card: coherent.card };
   }
   const card = answer.card;
@@ -200,20 +204,22 @@ export function dedupeAnswer(answer: Answer, prevTitles: readonly string[], inte
   // freeze+cushions ask is never swapped to generic whisper hello.
   const clash = (title: string) => prevTitles.some(t => similarTitle(t, title) || sameMechanic(t, title));
   if (!clash(card.title)) {
-    const coherent = coherentAnswer(answer, interest, opts);
+    const coherent = coherentAnswer(answer, interest, { ...opts, prevTitles });
     return { reply: cleanReply(coherent.reply), card: coherent.card };
   }
   const replacement = replacementCard(prevTitles, card.title, interest, opts);
   if (!replacement) {
-    const coherent = coherentAnswer(answer, interest, opts);
+    const coherent = coherentAnswer(answer, interest, { ...opts, prevTitles });
     return { reply: cleanReply(coherent.reply), card: coherent.card };
   }
-  const quiet = /\b(?:quieter|quiet|calm|hushed|whisper|baby (?:is )?sleeping|napping)\b/i
+  const quiet = !/\b(?:roar\w*|loud\w*|crash\w*|big energy|ate the)\b/i.test(opts?.note ?? '')
+    && /\b(?:quieter|quiet|calm|hushed|whisper|baby (?:is )?sleeping|napping)\b/i
     .test(`${opts?.constraints ?? ''} ${opts?.note ?? ''}`);
   return {
+    // No meta dedupe line: acknowledge the moment, describe the card.
     reply: cleanReply(quiet
-      ? `Let's switch it up so it's not the same game again, and keep it whispered: ${replacement.title} is below — ${firstSentence(replacement.play)}.`
-      : `Let's switch it up so it's not the same game again: ${replacement.title} is below — ${firstSentence(replacement.play)}.`),
+      ? `Keeping it whispered: ${replacement.title} is below — ${firstSentence(replacement.play)}.`
+      : `Here is a fresh one to start right now: ${replacement.title} is below — ${firstSentence(replacement.play)}.`),
     card: replacement,
   };
 }
@@ -231,7 +237,7 @@ export function coherentAnswer(answer: Answer, interest?: string, opts?: DedupeO
     script: cleanCardText(fixPronounGrammar(inputCard.script)),
     watch_for: cleanCardText(repairTruncatedPlay(inputCard.watch_for)) };
   if (!card.play || card.play.length < 12 || playIsTruncated(card.play)) {
-    const replacement = replacementCard([], card.title, interest, opts);
+    const replacement = replacementCard(opts?.prevTitles ?? [], card.title, interest, opts);
     if (replacement) return {
       reply: cleanReply(`Try ${replacement.title} below — ${firstSentence(replacement.play)}.`),
       card: { ...replacement, play: repairTruncatedPlay(replacement.play) },
@@ -239,7 +245,8 @@ export function coherentAnswer(answer: Answer, interest?: string, opts?: DedupeO
     card = { ...card, play: 'Play it together side by side, both at the same time, and copy what they offer.' };
   }
   const hay = `${opts?.constraints ?? ''} ${opts?.note ?? ''}`.toLowerCase();
-  const quiet = /\b(?:quieter|quiet|calm|hushed|whisper|baby (?:is )?sleeping|napping)\b/.test(hay);
+  const loud = /\b(?:roar\w*|loud\w*|crash\w*|stomp\w*|big energy|ate the)\b/.test(String(opts?.note ?? '').toLowerCase());
+  const quiet = !loud && /\b(?:quieter|quiet|calm|hushed|whisper|baby (?:is )?sleeping|napping)\b/.test(hay);
   const cardText = `${card.title} ${card.play} ${card.script}`.toLowerCase();
   if (quiet && !/whisper|quiet|soft|hushed|shhh/.test(cardText)) {
     if (keepsMechanic(opts)) {
@@ -258,7 +265,7 @@ export function coherentAnswer(answer: Answer, interest?: string, opts?: DedupeO
         ? answer.reply
         : `Keeping it quiet: ${card.title} is below — ${firstSentence(card.play)}.`), card };
     }
-    const replacement = replacementCard([], card.title, interest, opts);
+    const replacement = replacementCard(opts?.prevTitles ?? [], card.title, interest, opts);
     if (replacement) return {
       reply: cleanReply(`Keeping it quiet: ${replacement.title} is below — ${firstSentence(replacement.play)}.`),
       card: replacement,

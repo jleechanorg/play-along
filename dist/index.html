@@ -336,8 +336,8 @@ function noToySignal(note){return disengagedSignal(note)||noMaterialsSignal(note
 function parseFlex(note){
  const t=String(note||''),low=t.toLowerCase(),flex={};
  const mins=low.match(/\b(\d{1,2})\s*(?:min|minute)/);const wordMins={two:2,three:3,four:4,five:5,ten:10,fifteen:15,twenty:20,thirty:30};const spelled=low.match(/\b(two|three|four|five|ten|fifteen|twenty|thirty)\s*(?:min|minute)/);if(mins&&!/\b(?:leave|leaving|in \d+ minutes we|minutes to leave)\b/.test(low))flex.minutes=Math.min(30,Math.max(1,Number(mins[1])));else if(spelled)flex.minutes=wordMins[spelled[1]];
- if(/\b(?:tired|sleepy|nap|napping|calm|calmer|quiet|quieter|hushed|wind down|overstimulated)\b/.test(low))flex.energy='calm';
- else if(/\b(?:wired|hyper|bouncy|bouncing off the walls|wiggly|full of energy|lots of energy|more energy|needs? to move)\b/.test(low))flex.energy='big';
+ if(/\b(?:roar\w*|loud\w*|crash\w*|big energy|ate the|wired|hyper|bouncy|bouncing off the walls|wiggly|full of energy|lots of energy|more energy|needs? to move)\b/.test(low))flex.energy='big';
+ else if(/\b(?:tired|sleepy|nap|napping|calm|calmer|quiet|quieter|hushed|wind down|overstimulated)\b/.test(low))flex.energy='calm';
  const mat=/\b(?:just|only) (?:wants?|turned|a minute)\b/.test(low)?null:low.match(/\b(?:only have|we have|just have|using|with only|only|just)\s+([^.,;]+)/);
  if(mat&&!/^\s*(?:\d+\s*(?:min|minute)|a minute)/.test(mat[1])&&!dangerousThing(mat[1])&&/\b(?:socks?|pillows?|cardboard|scarf|paper plates?|blanket|cushions?|washcloth|napkins?|cups?|blocks?|balls?|books?|cloth|towel|spoon|bowl|stuffed|toys?|boots?|cape|voice|hands?)\b/.test(mat[1]))flex.materials=mat[1].trim().replace(/^(?:is|are)\s+/,'').replace(/\s+and\s+(?:\d+\s*(?:min|minute).*)$/,'').replace(/\s+(?:at|in) [^ ]+ (?:house|room).*$/,'').replace(/\s+and (?:she|he|they) (?:is|are).*$/,'').replace(/\s+to fill.*$/,'').slice(0,60);
  if(noToySignal(t))flex.mode='no-toy';
@@ -366,15 +366,25 @@ function contextGame(state,note,flex,interest,cycle){
  const lead=(noToyCtx&&(rawLead==='a favorite toy'||rawLead==='playing together'))?'hands and voices':rawLead,one=singularLead(lead);
  const mins=flex.minutes?flex.minutes+'-minute ':'';
  const mk=(track,title,prompt,script,watch,why)=>({track,title,prompt,script,watch,why,r:Math.max(0,Math.min(5,state.start)),variant:Math.abs(cycle)%2,cycle,flex:{...flex,interest}});
+ if(/\btwins\b/.test(hay)&&/\b(?:one|only one|single|just one) blanket\b/.test(hay))return mk(2,mins+'One blanket, both edges — sway together',
+  'Spread the one blanket across both laps. Each twin holds their own edge with both hands, feet tucked under the blanket. Sway side to side together, then lift both edges and let the blanket float down over their legs. Nobody needs a second blanket.',
+  '“Your edge, your edge — sway together under our blanket.”',
+  'Each twin holding their own edge, swaying at the same time, settling under the one blanket.',
+  'One shared blanket as the game: both edges, under and sway.');
+ if(/\bpush\w* (?:it|the (?:pillow|blanket|toy)) away\b/.test(hay)&&!/\b(?:push\w* (?:her|him|them|each other)|hitting|fighting over)\b/.test(hay))return mk(2,mins+'One rests, one plays beside',
+  'Pushing the object away is a clear no, not pushing a person — no safety script needed. Leave it where it landed; the twin who said no can rest or watch, and the willing twin pats knees in a pattern beside them — pat, pat, clap — counting the pats together. Both in their own spots at the same time.',
+  '“You said no. You can rest. Pat, pat, clap with me.”',
+  'The refusing twin relaxing or watching without being coaxed, while the willing twin pats and counts beside them.',
+  'Refusal respected, willing twin gets a real game.');
  if(siblingFightSignal(note)){
   const shy=/\bshy\b/.test(hay),wild=/\bwild\b/.test(hay),twins=/\btwins\b/.test(hay);
   const who=twins?'both twins':'both children';
   const mess=/no mess/.test(hay)?' No mess: hands and voices only, nothing to clean up.':'';
   if(/\b(?:wind down|winding down|calm down|bedtime|before bed)\b/.test(hay)||(/\bblanket\b/.test(hay)&&/\b(?:wind|calm|sleep|tired)\b/.test(hay)))return mk(2,mins+'Calm blanket ending for '+who,
-   'Safety first, then wind down: settle '+who+' side by side, each with their own blanket or their own spot — nothing shared to pull. Say: “I won’t let you push. Hands down.” Then Say: “You are safe, I will help you.” Both pat their own knees slowly at the same time, slower and softer, until hands rest. No turns, no swapping.'+mess,
+   'Safety first, then wind down: settle '+who+' side by side, each in their own spot'+(/\bblankets\b/.test(hay)?' with their own blanket':/\bblanket\b/.test(hay)?', the one blanket across both laps with each twin holding their own edge':'')+' — nothing shared to pull. Say: “I won’t let you push. Hands down.” Then Say: “You are safe, I will help you.” Both pat their own knees slowly at the same time, slower and softer, until hands rest. No turns, no swapping.'+mess,
    '“I won’t let you push. Hands down. You are safe, I will help you. Pat, pat, slow… rest.”',
    'Both settling side by side, patting slowing down, or resting hands.',
-   'A calm simultaneous ending, each child their own blanket or spot.');
+   'A calm simultaneous ending, each child their own spot or blanket edge.');
   if(/\b(?:refus\w*|doesn'?t want|won'?t join|said no)\b/.test(hay))return mk(2,mins+'One plays, one rests — nobody forced',
    'Safety first: step in close and gently block any pushing. The refusing twin does not have to join, swap, or take a turn — resting or watching counts. Say: “I won’t let you push. Hands down.” Then Say: “You are safe — you can rest, I will help you.” At the same time the playful twin pats their own knees in their own spot, alongside, not at their sibling.'+mess,
    '“I won’t let you push. Hands down. You are safe — you can rest. And you can pat right here, beside me.”',
@@ -440,8 +450,8 @@ function contextGame(state,note,flex,interest,cycle){
  if(/\b(?:advanced|bored|too easy|make it harder|different game|another game|new game|something different)\b/.test(hay)){
   const twins=/\btwins\b/.test(hay),pillows=/\bpillows?\b/.test(hay),blanket=/\bblanket\b/.test(hay);
   if(twins&&pillows)return mk(2,mins+'Both push, both count — own pillows',
-   'A concrete step up, both at the same time: each twin gets their own pillow on the floor in their own lane. First push it forward together, then count the pushes out loud together — one, two, three — then freeze with hands resting. Each keeps their own pillow; nothing shared, no turns, no swapping.',
-   '“Your own pillow — push together: one, two, three… freeze!”',
+   'A concrete step up, both at the same time: each twin gets their own pillow on the floor in their own lane. First push it forward together, then count the pushes out loud together all the way to '+(/count\w* to (?:20|twenty)/.test(hay)?20:/advanced|full sentences?/.test(hay)?10:5)+', then freeze with hands resting.'+(/full sentences?/.test(hay)?' Say it in a full sentence together.':'')+' Each keeps their own pillow; nothing shared, no turns, no swapping.',
+   '“Your own pillow — push together and count with me… freeze!”',
    'Both pushing their own pillow at the same time, counting and freezing together.',
    'Advanced and physical, each child their own object.');
   if(twins)return mk(2,mins+'Both march and freeze — own spots',
@@ -916,7 +926,7 @@ function guestQuotaId(){try{let id=localStorage.getItem(GUEST_QUOTA_KEY);if(!/^[
 let quotaRemaining=null;
 function showQuota(quota){if(!Number.isSafeInteger(quota?.remaining)||!Number.isSafeInteger(quota?.limit))return false;quotaRemaining=quota.remaining;
  D('quota-status').hidden=true;D('quota-status').textContent='';
- if(quota.remaining<=0){const msg='Live replies are paused for today. Games and local replies still work.';const b=D('quota-banner');b.textContent='⏸ '+msg;b.hidden=false;}
+ if(quota.remaining<=0||(Number.isSafeInteger(quota?.service_remaining)&&quota.service_remaining<=0)){const msg='Live replies are paused for today. Games and local replies still work.';const b=D('quota-banner');b.textContent='⏸ '+msg;b.hidden=false;}
  else{D('quota-banner').hidden=true;}
  D('note').disabled=false;syncSend();return true;}
 async function loadCapabilities(attempt=0){try{const r=await fetch('/api/capabilities',{headers:{'X-PlayAlong-Guest-Id':guestQuotaId()},signal:AbortSignal.timeout(3000)});const c=r.ok?await r.json():null;if(c?.service==='playalong-rust'){showQuota(c.quota);if((c.live_ai===true||c.live_ai_guest===true)&&!liveAi){liveAi=true;render();}return true;}}catch{}if(attempt<1){await new Promise(resolve=>setTimeout(resolve,800));return loadCapabilities(attempt+1);}D('quota-status').hidden=true;D('quota-status').textContent='';return false;}

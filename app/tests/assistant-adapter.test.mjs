@@ -13,7 +13,7 @@ test('similarTitle catches near-identical game, not a different one', () => {
   assert.ok(similarTitle('Quiet Dino Nest','Quiet Dino Nest Game'));
   assert.ok(!similarTitle('Quiet Dino Nest','Whisper Dino Parade'));
   const a=dedupeAnswer({reply:'Again!',card:{title:'Quiet Dino Nest Game',play:'p',watch_for:'w',script:'“Go!”'}},['Quiet Dino Nest'],'dinosaurs');
-  assert.notEqual(a.card.title,'Quiet Dino Nest Game'); assert.match(a.reply,/switch it up/);
+  assert.notEqual(a.card.title,'Quiet Dino Nest Game'); assert.match(a.reply,/fresh one/); assert.doesNotMatch(a.reply,/switch it up|same game again/);
 });
 test('adapter streams text then game_card tool-call part, guest headers sent', async () => {
   let seen;
