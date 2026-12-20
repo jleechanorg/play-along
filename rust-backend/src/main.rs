@@ -2528,16 +2528,21 @@ fn interest_lead(a: &Ask) -> Option<(&'static str, &'static str)> {
 }
 /// Materials actually stated and not ruled out.
 fn stated_materials(a: &Ask) -> Vec<&'static str> {
+    // Materials named in the current message outrank materials only
+    // mentioned earlier in the session.
+    let current = ask_text(a);
     let stated = stated_context(a);
     const KNOWN: &[&str] = &["wooden blocks", "blocks", "blanket",
         "pillows", "pillow", "socks", "cushions", "cushion", "cups",
         "books", "scarf", "towel", "cardboard", "washcloth", "ball"];
     let mut out: Vec<&'static str> = Vec::new();
-    for m in KNOWN {
-        let base = m.trim_end_matches('s');
-        if stated.contains(m) && !ruled_out_word(&stated, base)
-            && !out.iter().any(|x| x.contains(base) || base.contains(x.trim_end_matches('s'))) {
-            out.push(m);
+    for scope in [&current, &stated] {
+        for m in KNOWN {
+            let base = m.trim_end_matches('s');
+            if scope.contains(m) && !ruled_out_word(&stated, base)
+                && !out.iter().any(|x| x.contains(base) || base.contains(x.trim_end_matches('s'))) {
+                out.push(m);
+            }
         }
     }
     out
@@ -2740,8 +2745,10 @@ fn context_fallback(a: &Ask) -> Option<Answer> {
     }
     // One shared blanket for twins: both edges, under and sway —
     // never invent a second blanket.
-    let one_blanket = twins && has_word(&stated, "blanket")
-        && any_phrase(&stated, &["one blanket", "only one blanket",
+    // Current message only: a blanket mentioned earlier in the
+    // session must not hijack a later advanced / timed-plan ask.
+    let one_blanket = twins && has_word(&ask, "blanket")
+        && any_phrase(&ask, &["one blanket", "only one blanket",
             "single blanket", "just one blanket", "share the blanket",
             "sharing the blanket", "shared blanket", "one shared"]);
     if one_blanket {
@@ -10133,6 +10140,23 @@ let repair = repair_text(&bodies, 1);
             "My twins need a 5 minutes plan, minute by minute, we only have pillows", 30));
         assert!(all(&a).contains("minute 1") && all(&a).contains("minute 5"), "{a:?}");
         assert!(all(&a).contains("pillow"), "{a:?}");
+        // Blanket in history must not hijack later advanced/timed asks.
+        let mut adv = ask(
+            "My twins are advanced, they count to 20 and speak in full sentences, we only have pillows, make it harder", 30);
+        adv.history = vec![HistoryTurn { role: HistoryRole::User,
+            text: "My twins are winding down and we only have one blanket".into() }];
+        adv.previous_cards = vec!["One blanket, both edges, slow sway".into()];
+        let a = round1_fallback(&adv);
+        assert!(all(&a).contains("20") && all(&a).contains("full sentence"), "{a:?}");
+        assert!(!all(&a).contains("blanket"), "history blanket hijack: {a:?}");
+        let mut timed = ask(
+            "My twins need a 5 minutes plan, minute by minute, we only have pillows", 30);
+        timed.history = vec![HistoryTurn { role: HistoryRole::User,
+            text: "My twins are winding down and we only have one blanket".into() }];
+        timed.previous_cards = vec!["One blanket, both edges, slow sway".into()];
+        let a = round1_fallback(&timed);
+        assert!(all(&a).contains("minute 1") && all(&a).contains("minute 5"), "{a:?}");
+        assert!(!all(&a).contains("blanket"), "history blanket hijack: {a:?}");
         // P2 18mo calm lap: stay close, no hello restart, ack exhaustion.
         let mut lap = ask("She finally settled calm in my lap, I am exhausted, what now?", 18);
         lap.previous_cards = vec!["Whisper hello together".into()];
