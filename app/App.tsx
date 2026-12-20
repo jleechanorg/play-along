@@ -1,25 +1,24 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { SafeAreaView, Platform, Pressable, ScrollView, Share, Text, View } from 'react-native';
+import { SafeAreaView, Platform, Pressable, ScrollView, Share, StyleSheet, Text, View, useColorScheme, type FlatList } from 'react-native';
+import type { ThreadMessage } from '@assistant-ui/react-native';
 import AsyncStorage from '@react-native-async-storage/async-storage';
-import { ChatView, useChat, ChatThemeProvider } from 'react-native-ai-chat-kit';
-import { createPlayAlongTransport, type Session } from './src/transport';
+import {
+  AssistantRuntimeProvider, ComposerPrimitive, MessagePrimitive, ThreadPrimitive,
+  useAuiState, useLocalRuntime,
+} from '@assistant-ui/react-native';
+import { createAssistantChatModel } from './src/assistantAdapter';
+import { QUICK_REPLIES, type GameCardData, type Session } from './src/transport';
 import { GameCard } from './src/GameCard';
-import { CHILD_TAPS, childTap, enterChildMode, exitChildMode, loadGuestId, loadSession, saveSession, sessionProgress, parseShareLink, shareMessage, shareBaseUrl, resetAll, resetTap, type ChildState, createResilientStore, type KV } from './src/state';
+import { CHILD_TAPS, childTap, enterChildMode, exitChildMode, loadGuestId, loadSession, saveSession, parseShareLink, shareMessage, shareBaseUrl, resetAll, resetTap, type ChildState, createResilientStore, type KV } from './src/state';
 
 const API_BASE = process.env.EXPO_PUBLIC_API_BASE ?? (Platform.OS === 'web' ? '' : 'https://playalong-nuf24ayg7a-uc.a.run.app');
-// Web: localStorage (guest id + session survive reload, dist parity).
-// Native: AsyncStorage (in Expo Go) behind a resilient sync cache — guest
-// id + session survive relaunch; any backend failure falls back to
-// memory-only for the session instead of crashing.
 const nativeStore = Platform.OS === 'web' ? null : createResilientStore(AsyncStorage);
 const store: KV = Platform.OS === 'web' && typeof localStorage !== 'undefined' ? localStorage : nativeStore!;
-// Share/deep link straight into child mode on web (?child=1).
 const startInChild = Platform.OS === 'web' && typeof location !== 'undefined' && /[?&]child=1\b/.test(location.search);
+const SUGGESTIONS = ['They love dinosaurs and blocks', 'We only have 5 minutes', 'They are ignoring the toy'];
 
 export default function App() {
   const session = useRef<Session>(loadSession(store));
-  // Inbound share link (?play=1&age=&interest=) overrides age/interest once,
-  // matching dist; the result is persisted so a reload keeps playing it.
   if (Platform.OS === 'web' && typeof location !== 'undefined') {
     const shared = parseShareLink(location.search, session.current);
     if (shared && (shared.ageMonths !== session.current.ageMonths || shared.interest !== session.current.interest)) {
@@ -28,7 +27,8 @@ export default function App() {
   }
   const [guestId, setGuestId] = useState(() => loadGuestId(store, () => 'expo-' + Math.random().toString(36).slice(2) + Date.now().toString(36)));
   const [ready, setReady] = useState(Platform.OS === 'web');
-  useEffect(() => { // native: hydrate cache, then adopt persisted guest/session
+  const lastCard = useRef<GameCardData | null>(null);
+  useEffect(() => {
     if (!nativeStore) return;
     let live = true;
     nativeStore.hydrate().then(() => {
@@ -41,12 +41,16 @@ export default function App() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
   const [child, setChild] = useState<ChildState>(() => startInChild ? enterChildMode(session.current.interest) : { on: false, story: '', storyVariant: 0, againVariant: 0 });
-  const transport = useMemo(
-    () => createPlayAlongTransport({ apiBase: API_BASE, guestId, getSession: () => session.current, onSession: s => saveSession(store, s) }),
+  const adapter = useMemo(
+    () => createAssistantChatModel({
+      apiBase: API_BASE, guestId,
+      getSession: () => session.current,
+      onSession: s => { session.current = s; saveSession(store, s); },
+      onCard: c => { lastCard.current = c; },
+    }),
     [guestId],
   );
-  const chat = useChat({ transport, backgroundRecovery: false });
-  const turns = chat.messages.filter(m => m.role === 'user').length;
+  const runtime = useLocalRuntime(adapter);
   const [shareNote, setShareNote] = useState('');
   const [resetArmedAt, setResetArmedAt] = useState<number | null>(null);
   const onStartOver = () => {
@@ -54,7 +58,8 @@ export default function App() {
     setResetArmedAt(r.armedAt);
     if (!r.confirmed) return;
     session.current = resetAll(store);
-    chat.clear();
+    lastCard.current = null;
+    runtime.thread.reset();
     setShareNote('Started over — tell me your child\'s age and what they love.');
   };
   const onShare = async () => {
@@ -68,13 +73,15 @@ export default function App() {
         return;
       }
       await Share.share({ title: msg.title, message: msg.text + ' ' + msg.url, url: msg.url });
-    } catch { setShareNote(msg.url); } // never dead-end: show the link itself
+    } catch { setShareNote(msg.url); }
   };
-  if (!ready) return (<ChatThemeProvider colorScheme="auto"><SafeAreaView style={{ flex: 1, padding: 24 }}><Text>PlayAlong…</Text></SafeAreaView></ChatThemeProvider>);
+  if (!ready) return (<SafeAreaView style={{ flex: 1, padding: 24 }}><Text>PlayAlong…</Text></SafeAreaView>);
   if (child.on) {
+    // Provider stays mounted: unmounting it resets the assistant-ui thread,
+    // so returning from child mode would lose the parent conversation.
     return (
-      <ChatThemeProvider colorScheme="auto">
-        <SafeAreaView style={{ flex: 1 }}>
+    <AssistantRuntimeProvider runtime={runtime}>
+      <SafeAreaView style={{ flex: 1 }}>
         <ScrollView contentContainerStyle={{ padding: 24, gap: 16, maxWidth: 560, width: '100%', alignSelf: 'center' }}>
           <Text style={{ fontSize: 28, lineHeight: 40 }}>{child.story}</Text>
           {CHILD_TAPS.map(t => (
@@ -87,55 +94,203 @@ export default function App() {
             <Text style={{ fontSize: 18 }}>Grown-up view</Text>
           </Pressable>
         </ScrollView>
-        </SafeAreaView>
-      </ChatThemeProvider>
+      </SafeAreaView>
+    </AssistantRuntimeProvider>
     );
   }
   return (
-    <ChatThemeProvider colorScheme="auto">
+    <AssistantRuntimeProvider runtime={runtime}>
       <SafeAreaView style={{ flex: 1 }}>
-        <View style={{ paddingHorizontal: 16, paddingTop: 8, flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' }}>
-          <Text accessibilityLiveRegion="polite" style={{ flex: 1 }}>{sessionProgress(turns)}</Text>
-          <Pressable accessibilityRole="button" accessibilityLabel="Share this round" onPress={onShare} style={{ padding: 10 }}>
-            <Text>Share</Text>
-          </Pressable>
-          <Pressable accessibilityRole="button" onPress={() => setChild(enterChildMode(session.current.interest))} style={{ padding: 10 }}>
-            <Text>Child mode</Text>
-          </Pressable>
-        </View>
-        {shareNote ? <Text accessibilityLiveRegion="polite" selectable style={{ paddingHorizontal: 16, paddingBottom: 4 }}>{shareNote}</Text> : null}
-        {turns > 0 ? (
-          <Pressable accessibilityRole="button" accessibilityLabel="Start over" onPress={onStartOver} style={{ paddingHorizontal: 16, paddingVertical: 6, alignSelf: 'flex-start' }}>
-            <Text>{resetArmedAt ? 'Tap again to start over — clears age, interests, and this chat' : 'Start over'}</Text>
-          </Pressable>
-        ) : null}
-        <ChatView
-          messages={chat.messages}
-          send={chat.send}
-          stop={chat.stop}
-          retry={chat.retry}
-          isStreaming={chat.isStreaming}
-          rateMessage={chat.rateMessage}
-          editMessage={chat.editMessage}
-          deleteMessage={chat.deleteMessage}
-          flushQueue={chat.flushQueue}
-          allowContinue={false}
-          selectBranch={chat.selectBranch}
-          selectVersion={chat.selectVersion}
-          respondToTool={chat.respondToTool}
-          toolRenderers={{ game_card: GameCard }}
-          quickReplies
-          keyboardVerticalOffset={0}
-          suggestions={['They love dinosaurs and blocks', 'We only have 5 minutes', 'They are ignoring the toy']}
-          emptyState={(
-            <View style={{ padding: 24, gap: 8 }}>
-              <Text style={{ fontSize: 28, fontWeight: '700' }}>PlayAlong</Text>
-              <Text>Tell me your child's age and what they love, in your own words. I'll give you one game at a time.</Text>
-            </View>
-          )}
-          placeholder="Type anything — what happened, or ask for a different game, quieter, a story…"
+        <ChatScreen
+          shareNote={shareNote} resetArmedAt={resetArmedAt}
+          onShare={onShare} onStartOver={onStartOver}
+          onChild={() => setChild(enterChildMode(session.current.interest,
+            lastCard.current ? `${lastCard.current.title}\n${lastCard.current.play}` : undefined))}
+          onDictate={text => runtime.thread.composer.setText(text)}
         />
       </SafeAreaView>
-    </ChatThemeProvider>
+    </AssistantRuntimeProvider>
   );
 }
+
+function ChatScreen(props: {
+  shareNote: string; resetArmedAt: number | null;
+  onShare: () => void; onStartOver: () => void; onChild: () => void;
+  onDictate: (text: string) => void;
+}) {
+  const dark = useColorScheme() === 'dark';
+  const turns = useAuiState(s => s.thread.messages.filter(m => m.role === 'user').length);
+  const isRunning = useAuiState(s => s.thread.isRunning);
+  const [picked, setPicked] = useState<string | null>(null);
+  const listRef = useRef<FlatList<ThreadMessage>>(null);
+  useEffect(() => { if (!isRunning) setPicked(null); }, [isRunning, turns]);
+  const banner = isRunning ? 'Thinking…'
+    : turns > 0 ? '✓ Next game ready below — play it, then tap what happened.'
+    : props.shareNote;
+  return (
+    <ThreadPrimitive.Root style={[styles.root, dark && styles.rootDark]}>
+      <View style={styles.header}>
+        <Text accessibilityLiveRegion="polite" numberOfLines={1} style={[styles.progress, dark && styles.textDark]}>
+          {turns > 0 ? `PlayAlong · ${turns} turn${turns === 1 ? '' : 's'} played` : 'PlayAlong'}
+        </Text>
+        <Pressable accessibilityRole="button" accessibilityLabel="Share this round" onPress={props.onShare} style={styles.headerBtn}>
+          <Text style={dark && styles.textDark}>Share</Text>
+        </Pressable>
+        <Pressable accessibilityRole="button" onPress={props.onChild} style={styles.headerBtn}>
+          <Text style={dark && styles.textDark}>Child mode</Text>
+        </Pressable>
+      </View>
+      <View style={styles.bannerRow}>
+        <Text accessibilityLiveRegion="polite" selectable numberOfLines={2} style={[styles.banner, dark && styles.textDark]}>{banner}</Text>
+      </View>
+      <View style={styles.startOverRow}>
+        {turns > 0 ? (
+          <Pressable accessibilityRole="button" accessibilityLabel="Start over" onPress={props.onStartOver}>
+            <Text style={[styles.startOver, dark && styles.textDark]}>
+              {props.resetArmedAt ? 'Tap again to start over — clears age, interests, and this chat' : 'Start over'}
+            </Text>
+          </Pressable>
+        ) : null}
+      </View>
+      {turns === 0 ? (
+        <View style={styles.empty}>
+          <Text style={[styles.emptyTitle, dark && styles.textDark]}>PlayAlong</Text>
+          <Text style={[styles.emptyBody, dark && styles.textDark]}>
+            Hi! I'm PlayAlong. Tell me your child's age and what they love, in your own words. I'll give you one game at a time.
+          </Text>
+          <View style={styles.suggestions}>
+            {SUGGESTIONS.map(s => (
+              <ThreadPrimitive.Suggestion key={s} prompt={s} send style={[styles.chip, dark && styles.chipDark]}>
+                <Text style={dark && styles.textDark}>{s}</Text>
+              </ThreadPrimitive.Suggestion>
+            ))}
+          </View>
+        </View>
+      ) : null}
+      <ThreadPrimitive.MessagesFlatList
+        ref={listRef}
+        autoScroll scrollToBottomOnRunStart scrollToBottomOnInitialize
+        onContentSizeChange={() => listRef.current?.scrollToEnd({ animated: true })}
+        style={styles.list} contentContainerStyle={styles.listContent}
+      >
+        {({ message }) => (
+          <MessagePrimitive.Root style={message.role === 'user' ? styles.userRow : styles.assistantRow}>
+            <Text style={styles.srOnly}>{message.role === 'user' ? 'You said' : 'Assistant said'}</Text>
+            <View style={message.role === 'user' ? styles.userBubble : styles.assistantBubble}>
+              <MessagePrimitive.Content
+                renderText={({ part }) => (
+                  <Text style={[styles.msgText, message.role === 'user' && styles.userText, dark && message.role !== 'user' && styles.textDark]}>{part.text}</Text>
+                )}
+                renderToolCall={({ part }) => part.toolName === 'game_card'
+                  ? <GameCard card={(part.args ?? {}) as Partial<GameCardData>} />
+                  : <Text>{part.toolName}</Text>}
+              />
+            </View>
+          </MessagePrimitive.Root>
+        )}
+      </ThreadPrimitive.MessagesFlatList>
+      <View style={styles.decisionRow}>
+        {turns > 0 ? QUICK_REPLIES.map(label => (
+          <ThreadPrimitive.Suggestion
+            key={label} prompt={label} send disabled={isRunning}
+            accessibilityLabel={label}
+            onPressIn={() => setPicked(label)}
+            style={[styles.decision, picked === label && styles.decisionPicked, isRunning && styles.decisionDisabled]}
+          >
+            <Text numberOfLines={2} style={[styles.decisionText, picked === label && styles.decisionTextPicked]}>
+              {picked === label ? `✓ ${label}` : label}
+            </Text>
+          </ThreadPrimitive.Suggestion>
+        )) : null}
+      </View>
+      <ComposerPrimitive.Root style={[styles.composer, dark && styles.composerDark]}>
+        <ComposerPrimitive.Input
+          placeholder="Type anything…"
+          multiline submitMode="enter"
+          style={[styles.input, dark && styles.textDark]}
+        />
+        <VoiceButton onDictate={props.onDictate} />
+        {isRunning ? (
+          <ComposerPrimitive.Cancel style={styles.sendBtn}>
+            <Text style={styles.sendText}>Stop</Text>
+          </ComposerPrimitive.Cancel>
+        ) : (
+          <ComposerPrimitive.Send style={styles.sendBtn}>
+            <Text style={styles.sendText}>Send</Text>
+          </ComposerPrimitive.Send>
+        )}
+      </ComposerPrimitive.Root>
+    </ThreadPrimitive.Root>
+  );
+}
+
+function VoiceButton({ onDictate }: { onDictate: (text: string) => void }) {
+  const [listening, setListening] = useState(false);
+  if (Platform.OS !== 'web' || typeof window === 'undefined') return null;
+  const SR = (window as unknown as { SpeechRecognition?: unknown; webkitSpeechRecognition?: unknown }).SpeechRecognition
+    ?? (window as unknown as { webkitSpeechRecognition?: unknown }).webkitSpeechRecognition;
+  if (!SR) return null;
+  const start = () => {
+    try {
+      const rec = new (SR as new () => {
+        lang: string; interimResults: boolean;
+        onresult: ((e: { results: ArrayLike<ArrayLike<{ transcript: string }>> }) => void) | null;
+        onend: (() => void) | null; onerror: (() => void) | null; start: () => void;
+      })();
+      rec.lang = 'en-US'; rec.interimResults = true;
+      rec.onresult = e => {
+        let t = '';
+        for (let i = 0; i < e.results.length; i++) t += e.results[i][0].transcript;
+        if (t) onDictate(t);
+      };
+      rec.onend = () => setListening(false);
+      rec.onerror = () => setListening(false);
+      setListening(true); rec.start();
+    } catch { setListening(false); }
+  };
+  return (
+    <Pressable accessibilityRole="button" accessibilityLabel="Dictate with voice" onPress={start} style={styles.micBtn}>
+      <Text style={{ fontSize: 18 }}>{listening ? '●' : '🎤'}</Text>
+    </Pressable>
+  );
+}
+
+const styles = StyleSheet.create({
+  root: { flex: 1, backgroundColor: '#fff' },
+  rootDark: { backgroundColor: '#12101c' },
+  textDark: { color: '#fff' },
+  header: { paddingHorizontal: 16, paddingTop: 8, minHeight: 44, flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' },
+  progress: { flex: 1, fontWeight: '600' },
+  headerBtn: { padding: 10 },
+  bannerRow: { minHeight: 24, paddingHorizontal: 16, justifyContent: 'center' },
+  banner: { fontSize: 13, opacity: 0.85 },
+  startOverRow: { minHeight: 28, paddingHorizontal: 16, justifyContent: 'center' },
+  startOver: { fontSize: 13, opacity: 0.8 },
+  empty: { padding: 24, gap: 10 },
+  emptyTitle: { fontSize: 28, fontWeight: '700' },
+  emptyBody: { fontSize: 16, lineHeight: 23 },
+  suggestions: { flexDirection: 'row', flexWrap: 'wrap', gap: 8, marginTop: 6 },
+  chip: { borderWidth: 1, borderColor: '#c9bfff', borderRadius: 999, paddingHorizontal: 12, paddingVertical: 8 },
+  chipDark: { borderColor: '#4a3f7a' },
+  list: { flex: 1 },
+  listContent: { paddingHorizontal: 16, paddingBottom: 12, gap: 10, maxWidth: 720, width: '100%', alignSelf: 'center' },
+  srOnly: { position: 'absolute', width: 1, height: 1, opacity: 0 },
+  userRow: { alignItems: 'flex-end' },
+  assistantRow: { alignItems: 'stretch' },
+  userBubble: { backgroundColor: '#6d4bd8', borderRadius: 18, paddingHorizontal: 14, paddingVertical: 10, maxWidth: '85%' },
+  assistantBubble: { maxWidth: '100%' },
+  msgText: { fontSize: 16, lineHeight: 23 },
+  userText: { color: '#fff' },
+  decisionRow: { minHeight: 56, flexDirection: 'row', gap: 8, paddingHorizontal: 16, paddingVertical: 6, maxWidth: 720, width: '100%', alignSelf: 'center' },
+  decision: { flex: 1, minWidth: 0, borderWidth: 1, borderColor: '#c9bfff', borderRadius: 14, paddingHorizontal: 6, paddingVertical: 10, alignItems: 'center', justifyContent: 'center', backgroundColor: '#f7f4ff' },
+  decisionPicked: { backgroundColor: '#6d4bd8', borderColor: '#6d4bd8' },
+  decisionDisabled: { opacity: 0.55 },
+  decisionText: { fontSize: 14, fontWeight: '600', textAlign: 'center' },
+  decisionTextPicked: { color: '#fff' },
+  composer: { flexDirection: 'row', alignItems: 'flex-end', gap: 8, paddingHorizontal: 12, paddingVertical: 10, borderTopWidth: 1, borderTopColor: '#e6e1f5', maxWidth: 720, width: '100%', alignSelf: 'center' },
+  composerDark: { borderTopColor: '#2c2745' },
+  input: { flex: 1, minWidth: 0, fontSize: 16, lineHeight: 22, maxHeight: 120, paddingHorizontal: 12, paddingVertical: 10, borderWidth: 1, borderColor: '#d9d2f2', borderRadius: 18 },
+  micBtn: { width: 44, height: 44, alignItems: 'center', justifyContent: 'center' },
+  sendBtn: { minHeight: 44, paddingHorizontal: 16, borderRadius: 999, backgroundColor: '#6d4bd8', alignItems: 'center', justifyContent: 'center' },
+  sendText: { color: '#fff', fontWeight: '700' },
+});
