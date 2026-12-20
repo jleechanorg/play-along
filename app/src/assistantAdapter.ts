@@ -169,6 +169,11 @@ export function createAssistantChatModel(opts: {
         const turn = runStreamingTurn({
           openStream, fetchJsonAnswer, signal: abortSignal,
           onSentence: (cumulative) => { streamed = true; pending.push(cumulative); notify(); },
+          // Early feedback while the provider buffers the reply: preview
+          // is server-composed, partial is complete opening words. Both
+          // yield immediately and are replaced by sentence/answer text.
+          onPreview: (text) => { pending.push(text); notify(); },
+          onPartial: (cumulative) => { streamed = true; pending.push(cumulative); notify(); },
         }).then(
           (a) => { outcome = { answer: a }; },
           (error: unknown) => { outcome = { error }; },
