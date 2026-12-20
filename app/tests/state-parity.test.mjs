@@ -1,5 +1,5 @@
 import test from 'node:test'; import assert from 'node:assert';
-import { loadGuestId, validGuestId, loadSession, saveSession, sanitizeSession, boundConversation, enterChildMode, childTap, exitChildMode, sessionProgress, createResilientStore, parseShareLink, sharePlayLink, shareMessage, shareBaseUrl, LIVE_BASE_URL } from '../src/state.ts';
+import { loadGuestId, validGuestId, loadSession, saveSession, sanitizeSession, boundConversation, enterChildMode, childTap, exitChildMode, sessionProgress, createResilientStore, parseShareLink, sharePlayLink, shareMessage, shareBaseUrl, LIVE_BASE_URL, resetAll, resetTap, CONVERSATION_KEY, GUEST_KEY, SESSION_KEY, DEFAULT_SESSION } from '../src/state.ts';
 import { createPlayAlongTransport, updateSession } from '../src/transport.ts';
 const mem=()=>{const m=new Map();return{getItem:k=>m.get(k)??null,setItem:(k,v)=>m.set(k,v),removeItem:k=>m.delete(k)}};
 test('guest id persists and validates',()=>{const s=mem();const a=loadGuestId(s,()=>'expo-abcdefghijklmnop');assert.ok(validGuestId(a));assert.equal(loadGuestId(s,()=>'expo-zzzzzzzzzzzzzzzz'),a);s.setItem('playalong:guest-id','bad!');assert.ok(validGuestId(loadGuestId(s,()=>'expo-abcdefghijklmnop')));});
@@ -58,4 +58,19 @@ test('share button: message carries a round-trip link; native shares live web ro
   assert.equal(shareBaseUrl('android',''),LIVE_BASE_URL);
   assert.equal(shareBaseUrl('web',''),LIVE_BASE_URL); // no origin: still a working link
   assert.ok(shareMessage(sess,shareBaseUrl('ios')).url.startsWith(LIVE_BASE_URL+'?play=1'));
+});
+
+test('start over: two-tap guard, clears session+conversation, keeps guest id',()=>{
+  const s=mem(); s.setItem(GUEST_KEY,'guest-1234567890abcd');
+  saveSession(s,{ageMonths:18,track:'memory',rung:2,interest:'bubbles'});
+  s.setItem(CONVERSATION_KEY,'[{"role":"user","text":"hi"}]');
+  const arm=resetTap(null,1000); assert.equal(arm.confirmed,false);
+  assert.equal(resetTap(arm.armedAt,9000).confirmed,false); // stale arm re-arms
+  assert.equal(resetTap(arm.armedAt,3000).confirmed,true);
+  const fresh=resetAll(s);
+  assert.deepEqual(fresh,DEFAULT_SESSION);
+  assert.equal(s.getItem(SESSION_KEY),null);
+  assert.equal(s.getItem(CONVERSATION_KEY),null);
+  assert.equal(s.getItem(GUEST_KEY),'guest-1234567890abcd'); // quota identity kept
+  assert.equal(loadSession(s).ageMonths,DEFAULT_SESSION.ageMonths); assert.equal(loadSession(s).interest,DEFAULT_SESSION.interest);
 });
