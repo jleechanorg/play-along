@@ -1,10 +1,10 @@
 // Pure adapter: chat messages + PlayAlong session -> Rust Ask; Answer JSON
 // validation. UI-runtime specific streaming lives in assistantAdapter.ts;
 // the Rust backend returns one JSON document (reply + game card), not SSE.
-import { parseAgeMonths, parseFlex, cleanInterest, interestUpdate, localTurnSignal, sensitiveReplySignal, developmentalConcern, medicalSignal, injectionSignal, privacySignal, mergeConstraints } from './logic.ts';
+import { parseAgeMonths, interestUpdate, localTurnSignal, sensitiveReplySignal, developmentalConcern, medicalSignal, injectionSignal, privacySignal, mergeConstraints } from './logic.ts';
 
 export type Track = 'memory' | 'communication' | 'problem_solving' | 'social_pretend';
-export interface Session { ageMonths: number; track: Track; rung: number; interest?: string; note?: string; ageKnown?: boolean; ageAsks?: number; constraints?: string }
+export interface Session { ageMonths: number; track: Track; rung: number; interest?: string; note?: string; ageKnown?: boolean; constraints?: string }
 export interface GameCardData { title: string; play: string; watch_for: string; script: string }
 // Structural subset of the kit's ChatMessage (role + text parts); `content`
 // is kept so plain {role, content} fixtures stay valid in tests.
@@ -93,10 +93,21 @@ export function parseAnswer(raw: string): Answer {
   }
   // Every card carries an exact say-this script; an older server that
   // drops the field gets a quoted fallback instead of a script-less card.
-  const script = typeof a.card.script === 'string' && a.card.script.trim()
-    ? a.card.script.trim()
-    : '“Your turn — what happens next?”';
-  return { reply: a.reply, card: { title: capitalizeTitle(a.card.title), play: cleanSayDuplication(a.card.play), watch_for: a.card.watch_for, script } };
+  let play = cleanSayDuplication(a.card.play);
+  let script = typeof a.card.script === 'string' && a.card.script.trim()
+    ? a.card.script.trim() : '';
+  // The exact words live in `script` (rendered as Say this); the same
+  // Say: "..." segment inside play would show twice, so lift it out.
+  const say = play.match(/\s*Say:\s*[“"]([^”"]+)[”"]\s*\.?\s*$/i)
+    || play.match(/\s*Say:\s*[“"]([^”"]+)[”"]/i);
+  if (say) {
+    if (!script) script = `“${say[1].trim()}”`;
+    play = play.replace(say[0], ' ').replace(/\s{2,}/g, ' ').replace(/\s+([.!?])/g, '$1').trim();
+    if (play && !/[.!?]$/.test(play)) play += '.';
+  }
+  if (!script) script = '“Your turn — what happens next?”';
+  if (!play) play = 'Play it together, one turn each, and copy what they offer.';
+  return { reply: a.reply, card: { title: capitalizeTitle(a.card.title), play, watch_for: a.card.watch_for, script } };
 }
 
 export function guestHeaders(guestId: string): Record<string, string> {
@@ -113,10 +124,8 @@ export function updateSession(s: Session, text: string): Session {
   // quieter/outcome phrases never do, and sensitive local turns never
   // write anything into the saved session interest.
   if (!developmentalConcern(text) && !medicalSignal(text) && !injectionSignal(text) && !privacySignal(text)) {
-    const interest = interestUpdate(text) ?? cleanInterest(parseFlex(text).interest);
-    if (interest && interest !== 'a favorite toy'
-      && !/\b(?:story|again|quieter|no materials|not into it|this time)\b/.test(interest))
-      s.interest = interest.slice(0, 120);
+    const interest = interestUpdate(text);
+    if (interest) s.interest = interest;
   }
   return s;
 }

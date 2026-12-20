@@ -11,7 +11,7 @@
 // SDK, no Uniwind/Tailwind: the primitives are unstyled and we style
 // them with plain RN styles.
 import type { ChatModelAdapter, ChatModelRunResult, ThreadAssistantMessagePart } from '@assistant-ui/react-native';
-import { localTurn, flexibleGame, localTurnSignal, disengagedSignal, cleanInterest } from './logic.ts';
+import { localTurn, flexibleGame } from './logic.ts';
 import { buildAsk, guestHeaders, msgParts, msgText, outcomeOf, parseAnswer, previousCards, updateSession, type Answer, type GameCardData, type Msg, type Session } from './transport.ts';
 import { runStreamingTurn, RetractError } from './streaming.ts';
 
@@ -108,6 +108,22 @@ function cleanMenuDemand(play: string): string {
 export interface DedupeOpts {
   silent?: boolean; ageMonths?: number; constraints?: string;
   outcome?: 'alone' | 'help' | 'notyet'; note?: string;
+  /** Local on-device answer: its reply text is authoritative and is
+   * never overwritten by a card swap (round-3 dedupe P0). */
+  local?: boolean;
+}
+const firstSentence = (text: string) =>
+  text.split('. ')[0].replace(/\.+$/, '').trim().toLowerCase();
+const cleanReply = (text: string) => text.replace(/\.\./g, '.').replace(/\s{2,}/g, ' ').trim();
+/** Outcome / again turns keep the previous mechanic by design. */
+export function keepsMechanic(opts?: DedupeOpts): boolean {
+  if (opts?.outcome === 'alone' || opts?.outcome === 'help') return true;
+  const note = String(opts?.note ?? '').toLowerCase();
+  if (/\b(?:different|another|new) game\b|something different/.test(note)) return false;
+  return (/\bagain\b/.test(note) && /\bstory\b/.test(note))
+    || /^again\b/.test(note.trim())
+    // Quieter: same game, whispered — not a subject change.
+    || /\b(?:quieter|quiet|calmer|hushed|whisper|baby (?:is )?sleeping)\b/.test(note);
 }
 
 /** Coherent replacement card: honors quieter/no-materials/outcome, is a
@@ -140,23 +156,36 @@ function replacementCard(prevTitles: readonly string[], clashTitle: string,
 export function dedupeAnswer(answer: Answer, prevTitles: readonly string[], interest?: string,
   opts?: DedupeOpts): Answer {
   if (!answer.card) return answer;
-  // With-help consolidation intentionally repeats the same mechanic a
-  // little easier (Sock Peekaboo -> Sock Peekaboo Drop): never swap it
-  // for a mismatched card. Safety/disengaged/local turns are never
-  // deduped and never get a "switch it up" prefix.
-  if (opts?.outcome === 'help') return answer;
-  if (opts?.note && (localTurnSignal(opts.note) || disengagedSignal(opts.note))) return answer;
+  // Local disengaged/stop/safety/developmental replies are never
+  // overwritten, even if their card resembles a previous one: a
+  // crawled-away turn keeps its follow-the-lead acknowledgement and
+  // off-ramp exactly as written.
+  if (opts?.local) return { reply: cleanReply(answer.reply), card: answer.card };
   const card = answer.card;
+  // Did-it-alone / With-help / Again+story preserve the previous
+  // mechanic, interest, and age: same game family, one added demand
+  // (alone) or consolidation (help), same game again as a story.
+  // Never "switch it up" on these turns.
+  if (keepsMechanic(opts)) {
+    const coherent = coherentAnswer(answer, interest, opts);
+    return { reply: cleanReply(coherent.reply), card: coherent.card };
+  }
   const clash = (title: string) => prevTitles.some(t => similarTitle(t, title) || sameMechanic(t, title));
-  if (!clash(card.title)) return coherentAnswer(answer, interest, opts);
+  if (!clash(card.title)) {
+    const coherent = coherentAnswer(answer, interest, opts);
+    return { reply: cleanReply(coherent.reply), card: coherent.card };
+  }
   const replacement = replacementCard(prevTitles, card.title, interest, opts);
-  if (!replacement) return coherentAnswer(answer, interest, opts);
+  if (!replacement) {
+    const coherent = coherentAnswer(answer, interest, opts);
+    return { reply: cleanReply(coherent.reply), card: coherent.card };
+  }
   const quiet = /\b(?:quieter|quiet|calm|hushed|whisper|baby (?:is )?sleeping|napping)\b/i
     .test(`${opts?.constraints ?? ''} ${opts?.note ?? ''}`);
   return {
-    reply: quiet
-      ? `Let's switch it up so it's not the same game again, and keep it whispered: ${replacement.title} is below — ${replacement.play.split('. ')[0].toLowerCase()}.`
-      : `Let's switch it up so it's not the same game again: ${replacement.title} is below — ${replacement.play.split('. ')[0].toLowerCase()}.`,
+    reply: cleanReply(quiet
+      ? `Let's switch it up so it's not the same game again, and keep it whispered: ${replacement.title} is below — ${firstSentence(replacement.play)}.`
+      : `Let's switch it up so it's not the same game again: ${replacement.title} is below — ${firstSentence(replacement.play)}.`),
     card: replacement,
   };
 }
@@ -171,9 +200,22 @@ export function coherentAnswer(answer: Answer, interest?: string, opts?: DedupeO
   const quiet = /\b(?:quieter|quiet|calm|hushed|whisper|baby (?:is )?sleeping|napping)\b/.test(hay);
   const cardText = `${card.title} ${card.play} ${card.script}`.toLowerCase();
   if (quiet && !/whisper|quiet|soft|hushed|shhh/.test(cardText)) {
+    if (keepsMechanic(opts)) {
+      // Quieter outcome turn: same mechanic, whispered — soften the
+      // card in place rather than swapping the game family.
+      const soft = (t: string) => t.replace(/\b(bang|banging)\b/gi, 'tap softly')
+        .replace(/\b(stomp|stomping)\b/gi, 'step softly')
+        .replace(/\b(shout|shouting|yell|yelling)\b/gi, 'whisper')
+        .replace(/\bloud\b/gi, 'soft').replace(/\broar\b/gi, 'whisper-roar');
+      card = { ...card, title: soft(card.title),
+        play: 'Whisper softly together. ' + soft(card.play),
+        script: /shhh|whisper/i.test(card.script) ? card.script
+          : card.script.replace(/^“/, '“Shhh… ') };
+      return { reply: cleanReply(answer.reply), card };
+    }
     const replacement = replacementCard([], card.title, interest, opts);
     if (replacement) return {
-      reply: `Keeping it quiet: ${replacement.title} is below — ${replacement.play.split('. ')[0].toLowerCase()}.`,
+      reply: cleanReply(`Keeping it quiet: ${replacement.title} is below — ${firstSentence(replacement.play)}.`),
       card: replacement,
     };
   }
@@ -184,26 +226,17 @@ export function coherentAnswer(answer: Answer, interest?: string, opts?: DedupeO
   if (replyMechanics.size && ![...replyMechanics].some(g => cardMechanics.has(g))) {
     const ack = sentences.length > 1 ? sentences[0] + ' ' : '';
     return {
-      reply: `${ack}Try ${card.title} below — ${card.play.split('. ')[0].toLowerCase()}.`,
+      reply: cleanReply(`${ack}Try ${card.title} below — ${firstSentence(card.play)}.`),
       card,
     };
   }
   return { reply: answer.reply, card };
 }
-export function localFallbackAnswer(session: Session, text: string, busy = false,
-  prevCountOrOpts: number | { prevTitles?: readonly string[] } = 0): Answer {
-  // A context turn (fight/story/restaurant/safety) keeps its local answer
-  // even on the busy/502 path.
-  const local = text ? localTurn(text, { start: 0, intake: { interest: session.interest },
-    ageMonths: session.ageMonths, constraints: session.constraints }) : null;
-  if (local) return { reply: local.reply, card: local.card };
-  const prevCount = typeof prevCountOrOpts === 'number' ? prevCountOrOpts : (prevCountOrOpts.prevTitles?.length ?? 0);
+export function localFallbackAnswer(session: Session, text: string, busy = false, prevCount = 0): Answer {
   const g = flexibleGame(
     { start: 0, intake: { interest: session.interest }, ageMonths: session.ageMonths, constraints: session.constraints, outcome: outcomeOf(text) },
     text, prevCount);
   return {
-    // Never "the current game still works" — on an opening turn there is
-    // no current game. Name the usable game being handed over instead.
     reply: busy
       ? `Lots of families are playing right now, so here's a game you can start this minute: ${g.title} is below. Send again in a bit for a fresh idea.`
       : `That idea didn't come through, so here's a simple game you can start right now: ${g.title} is below.`,
@@ -236,7 +269,7 @@ export function createAssistantChatModel(opts: {
       opts.onSession?.(session);
 
       let answer: Answer;
-      let isLocalAnswer = false;
+      let localAnswer = false;
       let streamed = false; // >=1 validated sentence was shown to the parent
       // Local-only routing: safety, developmental concern, privacy,
       // injection, tantrum/transition, stop/disengaged turns are
@@ -249,28 +282,13 @@ export function createAssistantChatModel(opts: {
         constraints: session.constraints, outcome: outcomeOf(text),
       }) : null;
       if (local) {
-        isLocalAnswer = true;
+        localAnswer = true;
         answer = { reply: local.reply, card: local.card };
       } else if (session.ageKnown === false) {
-        // Age unknown: ask ONCE while still handing over an age-flexible
-        // game (interest-led when known). Never repeat the identical age
-        // question turn after turn, and never dead-end with no game.
-        isLocalAnswer = true;
-        const knownInterest = cleanInterest(session.interest);
-        const asks = session.ageAsks ?? 0;
-        const g = flexibleGame(
-          { start: 0, intake: { interest: knownInterest ?? undefined }, ageMonths: 24, constraints: session.constraints },
-          text, previousCards(msgs).length + asks);
-        const askOnce = asks < 1
-          ? (knownInterest
-            ? ' Quick question so I can size the next game right: how old are they (for example, 18 months or 3 years)?'
-            : " I'd love to pick the right game — how old is your child (for example, 14 months or 3 years), and what do they love playing with right now?")
-          : asks === 1 ? ' Tell me their age anytime and I will size the next game to it.' : '';
-        session.ageAsks = asks + 1;
-        opts.onSession?.(session);
+        // No invented age/interests: ask instead of silently defaulting.
         answer = {
-          reply: `Here's an age-flexible game you can start right now${knownInterest ? ' with ' + knownInterest : ''}: ${g.title}. Younger: keep it slow, simple, and copy their sounds; older: add counting, choices, or a pretend line.${askOnce}`,
-          card: { title: g.title, play: g.prompt, watch_for: g.watch, script: g.script },
+          reply: "I'd love to pick the right game — how old is your child (for example, 14 months or 3 years), and what do they love playing with right now?",
+          card: null,
         };
       } else {
         // One Ask body for both paths: the JSON fallback reuses the exact
@@ -371,13 +389,12 @@ export function createAssistantChatModel(opts: {
           // replace with a friendly local game and a retry invitation.
           // Never surface raw errors or quota copy to a parent.
           const msg = settled.error instanceof Error ? settled.error.message : '';
-          answer = localFallbackAnswer(session, text, /busy|paused|capacity|limit|429|502/i.test(msg),
-            { prevTitles: previousCards(msgs) });
+          answer = localFallbackAnswer(session, text, /busy|paused|capacity|limit|429/i.test(msg), previousCards(msgs).length);
         } else {
           answer = settled.answer;
         }
       }
-      if (!isLocalAnswer) answer = dedupeAnswer(answer, previousCards(msgs), session.interest, { silent: streamed, ageMonths: session.ageMonths, constraints: session.constraints, outcome: outcomeOf(text), note: text });
+      answer = dedupeAnswer(answer, previousCards(msgs), session.interest, { silent: streamed, local: localAnswer, ageMonths: session.ageMonths, constraints: session.constraints, outcome: outcomeOf(text), note: text });
       opts.onCard?.(answer.card);
 
       if (streamed) {

@@ -7,17 +7,16 @@ import { filterSyncRows } from '../src/cloudSync.ts';
 
 const SOUP = { title: '🦕 Dino soup order', play: 'Stir the pretend soup pot together. Say: “One soup, please!”', script: '“One soup, please!”', watch_for: 'Watch for stirring.' };
 
-test('round2 P1-1 dedupe alone: reply and card agree, one concrete demand, no menu', () => {
+test('round2 P1-1 dedupe alone: same soup family, one concrete demand, no menu (round-3 preserve)', () => {
   const d = dedupeAnswer(
     { reply: 'He did it alone — lovely. Now he takes a two-step soup order and says it back.', card: SOUP },
     ['Dino soup in a block pot'], 'dinosaurs',
     { ageMonths: 36, outcome: 'alone' });
-  assert.notEqual(d.card.title, SOUP.title);
-  assert.ok(d.reply.includes(d.card.title), 'reply names the actual card');
-  assert.ok(!/soup order/i.test(d.reply), 'reply no longer promises soup');
-  assert.ok(!/pretend dialogue/i.test(d.card.title), 'not the generic dialogue menu');
+  // Round-3: Did-it-alone preserves the previous mechanic/interest and
+  // adds ONE demand in the same game family; never "switch it up".
+  assert.match(d.card.title + d.card.play, /soup/i);
+  assert.ok(!/switch it up/i.test(d.reply));
   assert.ok(!/add one more demand:[^.]*(, or |, and choose)/i.test(d.card.play), 'no menu of demands');
-  assert.match(d.card.play, /two-step|one added step|exactly one/i);
 });
 
 test('round2 P1-1 dedupe quieter (baby sleeping): quiet card, no re-escalation', () => {
@@ -25,10 +24,9 @@ test('round2 P1-1 dedupe quieter (baby sleeping): quiet card, no re-escalation',
     { reply: 'Good call going quieter. Whisper the diner order back and forth.', card: SOUP },
     ['Dino soup in a block pot'], 'dinosaurs',
     { ageMonths: 36, constraints: 'quieter; no materials', outcome: 'alone' });
-  assert.match(d.card.title + d.card.play, /whisper|quiet|soft/i);
+  assert.match(d.card.title + d.card.play + d.card.script, /whisper|quiet|soft|shhh/i);
   assert.ok(!/two-step|mission|bang|drum|stomp|shout/i.test(d.card.title + d.card.play));
-  assert.ok(d.reply.includes(d.card.title));
-  assert.match(d.reply, /whisper/i);
+  assert.ok(!/switch it up/i.test(d.reply), 'quieter outcome keeps the game family');
 });
 
 test('round2 P1-1 coherentAnswer: reply/card mismatch and loud quiet card fixed', () => {
