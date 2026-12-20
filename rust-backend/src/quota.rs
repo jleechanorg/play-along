@@ -93,6 +93,28 @@ pub fn expire_rfc3339(day: u64) -> String {
     format!("{y:04}-{m:02}-{d:02}T00:00:00Z")
 }
 
+/// Map :batchGet results to (service, principal) by document name.
+/// Firestore does NOT guarantee batchGet response order matches request order,
+/// so positional parsing could silently swap/reset counts. Entries are
+/// {"found":{"name":...}} or {"missing":"<name>"}; unmatched names ignored.
+pub fn map_batch_get(got: &Value, svc_name: &str, prin_name: &str) -> (Option<Value>, Option<Value>) {
+    let mut svc = None;
+    let mut prin = None;
+    if let Some(entries) = got.as_array() {
+        for e in entries {
+            if let Some(found) = e.get("found") {
+                match found.get("name").and_then(|n| n.as_str()) {
+                    Some(n) if n == svc_name => svc = Some(found.clone()),
+                    Some(n) if n == prin_name => prin = Some(found.clone()),
+                    _ => {}
+                }
+            }
+            // "missing" entries carry the name and simply leave the slot None.
+        }
+    }
+    (svc, prin)
+}
+
 pub struct FirestoreQuota { pub http: reqwest::Client, pub project: String }
 impl FirestoreQuota {
     async fn token(&self) -> Result<String, QuotaError> {
@@ -119,12 +141,11 @@ impl FirestoreQuota {
         let svc = service_doc(&self.project, day);
         let prin = principal_doc(&self.project, day, uid);
         let (code, got) = self.post(token, ":batchGet",
-            json!({"documents":[svc, prin], "transaction": txn})).await?;
+            json!({"documents":[&svc, &prin], "transaction": txn})).await?;
         if code != 200 { return Err(QuotaError::Unavailable); }
-        let docs: Vec<Option<Value>> = got.as_array().map(|a| a.iter()
-            .map(|e| e.get("found").cloned()).collect()).unwrap_or_default();
-        let svc_doc = docs.first().and_then(|d| d.as_ref());
-        let prin_doc = docs.get(1).and_then(|d| d.as_ref());
+        let (svc_owned, prin_owned) = map_batch_get(&got, &svc, &prin);
+        let svc_doc = svc_owned.as_ref();
+        let prin_doc = prin_owned.as_ref();
         let service_used = int_field(svc_doc, "service_used");
         let distinct = int_field(svc_doc, "distinct_principals");
         let expire = expire_rfc3339(day);
@@ -164,14 +185,15 @@ impl FirestoreQuota {
     }
     pub async fn status(&self, day: u64, uid: &str, limit: usize) -> Result<Value, QuotaError> {
         let token = self.token().await?;
+        let svc = service_doc(&self.project, day);
+        let prin = principal_doc(&self.project, day, uid);
         let (code, got) = self.post(&token, ":batchGet",
-            json!({"documents":[service_doc(&self.project, day), principal_doc(&self.project, day, uid)]})).await?;
+            json!({"documents":[&svc, &prin]})).await?;
         if code != 200 { return Err(QuotaError::Unavailable); }
-        let docs: Vec<Option<Value>> = got.as_array().map(|a| a.iter()
-            .map(|e| e.get("found").cloned()).collect()).unwrap_or_default();
-        let used = turn_ids(docs.get(1).and_then(|d| d.as_ref())).map_or(0, |v| v.len());
+        let (svc_doc, prin_doc) = map_batch_get(&got, &svc, &prin);
+        let used = turn_ids(prin_doc.as_ref()).map_or(0, |v| v.len());
         Ok(status_json(used, limit, uid.starts_with("guest:"),
-            int_field(docs.first().and_then(|d| d.as_ref()), "service_used")))
+            int_field(svc_doc.as_ref(), "service_used")))
     }
 }
 
@@ -201,6 +223,36 @@ mod tests {
     #[test] fn expire_dates() {
         assert_eq!(expire_rfc3339(0), "1970-01-03T00:00:00Z");
         assert_eq!(expire_rfc3339(20454), "2026-01-03T00:00:00Z"); // 2026-01-01 + 2
+    }
+    #[test] fn batch_get_mapped_by_name_not_position() {
+        let svc = service_doc("p", 19);
+        let prin = principal_doc("p", 19, "guest:x");
+        let svc_found = json!({"found":{"name":svc,"fields":{
+            "service_used":{"integerValue":"117"},"distinct_principals":{"integerValue":"3"}}}});
+        let prin_found = json!({"found":{"name":prin,"fields":{
+            "turn_ids":{"arrayValue":{"values":[{"stringValue":"t1"},{"stringValue":"t2"}]}}}}});
+        // Reversed order (principal first): positional parsing would read
+        // service_used=0 and reset the cap; name mapping must not.
+        for got in [json!([prin_found.clone(), svc_found.clone()]),
+                    json!([svc_found.clone(), prin_found.clone()])] {
+            let (s, p) = map_batch_get(&got, &svc, &prin);
+            assert_eq!(int_field(s.as_ref(), "service_used"), 117);
+            assert_eq!(int_field(s.as_ref(), "distinct_principals"), 3);
+            assert_eq!(turn_ids(p.as_ref()).unwrap().len(), 2);
+        }
+        // Missing principal + found service, and vice versa, either order.
+        let got = json!([{"missing":prin}, svc_found.clone()]);
+        let (s, p) = map_batch_get(&got, &svc, &prin);
+        assert_eq!(int_field(s.as_ref(), "service_used"), 117);
+        assert!(p.is_none());
+        let got = json!([prin_found, {"missing":svc}]);
+        let (s, p) = map_batch_get(&got, &svc, &prin);
+        assert!(s.is_none());
+        assert_eq!(turn_ids(p.as_ref()).unwrap().len(), 2);
+        // Unknown names ignored; empty/garbage -> both None.
+        let got = json!([{"found":{"name":"projects/p/databases/(default)/documents/other/1","fields":{}}}]);
+        assert_eq!(map_batch_get(&got, &svc, &prin), (None, None));
+        assert_eq!(map_batch_get(&json!({}), &svc, &prin), (None, None));
     }
     #[test] fn status_shape() {
         let s = status_json(3, 10, true, 119);
