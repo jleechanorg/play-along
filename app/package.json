@@ -8,7 +8,7 @@
     "ios": "expo start --ios",
     "web": "expo start --web",
     "export:web": "expo export --platform web",
-    "test": "node --experimental-strip-types --test tests/transport.test.mjs tests/logic-parity.test.mjs tests/state-parity.test.mjs tests/assistant-adapter.test.mjs",
+    "test": "node --experimental-strip-types --test tests/transport.test.mjs tests/logic-parity.test.mjs tests/state-parity.test.mjs tests/assistant-adapter.test.mjs tests/cloud-record.test.mjs",
     "typecheck": "tsc --noEmit"
   },
   "dependencies": {
