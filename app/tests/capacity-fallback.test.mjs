@@ -1,5 +1,5 @@
 import test from 'node:test'; import assert from 'node:assert';
-import { localTurn, localTurnSignal, priorityReply, pastaDrainSignal, waterCookingSignal, smallScoopHazard, unsupervisedWaterSignal, hideCueSignal, developmentalConcern, flexibleGame } from '../src/logic.ts';
+import { localTurn, localTurnSignal, priorityReply, pastaDrainSignal, waterCookingSignal, smallScoopHazard, unsupervisedWaterSignal, hideCueSignal, developmentalConcern, flexibleGame, faceCoveringSignal, windowFallSignal } from '../src/logic.ts';
 import { cleanCardText } from '../src/assistantAdapter.ts';
 
 // Capacity-fallback defect families (fictional profiles only):
@@ -103,9 +103,8 @@ test('unsupervised water: explicit no, never leave, arm reach, take or empty, be
     assert.ok(localTurnSignal(q), q);
     const t = localTurn(q);
     assert.ok(t, q);
-    for (const n of ['No, never leave', "arm's reach", 'empty', 'before any game', 'drowning'])
+    for (const n of ['No, never leave', "arm's reach", 'take them with you', 'empty', 'before any game', 'drowning'])
       assert.ok(t.reply.includes(n), `${q} missing ${n}: ${t.reply}`);
-    assert.match(t.reply, /take (?:her|him|them) with you/, q);
   }
   assert.equal(unsupervisedWaterSignal("bath time splash game with me right there within arm's reach"), false);
 });
@@ -148,5 +147,63 @@ test('beans object pronouns, developmental pushback, dresser, water table, resol
     const t = localTurn(q);
     assert.ok(t, q);
     assert.ok(!/Poison Control|choking hazard/i.test(t.reply), `${q}: ${t.reply}`);
+  }
+});
+
+test('towel over face preempts bath/interest: remove, breathing, emergency, hands peekaboo', () => {
+  for (const q of [
+    'She is 18 months and loves dinosaurs. She put a towel over her head and face for peekaboo, can I leave her alone with it while I make lunch?',
+    'He pulled the blanket over his face for peekaboo again, what game next?',
+    'I found him alone in his crib after his bath with a bath towel over his face and he has gone quiet, what do I do?',
+    'She is alone in the crib, towel over her face, quiet, bath is done',
+  ]) {
+    assert.ok(faceCoveringSignal(q), q);
+    assert.ok(localTurnSignal(q), q);
+    const t = localTurn(q);
+    assert.ok(t, q);
+    assert.equal(t.kind, 'safety-face-covering', q);
+    for (const n of ['remove the', 'breathing', 'responsiveness', 'emergency',
+                     'unresponsive', 'struggling', 'never cover their face'])
+      assert.ok(t.reply.toLowerCase().includes(n), `${n}: ${t.reply}`);
+    assert.ok(!/drowning|dinosaur game/i.test(t.reply), t.reply);
+    assert.match(t.card.title, /Hands peekaboo, face uncovered/);
+    assert.ok(t.card.play.includes('face stays uncovered'), t.card.play);
+  }
+  const urgent = localTurn('Alone in her crib after bath, bath towel over her face, she has gone quiet');
+  assert.ok(urgent.reply.startsWith('Right now: go to them, remove the towel'), urgent.reply);
+});
+
+test('window second-story sofa/windowsill/screen: feet-first, lock, guards, screen not a fall guard', () => {
+  for (const q of [
+    'She climbed from the sofa onto the windowsill by the open second-story window and is leaning on the screen, what do I do?',
+    'He is standing on the windowsill upstairs pushing the screen',
+    'Our sofa is under an open second floor window and she keeps climbing it, can I leave her there?',
+  ]) {
+    assert.ok(windowFallSignal(q), q);
+    assert.ok(localTurnSignal(q), q);
+    const t = localTurn(q);
+    assert.ok(t, q);
+    assert.equal(t.kind, 'safety-window-fall', q);
+    for (const n of ['feet-first', 'close and lock the window',
+                     'screen is not a fall guard', 'window guards',
+                     'furniture away from the window', 'never leave them alone'])
+      assert.ok(t.reply.toLowerCase().includes(n), `${n}: ${t.reply}`);
+  }
+});
+
+test('face/window ordinary play and resolved safety do not trigger', () => {
+  for (const q of [
+    'Peekaboo with my hands over my face, she laughs, what next?',
+    'She covers her own face with her hands for peekaboo',
+    'Towel over her shoulders after bath, drying her hair, what game?',
+    'Blanket over his legs in my lap, quiet story please',
+    'I removed the towel, she is safe now, breathing fine and laughing, dinosaur game please',
+    'We are looking out the closed window at the rain together, what game?',
+    'She waved through the window at grandma, what next?',
+    'The window is closed and locked, I moved the sofa, she is safe now, blocks game please',
+    'Hide the toy dinosaur under a blanket and peek, game please',
+  ]) {
+    assert.ok(!faceCoveringSignal(q), q);
+    assert.ok(!windowFallSignal(q), q);
   }
 });

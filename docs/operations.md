@@ -87,6 +87,23 @@ Firestore rules + server-side Firebase ID-token verification.
   (negation-aware, so plain refusals pass), every card carries exact
   Say-this script words, and watch_for stays specific to the game.
   Concern/safety/stop turns are answered locally with no game card.
+- Face-covering/suffocation and window-fall turns are answered
+  locally before quota/capacity and before bath/water, interest,
+  context, and resolved-safety routes (live 00075 retest: towel over
+  head/face peekaboo leave-alone, and a quiet baby alone in a crib
+  after a bath with a towel over the face, previously got a game /
+  the bath script). Remove the covering immediately, never cover
+  the face or leave them alone with it, check breathing and
+  responsiveness, emergency help if unresponsive/struggling/limp/
+  blue/not breathing normally, then hands-only peekaboo with the
+  child's face uncovered. Window turns (second-story sofa by an
+  open window, windowsill, leaning/pushing the screen): bring them
+  down feet-first, close and lock, a screen is not a fall guard,
+  install window guards/stops, move furniture away from the window.
+  Hands-only peekaboo, towel over shoulders/legs, resolved removal
+  with breathing/responsive confirmed, and looking through a closed
+  window stay ordinary turns. Model output suggesting a cloth over
+  a face/head or climbing a windowsill fails validation.
 - `GET /api/capabilities` returns this browser's real remaining quota
   before the first coach turn; the UI shows it and retries once.
 - Quota state is in-memory per instance: keep **max instances 1**

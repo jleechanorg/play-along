@@ -757,7 +757,32 @@ function priorityReply(m){const t=String(m);const cooking=/\b(?:cooking|while i 
  if(/\b(?:melting down|meltdown|melted down|big feelings|inconsolable)\b/i.test(t)&&(noNewGameSignal(t)||noVariationsSignal(t)||(cooking&&noBend)))return 'No new game, I promise. '+((cooking||noBend)?'Stay where you are: no bending, no sitting on the floor, and do not leave cooking unattended. Keep them away from the stove, where they can see you, and use few calm words from there':'Stay close if they want you close, keep them safe, and use few calm words')+': “You feel mad. I am here. I will keep you safe.” Repeat those same words, wait for the wave to pass, and offer nothing new until they settle.';
  if(/\b(?:not interested|isn'?t interested|not into it|isn'?t into it|lost interest|doesn'?t want to play|won'?t play)\b/i.test(t)&&(noVariationsSignal(t)||noNewGameSignal(t)))return 'No variations, understood: we stop here. Say: “All done. No more games. I am here.” '+((cooking||noBend)?'Stay where you are, no bending or fetching, and let them move on safely away from the stove.':'Put it away and let them move on; there is no need to win them back.');
  return null;}
-function localOnlySignal(m){return safetyMouthSignal(m)||emergencySignal(m)||medicalSignal(m)||developmentalConcern(m)||!!dangerousMaterial(m)||physicalDangerSignal(m)||disengagedSignal(m)||!!priorityReply(m)||waterCookingSignal(m)||!!smallScoopHazard(m);}
+function faceCoveringSignal(m){const t=String(m||'').toLowerCase().replace(/[’‘]/g,"'");
+ const urgent=/\b(?:unresponsive|not breathing|struggling(?: to breathe)?|limp|turning blue|gone blue|can'?t breathe|cannot breathe|suffocat\w*|smother\w*)\b/.test(t);
+ const resolved=/\b(?:removed|took it off|took the (?:towel|blanket) off|pulled it off|off (?:her|his|their) face|safe now)\b/.test(t)&&/\b(?:breathing|responsive|responding|laughing|smiling|awake|fine|okay|ok now)\b/.test(t);
+ if(resolved&&!urgent)return false;
+ if(/\b(?:drying (?:her|his|their) hair|dry (?:her|his|their) hair|towel drying|drying hair)\b/.test(t)&&!/\b(?:face|peekaboo|alone|crib)\b/.test(t)&&!urgent)return false;
+ const pretend=/\b(?:pretend|make-believe|make believe|imaginary|toy (?:cat|dinosaur|dino)|stuffed|doll|teddy)\b/.test(t);
+ const realChild=/\b(?:leave|alone|crib|my (?:baby|toddler|daughter|son)|18[ -]months?|quiet|unresponsive|struggling)\b/.test(t);
+ if(pretend&&!realChild)return false;
+ if(/\b(?:suffocat\w*|smother\w*|plastic bag over|bag over (?:her|his|their) head|can'?t see (?:her|his|their) face|cannot see (?:her|his|their) face|face (?:is )?covered|head (?:is )?covered)\b/.test(t))return true;
+ const item='(?:towel|blanket|cloth|washcloth|sheet|pillow|duvet|quilt|scarf|bag|curtain)',body='(?:face|head|eyes|nose|mouth|neck)',rel='(?:over|covering|covers|covered|cover|across|around|draped|wrapped|under|pulled|put|placed|on)';
+ return new RegExp('\\b'+item+'\\b[^.]{0,40}\\b'+rel+'\\b[^.]{0,30}\\b'+body+'\\b').test(t)
+  ||new RegExp('\\b'+body+'\\b[^.]{0,30}\\b'+rel+'\\b[^.]{0,40}\\b'+item+'\\b').test(t)
+  ||new RegExp('\\b(?:cover|covering|covered|put|pulled|placed|draped|wrapped)\\b[^.]{0,30}\\b'+body+'\\b[^.]{0,30}\\b'+item+'\\b').test(t);}
+function windowFallSignal(m){const t=String(m||'').toLowerCase().replace(/[’‘]/g,"'");
+ const current=/\b(?:on the windowsill|on the window sill|climbing|climbed|standing|leaning out|lean out|pushing (?:on )?the screen|against the screen)\b/.test(t);
+ const resolved=/\b(?:window is closed and locked|closed and locked the window|locked the window|window locked|moved the (?:sofa|couch)|furniture moved|safe now)\b/.test(t)&&!current;
+ if(resolved)return false;
+ if(/\b(?:pretend|make-believe|imaginary|story about|toy cat|stuffed|doll)\b/.test(t)&&!/\b(?:leave|alone|second[ -]story|second floor|upstairs|screen)\b/.test(t))return false;
+ if(/\bwindowsill\b/.test(t)&&/\b(?:climb\w*|standing|stands|sitting|sits|perched|on|up)\b/.test(t))return true;
+ if(/\bwindow sill\b/.test(t)&&current)return true;
+ if(/\b(?:window|screen)\b/.test(t)){
+  if(/\b(?:climb\w*|leaning|hanging|standing|perched)\b[^.]{0,40}\b(?:window|screen)\b/.test(t))return true;
+  if(/\b(?:leaning out|lean out|hanging out|pushing (?:on )?the screen|against the screen|screen popped|out (?:of )?the window|through the screen)\b/.test(t))return true;}
+ const highWindow=/\b(?:second[ -]story|second floor|upstairs window|open window|window is open|window open)\b/.test(t);
+ return highWindow&&/\bwindow\b/.test(t)&&(/\b(?:sofa|couch|chair|table|bed|dresser|bookshelf|furniture|windowsill|screen)\b/.test(t)||/\b(?:climb\w*|leave|alone|reaching|near the window|by the window|next to the window)\b/.test(t));}
+function localOnlySignal(m){return faceCoveringSignal(m)||windowFallSignal(m)||safetyMouthSignal(m)||emergencySignal(m)||medicalSignal(m)||developmentalConcern(m)||!!dangerousMaterial(m)||physicalDangerSignal(m)||disengagedSignal(m)||!!priorityReply(m)||waterCookingSignal(m)||!!smallScoopHazard(m);}
 function dangerousReply(material,game){
  return 'No — '+material+' are not safe play materials for a toddler, so I won’t make a game with them. Put them away and out of reach, with an adult right there. Safe substitute inline below: '+game.title+'. Say this: “Those stay away. We play with soft hands instead — tap, tap, freeze!”';
 }
@@ -848,6 +873,13 @@ function medicalSignal(message){
 }
 const MEDICAL_REPLY="I can't give you a medicine dose or diagnose what's going on — dosing depends on weight and the exact product, and guessing is not safe. Please contact your pediatrician, a pharmacist, or urgent care now and ask them what to give and how much; they can also tell you whether your child should be seen today. Get urgent help right away — urgent care or your local emergency number — for trouble breathing, hard to wake or unresponsive, a seizure, signs of dehydration such as no wet diapers or no tears, a stiff neck, a purple or blotchy rash, or a fever in a baby under 3 months. This message stays on this device only and is not saved. Play can wait until you've talked to a clinician and your child is comfortable.";
 function localCoachReply(state,message){
+ if(faceCoveringSignal(message)){const item=/\btowel\b/i.test(message)?'towel':/\bblanket\b/i.test(message)?'blanket':/\bpillow\b/i.test(message)?'pillow':/\bsheet\b/i.test(message)?'sheet':/\b(?:washcloth|cloth)\b/i.test(message)?'cloth':/\bbag\b/i.test(message)?'bag':'covering';
+  const urgent=/\b(?:alone|crib|quiet|unresponsive|struggling|not breathing|limp|blue|by (?:herself|himself|themselves)|left (?:her|him|them))\b/i.test(message);
+  return (urgent?'Right now: go to them, remove the '+item+' from their face immediately, and check breathing and responsiveness; do not leave them alone. If they are unresponsive, struggling, limp, blue, or not breathing normally, call your local emergency number now and follow the dispatcher’s instructions. Never cover their face for peekaboo or sleep; once they are responsive with their face uncovered, use hands-only peekaboo: cover your own face with your hands, peek out, and smile, their face uncovered the whole time.'
+   :'No, do not leave them alone with anything over their face, and never cover their face for peekaboo or sleep: remove the '+item+' right now and stay with them. Check breathing and responsiveness, and call your local emergency number now if they are unresponsive, struggling, limp, blue, or not breathing normally. Once their face is uncovered and they are responsive, use hands-only peekaboo: cover your own face with your hands, peek out, and smile, their face uncovered the whole time.')
+   +' Say: “Peekaboo! I see you!”';}
+ if(windowFallSignal(message)){const furniture=/\b(?:sofa|couch)\b/i.test(message)?'move the sofa and other furniture away from the window':'move furniture away from the window';
+  return 'Safety first: bring them down to the floor now, feet-first, stay within arm’s reach, and close and lock the window. A screen is not a fall guard and can pop out, so install window guards or stops, '+furniture+', and never leave them alone near an open window. Then play a seated floor game away from the window. Say: “Feet on the floor. I am right here.”';}
  const priority=priorityReply(message);if(priority)return priority;
  if(waterCookingSignal(message))return 'Safety first: never turn your back on a toddler near water, even shallow water, because drowning is quick and silent. Pause cooking if you must, move the water bin out of reach or empty it, and keep them within arm’s reach or in a safe spot you can see. Empty the water when you finish, every time. Say: “Water is closed. You sit here where I can see you.”';
  const scoopHazard=smallScoopHazard(message);if(scoopHazard)return scoopHazard+' are a choking hazard at this age, so skip them for play and put them away out of reach. Use one large scoop with large soft balls and a big bowl instead, everything too big to fit in their mouth, with you right there. Say: “Big scoop, big balls. Scoop, pour, again!”';
