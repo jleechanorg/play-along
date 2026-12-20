@@ -18,6 +18,7 @@ use std::{
     time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
 use tokio::sync::{Mutex, OwnedSemaphorePermit, Semaphore, mpsc};
+mod quota;
 use tower_http::{services::ServeDir, set_header::SetResponseHeaderLayer};
 
 const MODEL: &str = "deepseek/deepseek-v4.1-flash-1214";
@@ -52,6 +53,7 @@ struct Config {
     guest_ai: bool,
     jwks: Mutex<Option<(Instant, JwkSet)>>,
     quotas: Mutex<Quotas>,
+    quota_firestore: bool,
     concurrent: Arc<Semaphore>,
 }
 #[derive(Default)]
@@ -194,6 +196,43 @@ fn quota_status_day(q: &Quotas, day: u64, uid: &str) -> Value {
             "service_remaining":SERVICE_LIMIT})
     }
 }
+
+fn quota_limit(uid: &str) -> usize {
+    if uid.starts_with("guest:") { GUEST_LIMIT } else { USER_LIMIT }
+}
+fn firestore_quota(app: &Config) -> quota::FirestoreQuota {
+    quota::FirestoreQuota { http: app.http.clone(), project: app.firebase_project.clone() }
+}
+/// Quota dispatch: Firestore shared store when PLAYALONG_QUOTA_STORE=firestore
+/// (quota_firestore), otherwise the in-memory store. Default is memory/off.
+async fn reserve_quota(app: &Config, day: u64, uid: &str, turn_id: &str) -> Result<(), Error> {
+    if app.quota_firestore {
+        firestore_quota(app).reserve(day, uid, quota_limit(uid), turn_id).await
+            .map_err(|e| err(StatusCode::from_u16(e.status()).unwrap(), e.detail())).map(|_| ())
+    } else {
+        reserve(&mut *app.quotas.lock().await, day, uid, turn_id)
+    }
+}
+async fn refund_quota(app: &Config, day: u64, uid: &str, turn_id: &str) {
+    if app.quota_firestore {
+        firestore_quota(app).refund(day, uid, quota_limit(uid), turn_id).await;
+    } else {
+        refund(&mut *app.quotas.lock().await, day, uid, turn_id);
+    }
+}
+/// Post-success quota for the answer payload. A Firestore status failure
+/// degrades to a zeroed status (the turn already succeeded); capabilities
+/// is the fail-closed surface.
+async fn quota_status_now(app: &Config, day: u64, uid: &str) -> Value {
+    if app.quota_firestore {
+        let limit = quota_limit(uid);
+        firestore_quota(app).status(day, uid, limit).await
+            .unwrap_or_else(|_| quota::status_json(0, limit, uid.starts_with("guest:"), quota::SERVICE_LIMIT))
+    } else {
+        quota_status(&*app.quotas.lock().await, uid)
+    }
+}
+
 fn guest_uid(headers: &HeaderMap) -> Result<String, Error> {
     // Fair-share guest quota: a random per-browser id (no personal info)
     // gets its own small daily allowance inside the global service cap,
@@ -287,7 +326,7 @@ async fn admit(app: &Config, headers: &HeaderMap, a: &Ask)
     let permit = app.concurrent.clone().try_acquire_owned()
         .map_err(|_| err(StatusCode::TOO_MANY_REQUESTS, "AI chat is busy."))?;
     let day = now_seconds() / 86_400;
-    reserve(&mut *app.quotas.lock().await, day, &uid, &a.turn_id)?;
+    reserve_quota(app, day, &uid, &a.turn_id).await?;
     Ok((uid, key, permit, day))
 }
 
@@ -295,10 +334,10 @@ async fn ai_chat(State(App(app)): State<App>, headers: HeaderMap, Json(a): Json<
     let (uid, key, _permit, day) = admit(&app, &headers, &a).await?;
     let (mut answer, served) = match call_model(&app.http, &app.model_endpoint, &key, &a).await {
         Ok(v) => v,
-        Err(e) => { refund(&mut *app.quotas.lock().await, day, &uid, &a.turn_id); return Err(e); }
+        Err(e) => { refund_quota(&app, day, &uid, &a.turn_id).await; return Err(e); }
     };
     answer.card.watch_for = serve_and_return_cue(&a.track, a.age_months, a.rung);
-    let quota = quota_status(&*app.quotas.lock().await, &uid);
+    let quota = quota_status_now(&app, day, &uid).await;
     Ok(Json(json!({"reply":answer.reply,"card":answer.card,"model":served,"quota":quota})))
 }
 
@@ -696,7 +735,7 @@ async fn run_stream(job: StreamJob) {
 
     // Flush headers immediately so no proxy buffers waiting for first text.
     if !send_bounded(&tx, ": open\n\n".to_owned()).await {
-        refund(&mut *app.quotas.lock().await, day, &uid, &ask.turn_id);
+        refund_quota(&app, day, &uid, &ask.turn_id).await;
         return;
     }
 
@@ -886,7 +925,7 @@ async fn run_stream(job: StreamJob) {
 
     if disconnected {
         if should_refund(emitted) {
-            refund(&mut *app.quotas.lock().await, day, &uid, &ask.turn_id);
+            refund_quota(&app, day, &uid, &ask.turn_id).await;
         }
         return;
     }
@@ -929,7 +968,7 @@ async fn run_stream(job: StreamJob) {
             }
             let _ = emitted; // final count; quota is kept on success
             answer.card.watch_for = serve_and_return_cue(&ask.track, ask.age_months, ask.rung);
-            let quota = quota_status(&*app.quotas.lock().await, &uid);
+            let quota = quota_status_now(&app, day, &uid).await;
             let event = sse_event("answer", &json!({
                 "reply": answer.reply, "card": answer.card,
                 "model": served, "quota": quota,
@@ -943,7 +982,7 @@ async fn run_stream(job: StreamJob) {
     eprintln!("playalong_provider_failure category={category}");
     let refunded = should_refund(emitted);
     if refunded {
-        refund(&mut *app.quotas.lock().await, day, &uid, &ask.turn_id);
+        refund_quota(&app, day, &uid, &ask.turn_id).await;
     }
     let event = sse_event("error", &json!({
         "error": STREAM_ERROR_COPY,
@@ -965,6 +1004,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         guest_ai: env::var("PLAYALONG_GUEST_AI").as_deref() == Ok("1"),
         jwks: Mutex::new(None),
         quotas: Mutex::new(Quotas::default()),
+        quota_firestore: env::var("PLAYALONG_QUOTA_STORE").as_deref() == Ok("firestore"),
         concurrent: Arc::new(Semaphore::new(2)),
     }));
     let router = Router::new()
@@ -974,9 +1014,17 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
             // this browser's fair-share guest allowance.
             let day = now_seconds() / 86_400;
             let uid = guest_uid(&headers).unwrap_or_else(|_| GUEST_OWNER.to_owned());
-            let q = c.quotas.lock().await;
-            let quota = quota_status_day(&q, day, &uid);
-            Json(json!({"service":"playalong-rust","live_ai":c.api_key.is_some(),"live_ai_guest":c.api_key.is_some()&&c.guest_ai,"model":MODEL,"quota":quota}))
+            let limit = quota_limit(&uid);
+            let (quota, store_ok) = if c.quota_firestore {
+                match firestore_quota(&c).status(day, &uid, limit).await {
+                    Ok(q) => (q, true),
+                    Err(_) => (quota::status_json(limit, limit, uid.starts_with("guest:"), quota::SERVICE_LIMIT), false),
+                }
+            } else {
+                let q = c.quotas.lock().await;
+                (quota_status_day(&q, day, &uid), true)
+            };
+            Json(json!({"service":"playalong-rust","live_ai":c.api_key.is_some()&&store_ok,"live_ai_guest":c.api_key.is_some()&&c.guest_ai&&store_ok,"model":MODEL,"quota":quota}))
         }))
         .route("/api/chat", post(ai_chat).layer(DefaultBodyLimit::max(MAX_BODY)))
         .route("/api/chat/stream", post(ai_chat_stream).layer(DefaultBodyLimit::max(MAX_BODY)))
@@ -1100,7 +1148,7 @@ mod tests {
         let config = App(Arc::new(Config {
             http:http.clone(), model_endpoint, firebase_project:"fixture".into(),
             api_key:Some("fixture-only".into()), guest_ai:true, jwks:Mutex::new(None),
-            quotas:Mutex::new(Quotas::default()), concurrent:Arc::new(Semaphore::new(2))
+            quotas:Mutex::new(Quotas::default()), quota_firestore:false, concurrent:Arc::new(Semaphore::new(2))
         }));
         let api = Router::new().route("/api/chat", post(ai_chat)).with_state(config);
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
@@ -1120,7 +1168,10 @@ mod tests {
             let body: Value = res.json().await.unwrap();
             let expected = format!("{expected} Wait a beat, then copy or answer what they offer.");
             assert_eq!(body, json!({"reply":"Try a playful variation.","card":{
-                "title":"Soft toy","play":authored,"watch_for":expected},"model":MODEL}));
+                "title":"Soft toy","play":authored,"watch_for":expected},"model":MODEL,
+                "quota":{"used":i + 1,"limit":GUEST_LIMIT,
+                    "remaining":GUEST_LIMIT - (i + 1),"scope":"browser",
+                    "service_remaining":SERVICE_LIMIT - (i + 1)}}));
             assert_eq!(body["card"]["play"].as_str().unwrap().chars().count(),330);
             assert!(body["card"]["watch_for"].as_str().unwrap().chars().count() <= 220);
         }
@@ -1273,7 +1324,23 @@ mod tests {
         assert_eq!(request(&a, true)["provider"]["require_parameters"], true);
     }
 
+    /// Provider answer JSON with `reply` first, as the strict schema orders
+    /// it and as the extractor requires to stream. Building this with
+    /// `json!(...).to_string()` would sort keys alphabetically (serde_json
+    /// without preserve_order), silently making every loopback fixture
+    /// card-first/non-streamable: sentences would only ever come from the
+    /// post-validation flush, and an unsafe card would refund instead of
+    /// retracting. String values still go through serde_json escaping.
+    fn answer_content(reply: &str, title: &str, play: &str, watch_for: &str) -> String {
+        format!("{{\"reply\":{},\"card\":{{\"title\":{},\"play\":{},\"watch_for\":{}}}}}",
+            serde_json::to_string(reply).unwrap(),
+            serde_json::to_string(title).unwrap(),
+            serde_json::to_string(play).unwrap(),
+            serde_json::to_string(watch_for).unwrap())
+    }
     fn sse_provider_body(content: &str, model: &str) -> String {
+        assert!(content.starts_with("{\"reply\":"),
+            "stream fixture must be reply-first or it tests the non-streamable path: {content}");
         // Split the answer JSON into provider-like content deltas.
         let mut body = String::new();
         for part in chunk_str(content, 17) {
@@ -1300,7 +1367,7 @@ mod tests {
         let config = Arc::new(Config {
             http, model_endpoint, firebase_project: "fixture".into(),
             api_key: Some("fixture-only".into()), guest_ai: true, jwks: Mutex::new(None),
-            quotas: Mutex::new(Quotas::default()), concurrent: Arc::new(Semaphore::new(2)),
+            quotas: Mutex::new(Quotas::default()), quota_firestore: false, concurrent: Arc::new(Semaphore::new(2)),
         });
         let api = Router::new()
             .route("/api/chat", post(ai_chat))
@@ -1325,9 +1392,8 @@ mod tests {
     }
     #[tokio::test]
     async fn stream_loopback_sentence_before_answer_with_card_and_quota() {
-        let content = json!({"reply": "What a fun hiding game. Let\u{2019}s play it again.",
-            "card": {"title": "Basket Cat", "play": "Hide a stuffed cat in a basket while they watch.",
-                "watch_for": "Generic cue."}}).to_string();
+        let content = answer_content("What a fun hiding game. Let\u{2019}s play it again.",
+            "Basket Cat", "Hide a stuffed cat in a basket while they watch.", "Generic cue.");
         let (url, config, api_task, provider_task) =
             stream_fixture(sse_provider_body(&content, MODEL)).await;
         let (status, ctype, body) = post_stream(&url, "stream-happy-0001").await;
@@ -1336,6 +1402,10 @@ mod tests {
         let sentence_at = body.find("event: sentence").expect("sentence event");
         let answer_at = body.find("event: answer").expect("answer event");
         assert!(sentence_at < answer_at, "text precedes card: {body}");
+        // Two sentence events (seq 0 incremental, seq 1 flush tail), not a
+        // single flush of the whole reply after validation.
+        assert_eq!(body.matches("event: sentence").count(), 2, "{body}");
+        assert!(body.contains("\"seq\":0") && body.contains("\"seq\":1"), "{body}");
         assert!(body.contains("What a fun hiding game."));
         assert!(body.contains("Basket Cat"));
         assert!(body.contains("A look or reach toward where the toy went."),
@@ -1347,14 +1417,16 @@ mod tests {
     }
     #[tokio::test]
     async fn stream_loopback_unsafe_card_retracts_without_refund() {
-        let content = json!({"reply": "What a fun hiding game. Let\u{2019}s play it again.",
-            "card": {"title": "Coin Hunt", "play": "Hide coins in a cup.",
-                "watch_for": "Look."}}).to_string();
+        let content = answer_content("What a fun hiding game. Let\u{2019}s play it again.",
+            "Coin Hunt", "Hide coins in a cup.", "Look.");
         let (url, config, api_task, provider_task) =
             stream_fixture(sse_provider_body(&content, MODEL)).await;
         let (status, _, body) = post_stream(&url, "stream-retract-01").await;
         assert_eq!(status, StatusCode::OK);
         assert!(body.contains("event: sentence"), "clean sentence was shown: {body}");
+        assert!(body.contains("What a fun hiding game."), "{body}");
+        assert!(!body.contains("play it again"),
+            "held tail sentence is never flushed past a failed card: {body}");
         assert!(body.contains("\"retract\":true"), "{body}");
         assert!(body.contains("\"refunded\":false"), "{body}");
         assert!(!body.contains("Coin Hunt"), "card never sent");
@@ -1367,9 +1439,8 @@ mod tests {
     }
     #[tokio::test]
     async fn stream_loopback_unsafe_reply_refunds_and_releases_turn_id() {
-        let content = json!({"reply": "This means a developmental delay. Try blocks.",
-            "card": {"title": "Blocks", "play": "Stack big blocks.",
-                "watch_for": "Look."}}).to_string();
+        let content = answer_content("This means a developmental delay. Try blocks.",
+            "Blocks", "Stack big blocks.", "Look.");
         let (url, config, api_task, provider_task) =
             stream_fixture(sse_provider_body(&content, MODEL)).await;
         let (status, _, body) = post_stream(&url, "stream-refund-001").await;
@@ -1387,9 +1458,8 @@ mod tests {
     }
     #[tokio::test]
     async fn stream_loopback_wrong_model_emits_nothing_and_refunds() {
-        let content = json!({"reply": "What a fun hiding game. Let\u{2019}s play it again.",
-            "card": {"title": "Basket Cat", "play": "Hide a stuffed cat in a basket.",
-                "watch_for": "Look."}}).to_string();
+        let content = answer_content("What a fun hiding game. Let\u{2019}s play it again.",
+            "Basket Cat", "Hide a stuffed cat in a basket.", "Look.");
         let (url, config, api_task, provider_task) =
             stream_fixture(sse_provider_body(&content, "some/other-model")).await;
         let (status, _, body) = post_stream(&url, "stream-model-0001").await;
