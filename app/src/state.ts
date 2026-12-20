@@ -29,6 +29,7 @@ export function sanitizeSession(raw: unknown): Session {
     track: TRACKS.includes(s.track as Track) ? s.track as Track : DEFAULT_SESSION.track,
     rung: Math.min(6, Math.max(1, Number.isFinite(Number(s.rung)) && s.rung!=null ? Math.round(Number(s.rung)) : DEFAULT_SESSION.rung)),
     interest: clean(s.interest, 120) ?? DEFAULT_SESSION.interest,
+    ...(clean(s.materials, 80) ? { materials: clean(s.materials, 80) } : {}),
     note: clean(s.note, 240),
     ...(typeof s.ageKnown === 'boolean' ? { ageKnown: s.ageKnown } : {}),
     ...(Number.isFinite(Number(s.ageAsks)) && s.ageAsks != null ? { ageAsks: Math.min(9, Math.max(0, Math.round(Number(s.ageAsks)))) } : {}),

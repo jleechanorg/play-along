@@ -76,7 +76,7 @@ test('adversarial script on every card + age fit + watch varies', () => {
   const help = flexibleGame({ start: 2, ageMonths: 36, outcome: 'help' }, 'With help', 0);
   assert.match(help.prompt, /same game|easier and slower/);
   const notyet = flexibleGame({ start: 2, ageMonths: 36, outcome: 'notyet' }, 'Not yet', 0);
-  assert.match(notyet.prompt, /all done, or one gentle try/);
+  assert.match(notyet.prompt, /[Aa]ll done, or one gentle try/);
 });
 test('adversarial dedupe: soup-pot repeat swapped, previous cards sent', () => {
   const prev = ['Dino soup in a block pot', 'Soup pot stirring game'];

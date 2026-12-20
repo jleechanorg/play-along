@@ -1,10 +1,10 @@
 // Pure adapter: chat messages + PlayAlong session -> Rust Ask; Answer JSON
 // validation. UI-runtime specific streaming lives in assistantAdapter.ts;
 // the Rust backend returns one JSON document (reply + game card), not SSE.
-import { parseAgeMonths, interestUpdate, localTurnSignal, sensitiveReplySignal, developmentalConcern, medicalSignal, injectionSignal, privacySignal, mergeConstraints, cleanInterestCandidate, completeSentences, neutralizePronouns } from './logic.ts';
+import { parseAgeMonths, interestUpdate, localTurnSignal, sensitiveReplySignal, developmentalConcern, medicalSignal, injectionSignal, privacySignal, mergeConstraints, cleanInterestCandidate, parseFlex, fixPronounGrammar, repairTruncatedPlay, playIsTruncated } from './logic.ts';
 
 export type Track = 'memory' | 'communication' | 'problem_solving' | 'social_pretend';
-export interface Session { ageMonths: number; track: Track; rung: number; interest?: string; note?: string; ageKnown?: boolean; ageAsks?: number; constraints?: string }
+export interface Session { ageMonths: number; track: Track; rung: number; interest?: string; materials?: string; note?: string; ageKnown?: boolean; ageAsks?: number; constraints?: string }
 export interface GameCardData { title: string; play: string; watch_for: string; script: string }
 // Structural subset of the kit's ChatMessage (role + text parts); `content`
 // is kept so plain {role, content} fixtures stay valid in tests.
@@ -69,7 +69,7 @@ export function buildAsk(messages: readonly Msg[], s: Session, turnId: string) {
     ...(s.interest ? { interest: s.interest.slice(0, 120) } : {}),
     ...(s.note ? { note: s.note.slice(0, 240) } : {}), history,
     previous_cards: previousCards(messages),
-    ...(s.constraints ? { constraints: s.constraints.slice(0, 160) } : {}),
+    ...((s.constraints || s.materials) ? { constraints: [s.constraints, s.materials ? 'only have ' + s.materials : ''].filter(Boolean).join('; ').slice(0, 160) } : {}),
     ...(outcome ? { outcome } : {}),
   };
 }
@@ -87,13 +87,13 @@ export function capitalizeTitle(title: string): string {
 export function parseAnswer(raw: string): Answer {
   const a: { reply?: unknown; card?: Partial<GameCardData> | null } = JSON.parse(raw);
   if (typeof a?.reply !== 'string' || !a.reply.trim()) throw new Error('bad answer shape');
-  if (a.card == null) return { reply: completeSentences(neutralizePronouns(a.reply)), card: null };
+  if (a.card == null) return { reply: a.reply, card: null };
   if (typeof a.card.title !== 'string' || !a.card.title.trim() || typeof a.card.play !== 'string' || !a.card.play.trim() || typeof a.card.watch_for !== 'string' || !a.card.watch_for.trim()) {
     throw new Error('bad answer shape');
   }
   // Every card carries an exact say-this script; an older server that
   // drops the field gets a quoted fallback instead of a script-less card.
-  let play = completeSentences(cleanSayDuplication(a.card.play));
+  let play = cleanSayDuplication(a.card.play);
   let script = typeof a.card.script === 'string' && a.card.script.trim()
     ? a.card.script.trim() : '';
   // The exact words live in `script` (rendered as Say this); the same
@@ -103,16 +103,13 @@ export function parseAnswer(raw: string): Answer {
   if (say) {
     if (!script) script = `“${say[1].trim()}”`;
     play = play.replace(say[0], ' ').replace(/\s{2,}/g, ' ').replace(/\s+([.!?])/g, '$1').trim();
-    // Lifting Say out must never leave "...in front of your child and".
-    play = completeSentences(play);
+    if (play && !/[.!?]$/.test(play)) play += '.';
   }
   if (!script) script = '“Your turn — what happens next?”';
+  play = playIsTruncated(play) ? repairTruncatedPlay(play) : fixPronounGrammar(play);
   if (!play) play = 'Play it together, one turn each, and copy what they offer.';
-  return { reply: completeSentences(neutralizePronouns(a.reply)),
-    card: { title: capitalizeTitle(neutralizePronouns(a.card.title)),
-      play: completeSentences(neutralizePronouns(play)),
-      watch_for: completeSentences(neutralizePronouns(a.card.watch_for)),
-      script: neutralizePronouns(script) } };
+  const watch = playIsTruncated(a.card.watch_for) ? repairTruncatedPlay(a.card.watch_for) : fixPronounGrammar(a.card.watch_for);
+  return { reply: fixPronounGrammar(a.reply), card: { title: capitalizeTitle(fixPronounGrammar(a.card.title)), play, watch_for: watch, script: fixPronounGrammar(script) } };
 }
 
 export function guestHeaders(guestId: string): Record<string, string> {
@@ -132,6 +129,10 @@ export function updateSession(s: Session, text: string): Session {
   if (!developmentalConcern(text) && !medicalSignal(text) && !injectionSignal(text) && !privacySignal(text)) {
     const interest = interestUpdate(text);
     if (interest) s.interest = interest;
+    const flex = parseFlex(text);
+    if (flex.materials) s.materials = flex.materials;
+    else if (flex.interest && /\b(?:cushions?|socks?|pillows?)\b/i.test(flex.interest)) s.materials = flex.interest;
+    if (/\b(?:no materials|no toys?|hands and voices only)\b/i.test(text)) s.materials = undefined;
   }
   return s;
 }
