@@ -32,6 +32,19 @@ Firestore rules + server-side Firebase ID-token verification.
 - Signed-in: 20 turns/day per account, same service cap.
 - Provider failures refund the reserved turn. Suggested games are
   deterministic/local and always work when quota is exhausted.
+- A turn never dead-ends server-side: on any model, validation, or
+  provider failure (before or after a streamed sentence) the server
+  refunds unconditionally and serves a deterministic constraint-aware
+  local fallback answer+card in the normal answer event
+  (`fallback:true, refunded:true`, plus `retract:true` when a sentence
+  was already shown). Errored/retracted turns are never charged and
+  their turn_id is released; only successful model turns keep
+  duplicate turn_id 409 semantics. Ball/object sizing (under 36
+  months or mouthing: any ball explicitly large, soft, clean, too big
+  to fit in their mouth; no finger-mouthing substitutes) and
+  hands-free turns (one hand / voice only / cooking: voice, whisper,
+  looking only; nothing near the stove means no stove/stir/pot) are
+  validated server-side and take the same playable fallback.
 - Concurrency: 12 model turns at once; further turns queue up to 5s
   before a busy 429 (returned before any quota reservation, so never
   charged). The client also retries busy with backoff on the same
@@ -42,7 +55,8 @@ Firestore rules + server-side Firebase ID-token verification.
   the quota reservation refunded. Stated constraints (zero prep, one
   hand, quiet/meltdown), failure pivots, and transition completion
   (e.g. hand washing must soap and rinse) are validated server-side;
-  a violating model answer is rejected and refunded. Unsafe
+  a violating model answer is rejected, refunded, and replaced with
+  the playable local fallback (never an error dead-end). Unsafe
   instructions (furniture climbing/standing, jumping down/off, small
   beads/marbles/coins/small parts) are likewise rejected server-side
   (negation-aware, so plain refusals pass), every card carries exact

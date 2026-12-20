@@ -239,7 +239,7 @@ export function adaptation(message: string, state?: LogicState): string{
  const m=String(message);
  if(/\b(?:(?:beads?|coins?|marbles?|grapes?|small [^.,;]{0,20}) in (?:his|her|their) mouth|chewing on (?:small|a bead|a coin))\b/i.test(m))return BEADS_REPLY;
  if(/\b(?:standing|stood) (?:up )?in the (?:tub|bath|bathtub)\b/i.test(m))return 'Safety first: hold them steady, sit them down in the tub, and turn the hot water off. Bath play stays seated with an adult right there.';
- if(/\b(?:coins?|plastic bags?|marbles?|small parts|batteries)\b/i.test(m))return 'Keep coins, marbles, and plastic bags away — choking and suffocation risks. Use a large soft cloth or ball instead, with an adult right there.';
+ if(/\b(?:coins?|plastic bags?|marbles?|small parts|batteries)\b/i.test(m))return 'Keep coins, marbles, and plastic bags away — choking and suffocation risks. Use a large, soft, clean cushion or ball, too big to fit in their mouth, instead, with an adult right there.';
  if(/\b(?:real pills?|medicine|pills? as props)\b/i.test(m))return 'Never use real pills or medicine as props. Pretend with empty hands or a soft toy, and keep medicine locked away with an adult.';
  if(/\bhot water\b/i.test(m))return 'Use pretend or cool water only, never hot water, with an adult right there.';
  if(/\b(?:jump off|top of the slide|climb.*(?:high|top))\b/i.test(m))return 'Keep feet safe: stay close as the adult, offer a lower climb or a big stomp on the ground as the choice instead of jumping from up high.';
@@ -256,7 +256,7 @@ export function adaptation(message: string, state?: LogicState): string{
  if(/\byawn\w*\b/i.test(m))return 'That yawn is the cue: wind down to a quiet song, cuddle, and rest. Save big play for after sleep.';
  if(/\bupset (?:about|because|and|but)\b|\bis upset\b/i.test(m))return 'They feel upset, and that makes sense. Stay close and calm, name it in a few words, and offer a safe choice instead.';
  if(/\b(?:banana|mash\w*)\b/i.test(m))return 'Perfect safe swap: mash together with the spoon, take turns, and narrate soft and squishy. That is the game now.';
- if(/\b(?:mouths|mouthing)\b/i.test(m))return 'Mouthing is how babies explore. Offer one large, soft, washable toy to mouth and bang, and watch closely — no small parts.';
+ if(/\b(?:mouths|mouthing)\b/i.test(m))return 'Mouthing is how babies explore. Offer one large, soft, clean cushion, too big to fit in their mouth, to squeeze and pat, and watch closely — no small parts, and no small balls.';
  if(/\b(?:climb|jump)\b/i.test(m))return 'Keep it low and soft: cushions on the floor, an adult right there, and a move-and-freeze body game instead of climbing furniture.';
  if(/\b(?:wet hands|wipes them|hates getting)\b/i.test(m))return 'Okay — dry hands it is. Offer a towel to wipe, let them choose dry or pretend splash, and never push touching.';
  if(/\b(?:pours?|pouring|spills?)\b/i.test(m))return 'Pouring is the game. Put a towel under the cups, use a little cool water, and narrate: “Pour… spill! Wipe together.”';

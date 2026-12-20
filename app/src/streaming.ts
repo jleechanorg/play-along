@@ -10,14 +10,16 @@
 // (SSE parsing + turn orchestration); the extractor / sentence safety
 // buffer live server-side in Rust.
 //
-// Fallback rule (the safety/quota contract): the JSON path
-// (POST /api/chat, SAME turn_id) is used iff no sentence was ever shown,
-// so there is no double charge and no visible change — the server
-// refunds/releases the turn_id whenever it fails before emitting a
-// sentence. Once a sentence is shown, a later failure throws
-// RetractError and the caller substitutes the local fallback game
-// instead of re-calling the model, because a shown sentence is not
-// refunded (refunding would let a client farm partial replies free).
+// Fallback rule (the safety/quota contract): the server never
+// dead-ends a turn. On any model/validation/provider failure it
+// refunds unconditionally and serves a deterministic constraint-aware
+// local fallback in the normal answer event (fallback:true,
+// refunded:true, retract:true when a sentence was already shown, so
+// the final reply replaces it). The error-event handling below is
+// retained for network failures and older servers: the JSON path
+// (POST /api/chat, SAME turn_id) is used iff no sentence was ever
+// shown; once a sentence is shown, a later failure throws
+// RetractError and the caller substitutes the local fallback game.
 import { parseAnswer, type Answer } from './transport.ts';
 
 export interface SseEvent { event: string; data: string }
