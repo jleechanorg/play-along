@@ -9,7 +9,8 @@ import {
 import { createAssistantChatModel } from './src/assistantAdapter';
 import { QUICK_REPLIES, type GameCardData, type Session } from './src/transport';
 import { GameCard } from './src/GameCard';
-import { CHILD_TAPS, childTap, enterChildMode, exitChildMode, loadGuestId, loadSession, saveSession, parseShareLink, shareMessage, shareBaseUrl, resetAll, resetTap, thinkingLabel, type ChildState, createResilientStore, type KV } from './src/state';
+import { CHILD_TAPS, childTap, enterChildMode, exitChildMode, loadGuestId, loadSession, saveSession, parseShareLink, shareMessage, shareBaseUrl, resetAll, resetTap, thinkingLabel, boundConversation, CONVERSATION_KEY, type ChildState, type Row, createResilientStore, type KV } from './src/state';
+import { createCloudSync, CLOUD_STATUS_TEXT, type CloudStatus, type CloudSync } from './src/cloudSync';
 
 const API_BASE = process.env.EXPO_PUBLIC_API_BASE ?? (Platform.OS === 'web' ? '' : 'https://playalong-nuf24ayg7a-uc.a.run.app');
 const nativeStore = Platform.OS === 'web' ? null : createResilientStore(AsyncStorage);
@@ -45,12 +46,42 @@ export default function App() {
     () => createAssistantChatModel({
       apiBase: API_BASE, guestId,
       getSession: () => session.current,
-      onSession: s => { session.current = s; saveSession(store, s); },
+      onSession: s => { session.current = s; saveSession(store, s); cloudRef.current?.capture({ session: s, conversation: rowsRef.current }); },
       onCard: c => { lastCard.current = c; },
     }),
     [guestId],
   );
   const runtime = useLocalRuntime(adapter);
+  const rowsRef = useRef<Row[]>([]);
+  const [cloudStatus, setCloudStatus] = useState<CloudStatus>('signed-out');
+  const cloudRef = useRef<CloudSync | null>(null);
+  useEffect(() => {
+    if (Platform.OS !== 'web') return; // native sign-in is a later slice
+    let stop: (() => void) | undefined; let live = true;
+    import('./src/cloud').then(({ createWebCloudBackend }) => {
+      if (!live) return;
+      const sync = createCloudSync({
+        backend: createWebCloudBackend(), store,
+        getLocal: () => ({ session: session.current, conversation: rowsRef.current }),
+        applyRemote: copy => {
+          if (copy) {
+            session.current = copy.session; saveSession(store, copy.session);
+            rowsRef.current = copy.conversation;
+            runtime.thread.reset(copy.conversation.map(r => ({ role: r.role, content: [{ type: 'text' as const, text: r.text }] })));
+          } else {
+            session.current = resetAll(store); rowsRef.current = []; lastCard.current = null;
+            runtime.thread.reset();
+          }
+        },
+        onStatus: setCloudStatus,
+      });
+      cloudRef.current = sync;
+      stop = sync.start();
+    }).catch(() => setCloudStatus('failed'));
+    return () => { live = false; stop?.(); };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+  const captureCloud = () => cloudRef.current?.capture({ session: session.current, conversation: rowsRef.current });
   const [shareNote, setShareNote] = useState('');
   const [resetArmedAt, setResetArmedAt] = useState<number | null>(null);
   const onStartOver = () => {
@@ -60,6 +91,7 @@ export default function App() {
     session.current = resetAll(store);
     lastCard.current = null;
     runtime.thread.reset();
+    rowsRef.current = []; captureCloud();
     setShareNote('Started over — tell me your child\'s age and what they love.');
   };
   const onShare = async () => {
@@ -107,6 +139,18 @@ export default function App() {
           onChild={() => setChild(enterChildMode(session.current.interest,
             lastCard.current ? `${lastCard.current.title}\n${lastCard.current.play}` : undefined))}
           onDictate={text => runtime.thread.composer.setText(text)}
+          cloudStatus={cloudStatus}
+          onCloudSignIn={() => void cloudRef.current?.signIn()}
+          onCloudSignOut={() => void cloudRef.current?.signOut()}
+          onCloudDelete={() => { if (typeof confirm === 'undefined' || confirm('Delete this account\'s saved Demo Kid progress? This does not delete your Google account.')) void cloudRef.current?.deleteProgress(); }}
+          onCloudLoad={() => void cloudRef.current?.loadCloud()}
+          onCloudKeepMine={() => void cloudRef.current?.keepMine()}
+          onCloudRetry={() => void cloudRef.current?.flush()}
+          onRows={rows => {
+            rowsRef.current = rows;
+            try { store.setItem(CONVERSATION_KEY, JSON.stringify(boundConversation(rows))); } catch { /* best-effort */ }
+            captureCloud();
+          }}
         />
       </SafeAreaView>
     </AssistantRuntimeProvider>
@@ -117,10 +161,25 @@ function ChatScreen(props: {
   shareNote: string; resetArmedAt: number | null;
   onShare: () => void; onStartOver: () => void; onChild: () => void;
   onDictate: (text: string) => void;
+  cloudStatus: CloudStatus;
+  onCloudSignIn: () => void; onCloudSignOut: () => void; onCloudDelete: () => void;
+  onCloudLoad: () => void; onCloudKeepMine: () => void; onCloudRetry: () => void;
+  onRows: (rows: Row[]) => void;
 }) {
   const dark = useColorScheme() === 'dark';
   const turns = useAuiState(s => s.thread.messages.filter(m => m.role === 'user').length);
   const isRunning = useAuiState(s => s.thread.isRunning);
+  const messages = useAuiState(s => s.thread.messages);
+  const rowsKey = messages.map(m => m.id + ':' + m.content.map(p => p.type === 'text' ? p.text.length : p.type).join(',')).join('|');
+  useEffect(() => {
+    if (isRunning) return; // capture settled turns only, not streaming partials
+    props.onRows(messages.flatMap(m => {
+      const text = m.content.filter(p => p.type === 'text').map(p => (p as { text: string }).text).join('').trim();
+      const card = m.content.find(p => p.type === 'tool-call') as { args?: { title?: string } } | undefined;
+      return text ? [{ role: m.role as Row['role'], text, ...(card?.args?.title ? { gameTitle: card.args.title } : {}) }] : [];
+    }));
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [rowsKey, isRunning]);
   const [picked, setPicked] = useState<string | null>(null);
   const [thinkingMs, setThinkingMs] = useState(0);
   useEffect(() => {
@@ -149,6 +208,25 @@ function ChatScreen(props: {
       </View>
       <View style={styles.bannerRow}>
         <Text accessibilityLiveRegion="polite" selectable numberOfLines={2} style={[styles.banner, dark && styles.textDark]}>{banner}</Text>
+      </View>
+      <View style={styles.cloudRow}>
+        <Text accessibilityLiveRegion="polite" numberOfLines={2} style={[styles.cloudText, dark && styles.textDark]}>
+          {Platform.OS === 'web' ? CLOUD_STATUS_TEXT[props.cloudStatus] : ''}
+        </Text>
+        {Platform.OS === 'web' && props.cloudStatus === 'signed-out' ? (
+          <Pressable accessibilityRole="button" onPress={props.onCloudSignIn} style={styles.headerBtn}><Text style={dark && styles.textDark}>Sign in</Text></Pressable>
+        ) : null}
+        {Platform.OS === 'web' && props.cloudStatus === 'conflict' ? (<>
+          <Pressable accessibilityRole="button" onPress={props.onCloudLoad} style={styles.headerBtn}><Text style={dark && styles.textDark}>Load cloud</Text></Pressable>
+          <Pressable accessibilityRole="button" onPress={props.onCloudKeepMine} style={styles.headerBtn}><Text style={dark && styles.textDark}>Keep mine</Text></Pressable>
+        </>) : null}
+        {Platform.OS === 'web' && props.cloudStatus === 'failed' ? (
+          <Pressable accessibilityRole="button" onPress={props.onCloudRetry} style={styles.headerBtn}><Text style={dark && styles.textDark}>Retry</Text></Pressable>
+        ) : null}
+        {Platform.OS === 'web' && props.cloudStatus !== 'signed-out' && props.cloudStatus !== 'checking' ? (<>
+          <Pressable accessibilityRole="button" onPress={props.onCloudDelete} style={styles.headerBtn}><Text style={dark && styles.textDark}>Delete saved</Text></Pressable>
+          <Pressable accessibilityRole="button" onPress={props.onCloudSignOut} style={styles.headerBtn}><Text style={dark && styles.textDark}>Sign out</Text></Pressable>
+        </>) : null}
       </View>
       <View style={styles.startOverRow}>
         {turns > 0 ? (
@@ -271,6 +349,8 @@ const styles = StyleSheet.create({
   headerBtn: { padding: 10 },
   bannerRow: { minHeight: 24, paddingHorizontal: 16, justifyContent: 'center' },
   banner: { fontSize: 13, opacity: 0.85 },
+  cloudRow: { minHeight: 36, paddingHorizontal: 16, flexDirection: 'row', alignItems: 'center', gap: 4 },
+  cloudText: { flex: 1, fontSize: 12, opacity: 0.8 },
   startOverRow: { minHeight: 28, paddingHorizontal: 16, justifyContent: 'center' },
   startOver: { fontSize: 13, opacity: 0.8 },
   empty: { padding: 24, gap: 10 },
