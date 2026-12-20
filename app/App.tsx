@@ -4,7 +4,7 @@ import AsyncStorage from '@react-native-async-storage/async-storage';
 import { ChatView, useChat, ChatThemeProvider } from 'react-native-ai-chat-kit';
 import { createPlayAlongTransport, type Session } from './src/transport';
 import { GameCard } from './src/GameCard';
-import { CHILD_TAPS, childTap, enterChildMode, exitChildMode, loadGuestId, loadSession, saveSession, sessionProgress, parseShareLink, shareMessage, shareBaseUrl, type ChildState, createResilientStore, type KV } from './src/state';
+import { CHILD_TAPS, childTap, enterChildMode, exitChildMode, loadGuestId, loadSession, saveSession, sessionProgress, parseShareLink, shareMessage, shareBaseUrl, resetAll, resetTap, type ChildState, createResilientStore, type KV } from './src/state';
 
 const API_BASE = process.env.EXPO_PUBLIC_API_BASE ?? (Platform.OS === 'web' ? '' : 'https://playalong-nuf24ayg7a-uc.a.run.app');
 // Web: localStorage (guest id + session survive reload, dist parity).
@@ -48,6 +48,15 @@ export default function App() {
   const chat = useChat({ transport, backgroundRecovery: false });
   const turns = chat.messages.filter(m => m.role === 'user').length;
   const [shareNote, setShareNote] = useState('');
+  const [resetArmedAt, setResetArmedAt] = useState<number | null>(null);
+  const onStartOver = () => {
+    const r = resetTap(resetArmedAt, Date.now());
+    setResetArmedAt(r.armedAt);
+    if (!r.confirmed) return;
+    session.current = resetAll(store);
+    chat.clear();
+    setShareNote('Started over — tell me your child\'s age and what they love.');
+  };
   const onShare = async () => {
     const msg = shareMessage(session.current, shareBaseUrl(Platform.OS, Platform.OS === 'web' && typeof location !== 'undefined' ? location.origin : undefined));
     try {
@@ -95,6 +104,11 @@ export default function App() {
           </Pressable>
         </View>
         {shareNote ? <Text accessibilityLiveRegion="polite" selectable style={{ paddingHorizontal: 16, paddingBottom: 4 }}>{shareNote}</Text> : null}
+        {turns > 0 ? (
+          <Pressable accessibilityRole="button" accessibilityLabel="Start over" onPress={onStartOver} style={{ paddingHorizontal: 16, paddingVertical: 6, alignSelf: 'flex-start' }}>
+            <Text>{resetArmedAt ? 'Tap again to start over — clears age, interests, and this chat' : 'Start over'}</Text>
+          </Pressable>
+        ) : null}
         <ChatView
           messages={chat.messages}
           send={chat.send}
