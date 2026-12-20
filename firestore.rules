@@ -2,29 +2,28 @@ rules_version = '2';
 
 // PlayAlong cloud backup: one document per signed-in user at
 // demoKid/{uid} with exactly {revision, payload, deleted}.
-// The client (dist/cloud.mjs + dist/persistence.mjs) writes via
-// transaction with revision+1; delete-progress is a tombstone set,
-// never a document delete. Deploying these rules is an operator
-// action (see docs/operations.md) — this file alone changes nothing.
+// Owner must be signed in with Google (matches the client, which only
+// offers Google sign-in); delete-progress is a tombstone update,
+// never a document delete. Everything else is denied, including
+// client access to server-only collections such as quotaDays/**.
 service cloud.firestore {
   match /databases/{database}/documents {
-    function validRecord() {
-      let d = request.resource.data;
-      return d.keys().hasOnly(['revision', 'payload', 'deleted'])
-        && d.keys().hasAll(['revision', 'payload', 'deleted'])
-        && d.revision is int
-        && d.payload is string
-        && d.payload.size() <= 80000
-        && d.deleted is bool
-        && (d.deleted ? d.payload == '' : d.payload.size() > 0);
-    }
     match /demoKid/{uid} {
-      allow get: if request.auth != null && request.auth.uid == uid;
-      allow create: if request.auth != null && request.auth.uid == uid
-        && validRecord() && request.resource.data.revision == 1;
-      allow update: if request.auth != null && request.auth.uid == uid
-        && validRecord()
-        && request.resource.data.revision == resource.data.revision + 1;
+      function owner() {
+        return request.auth != null && request.auth.uid == uid
+          && request.auth.token.firebase.sign_in_provider == 'google.com';
+      }
+      function valid() {
+        let d = request.resource.data;
+        return d.keys().hasAll(['revision', 'payload', 'deleted'])
+          && d.keys().hasOnly(['revision', 'payload', 'deleted'])
+          && d.revision is int && d.revision > 0 && d.deleted is bool
+          && d.payload is string && d.payload.size() <= 80000
+          && (d.deleted ? d.payload == '' : d.payload.size() > 0);
+      }
+      allow get: if owner();
+      allow create: if owner() && valid() && request.resource.data.revision == 1;
+      allow update: if owner() && valid() && request.resource.data.revision == resource.data.revision + 1;
       allow delete, list: if false;
     }
     match /{document=**} {
