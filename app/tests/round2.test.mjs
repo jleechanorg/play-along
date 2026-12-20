@@ -41,10 +41,10 @@ test('round2 P1-1 coherentAnswer: reply/card mismatch and loud quiet card fixed'
   assert.ok(loud.reply.includes(loud.card.title));
 });
 
-test('round2 P1-2 not yet / not into it: clean title, interest kept, model-first', () => {
+test('round2 P1-2 not yet / not into it: clean title, no interest tack-on under no-materials, model-first', () => {
   const t = localTurn('Not yet / not into it', { ageMonths: 36, ageKnown: true, intake: { interest: 'dinosaurs' }, constraints: 'no materials', outcome: 'notyet' });
   assert.equal(t.kind, 'disengaged');
-  assert.equal(t.card.title, 'No-toy whisper hello: Dinosaurs'); // round-1: gentle, no tap-clap-freeze after refusal
+  assert.equal(t.card.title, 'No-toy whisper hello'); // round-4: no interest tack-on contradicting no-materials; gentle, no tap-clap-freeze after refusal
   assert.ok(!/it no materials/i.test(t.card.title));
   assert.match(t.card.play, /model the whole thing first/i);
   assert.match(t.card.play + t.reply, /no pressure/i);
