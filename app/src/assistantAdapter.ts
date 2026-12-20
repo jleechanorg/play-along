@@ -78,7 +78,10 @@ export function createAssistantChatModel(opts: {
       const msgs = messages as readonly Msg[];
       const lastUser = [...msgs].reverse().find(m => m.role === 'user');
       const text = lastUser ? msgText(lastUser) : '';
-      const turnId = 'turn-' + (lastUser?.id ?? Date.now().toString(36));
+      // Backend requires turn_id 16-64 chars [A-Za-z0-9_-]; assistant-ui
+      // message ids can be short, so sanitize + pad deterministically.
+      const rawId = String(lastUser?.id ?? Date.now().toString(36)).replace(/[^A-Za-z0-9_-]/g, '-');
+      const turnId = ('turn-' + rawId).padEnd(20, '0').slice(0, 64);
       const session = updateSession({ ...opts.getSession() }, text);
       opts.onSession?.(session);
 

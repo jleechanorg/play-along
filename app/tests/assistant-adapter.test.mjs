@@ -28,6 +28,7 @@ test('adapter streams text then game_card tool-call part, guest headers sent', a
   assert.equal(last[1].args.title,'Quiet Dino Nest');
   assert.equal(seen.init.headers['X-PlayAlong-Guest-Id'],'guest-1234567890');
   assert.equal(JSON.parse(seen.init.body).age_months,36);
+  const tid=JSON.parse(seen.init.body).turn_id; assert.ok(tid.length>=16&&tid.length<=64&&/^[A-Za-z0-9_-]+$/.test(tid),'backend turn_id contract: '+tid);
 });
 test('adapter local-only safety turn never fetches', async () => {
   let fetched=false;
