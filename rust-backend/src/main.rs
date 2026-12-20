@@ -475,6 +475,52 @@ fn ends_with_blocked_prefix(cumulative: &str) -> bool {
     })
 }
 
+/// True if a word-boundary partial prefix could be completed into a
+/// blocked phrase by the reply text that follows it. The next reply
+/// character after the prefix is whitespace, so completion is only
+/// possible where the blocked phrase itself has whitespace at the split
+/// point (e.g. prefix ending "...developmental" + " delay", or "...buy"
+/// + " "). A prefix ending "...sounds" cannot complete any blocked
+/// phrase, because the following space breaks every candidate.
+fn partial_blocked_completion(prefix: &str) -> bool {
+    let lower = prefix.trim_end().to_lowercase();
+    BLOCKED_OUTPUT.iter().any(|w| {
+        (1..w.len()).any(|n| w[n..].starts_with(' ') && lower.ends_with(&w[..n]))
+    })
+}
+
+/// Immediate, deterministic early feedback for a streaming turn, sent
+/// before the provider request. Live timing (2026-12-19, revision
+/// playalong-00039-dmv) showed first_delta at 292/782ms but the first
+/// validated sentence only at reply completion (901/1477ms), 9-15ms
+/// before the answer: the provider buffers the reply string, so no
+/// sentence gate can release model text materially earlier. The preview
+/// is server-composed from the already-validated ask (never model text),
+/// is not counted as emitted for refund/retract (a pre-sentence failure
+/// still refunds and falls back to JSON exactly as before), and is
+/// replaced by the first partial/sentence. Interest is echoed only as
+/// up to three short alphanumeric words, so user text cannot inject
+/// links, mentions, or blocked phrases into it.
+fn preview_text(ask: &Ask) -> String {
+    let words: Vec<String> = ask.interest.as_deref().unwrap_or("")
+        .split(|c: char| !c.is_alphanumeric())
+        .filter(|w| !w.is_empty() && w.chars().count() <= 12)
+        .take(3)
+        .map(|w| w.to_lowercase())
+        .collect();
+    let topic = if words.is_empty() {
+        match ask.track {
+            Track::Memory => "hiding-and-finding".to_owned(),
+            Track::Communication => "sounds-and-words".to_owned(),
+            Track::ProblemSolving => "building-and-sorting".to_owned(),
+            Track::SocialPretend => "pretend-play".to_owned(),
+        }
+    } else {
+        words.join(" ")
+    };
+    format!("Thinking of a {topic} game for you\u{2026}")
+}
+
 /// Incremental extractor for the `reply` string of the model's JSON,
 /// wherever the `reply` key appears at the top level. Live timing logs
 /// (2026-12-19, revision playalong-00037-tqs) showed provider content
@@ -702,6 +748,39 @@ impl SentenceSafetyBuffer {
         BufferResult { emit, violation: None }
     }
 
+    /// Word-boundary partial release, before the first complete sentence:
+    /// when the provider does stream the reply incrementally, the parent
+    /// sees the opening words instead of waiting for sentence one's
+    /// terminator-plus-lookahead. Only complete words are released (the
+    /// in-progress word is held), at least three words, the cumulative
+    /// reply must pass the same monotonic checks, and a prefix that the
+    /// following text could complete into a blocked phrase is held.
+    /// Returns the cumulative prefix to show, if it is new and releasable.
+    /// A partial does not count as emitted for refund/retract: quota
+    /// behavior is unchanged (refund iff no complete sentence was shown),
+    /// and a pre-sentence failure replaces the partial via the JSON
+    /// fallback, exactly as it replaces the preview.
+    fn partial_prefix(&self, cumulative: &str, shown_len: usize) -> BufferResult {
+        if self.emitted_sentences > 0 {
+            return BufferResult { emit: Vec::new(), violation: None };
+        }
+        if let Some(v) = partial_reply_violation(cumulative) {
+            return BufferResult { emit: Vec::new(), violation: Some(v) };
+        }
+        let Some(boundary) = cumulative.rfind(char::is_whitespace) else {
+            return BufferResult { emit: Vec::new(), violation: None };
+        };
+        let prefix = cumulative[..boundary].trim();
+        if prefix.len() <= shown_len
+            || prefix.chars().count() < 12
+            || prefix.split_whitespace().count() < 3
+            || partial_blocked_completion(prefix)
+        {
+            return BufferResult { emit: Vec::new(), violation: None };
+        }
+        BufferResult { emit: vec![prefix.to_owned()], violation: None }
+    }
+
     /// The reply string has closed in the provider JSON, so its tail is a
     /// complete sentence even without terminator-plus-whitespace lookahead.
     /// Release it before the card finishes generating, unless it ends with
@@ -825,12 +904,25 @@ async fn run_stream(job: StreamJob) {
     let mut first_sentence_ms: Option<u128> = None;
     let mut reply_complete_ms: Option<u128> = None;
     let mut provider_chunks = 0usize;
+    let mut delta_events = 0usize;
+    let mut max_delta_chars = 0usize;
+    let mut first_partial_ms: Option<u128> = None;
+    let mut partial_shown_len = 0usize;
     let mut emitted = 0usize; // sentences successfully queued to the client
     let mut failure: Option<&'static str> = None;
     let mut disconnected = false;
 
     // Flush headers immediately so no proxy buffers waiting for first text.
     if !send_bounded(&tx, ": open\n\n".to_owned()).await {
+        refund_quota(&app, day, &uid, &ask.turn_id).await;
+        return;
+    }
+    // Immediate deterministic preview (see preview_text): useful early
+    // feedback while the provider buffers the reply string. Not counted
+    // as emitted, so refund/retract behavior is unchanged if the turn
+    // then fails before any partial/sentence is shown.
+    let preview = sse_event("preview", &json!({"text": preview_text(&ask)}));
+    if !send_bounded(&tx, preview).await {
         refund_quota(&app, day, &uid, &ask.turn_id).await;
         return;
     }
@@ -952,6 +1044,8 @@ async fn run_stream(job: StreamJob) {
                             break 'read;
                         }
                         content.push_str(&delta);
+                        delta_events += 1;
+                        max_delta_chars = max_delta_chars.max(delta.chars().count());
                         if first_delta_ms.is_none() {
                             first_delta_ms = Some(started.elapsed().as_millis());
                         }
@@ -976,6 +1070,7 @@ async fn run_stream(job: StreamJob) {
                             failure = Some(v);
                             break 'read;
                         }
+                        let sentence_emitted = !result.emit.is_empty();
                         for text in result.emit {
                             let event = sse_event("sentence",
                                 &json!({"text": text, "seq": emitted}));
@@ -987,6 +1082,29 @@ async fn run_stream(job: StreamJob) {
                                 first_sentence_ms = Some(started.elapsed().as_millis());
                             }
                             emitted += 1;
+                        }
+                        // No complete sentence yet: release complete
+                        // opening words if the provider is streaming the
+                        // reply incrementally (see partial_prefix).
+                        if !sentence_emitted && emitted == 0 && !extractor.reply_complete {
+                            let partial = buffer.partial_prefix(&reply, partial_shown_len);
+                            if let Some(v) = partial.violation {
+                                failure = Some(v);
+                                break 'read;
+                            }
+                            for text in partial.emit {
+                                partial_shown_len = text.len();
+                                let event = sse_event("partial",
+                                    &json!({"text": text}));
+                                if !send_bounded(&tx, event).await {
+                                    disconnected = true;
+                                    break 'read;
+                                }
+                                if first_partial_ms.is_none() {
+                                    first_partial_ms =
+                                        Some(started.elapsed().as_millis());
+                                }
+                            }
                         }
                     }
                 }
@@ -1089,16 +1207,16 @@ async fn run_stream(job: StreamJob) {
                 "model": served, "quota": quota,
             }));
             let _ = send_bounded(&tx, event).await;
-            eprintln!("playalong_stream_timing first_delta_ms={:?} first_sentence_ms={:?} reply_complete_ms={:?} first_key_reply={:?} streamable={} total_ms={} provider_chunks={} emitted={}",
-                first_delta_ms, first_sentence_ms, reply_complete_ms, extractor.first_key_reply, extractor.streamable, started.elapsed().as_millis(), provider_chunks, emitted);
+            eprintln!("playalong_stream_timing first_delta_ms={:?} first_partial_ms={:?} first_sentence_ms={:?} reply_complete_ms={:?} first_key_reply={:?} streamable={} total_ms={} provider_chunks={} delta_events={} max_delta_chars={} emitted={}",
+                first_delta_ms, first_partial_ms, first_sentence_ms, reply_complete_ms, extractor.first_key_reply, extractor.streamable, started.elapsed().as_millis(), provider_chunks, delta_events, max_delta_chars, emitted);
             return;
         }
     }
 
     let category = failure.unwrap_or("unknown");
     eprintln!("playalong_provider_failure category={category}");
-    eprintln!("playalong_stream_timing first_delta_ms={:?} first_sentence_ms={:?} reply_complete_ms={:?} first_key_reply={:?} streamable={} total_ms={} provider_chunks={} emitted={}",
-        first_delta_ms, first_sentence_ms, reply_complete_ms, extractor.first_key_reply, extractor.streamable, started.elapsed().as_millis(), provider_chunks, emitted);
+    eprintln!("playalong_stream_timing first_delta_ms={:?} first_partial_ms={:?} first_sentence_ms={:?} reply_complete_ms={:?} first_key_reply={:?} streamable={} total_ms={} provider_chunks={} delta_events={} max_delta_chars={} emitted={}",
+        first_delta_ms, first_partial_ms, first_sentence_ms, reply_complete_ms, extractor.first_key_reply, extractor.streamable, started.elapsed().as_millis(), provider_chunks, delta_events, max_delta_chars, emitted);
     let refunded = should_refund(emitted);
     if refunded {
         refund_quota(&app, day, &uid, &ask.turn_id).await;
@@ -1486,6 +1604,46 @@ mod tests {
         assert!(should_refund(0));
         assert!(!should_refund(1));
         assert!(!should_refund(2));
+    }
+    #[test]
+    fn stream_preview_is_deterministic_and_sanitized() {
+        let mut a = example();
+        assert_eq!(preview_text(&a), "Thinking of a cats game for you\u{2026}");
+        a.interest = Some("Dinosaurs, BLOCKS and pretend soup please".into());
+        assert_eq!(preview_text(&a),
+            "Thinking of a dinosaurs blocks and game for you\u{2026}");
+        // User text cannot inject links, mentions, or blocked phrases.
+        a.interest = Some("https://evil.example @home buy coins".into());
+        let p = preview_text(&a);
+        assert!(!p.contains("://") && !p.contains('@'), "{p}");
+        assert_eq!(partial_reply_violation(&p), None);
+        a.interest = None;
+        assert_eq!(preview_text(&a),
+            "Thinking of a hiding-and-finding game for you\u{2026}");
+    }
+    #[test]
+    fn stream_partial_releases_complete_words_with_blocked_holdback() {
+        let b = SentenceSafetyBuffer::default();
+        // In-progress word held; complete opening words release early.
+        assert_eq!(b.partial_prefix("What a lovely hid", 0).emit, ["What a lovely"]);
+        assert!(b.partial_prefix("What a", 0).emit.is_empty(), "too short");
+        assert!(b.partial_prefix("What a lovely hid", 13).emit.is_empty(),
+            "no new complete word since last partial");
+        // A prefix the following text could complete into a blocked
+        // phrase is held; ordinary endings are not.
+        assert!(partial_blocked_completion("Watch for developmental"));
+        assert!(partial_blocked_completion("Time to buy"));
+        assert!(!partial_blocked_completion("That sounds fun"));
+        assert!(b.partial_prefix("Watch for developmental delay", 0).emit.is_empty());
+        // Blocked cumulative text is a violation, never a partial.
+        let r = b.partial_prefix("Hide the coins in a cup now", 0);
+        assert_eq!(r.violation, Some("blocked_output"));
+        assert!(r.emit.is_empty());
+        // After sentence one, partials stop: sentences carry the reply.
+        let mut b2 = SentenceSafetyBuffer::default();
+        b2.push("Great roaring together. ");
+        assert!(b2.partial_prefix("Great roaring together. Try it soft", 0)
+            .emit.is_empty());
     }
     #[test]
     fn stream_request_flag_only_changes_stream_field() {
