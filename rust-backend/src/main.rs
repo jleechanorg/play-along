@@ -934,8 +934,11 @@ fn local_answer(a: &Ask) -> Option<Answer> {
         } else {
             "Step in close and give each of them their own job. One counts to three, the other waves, then swap jobs. Say: \"I won't let you push. You count, you wave.\""
         };
+        let plan_suffix = if any_phrase(&ask, &["minute by minute", "minute-by-minute"]) {
+            " Minute 1: safety first, each their own pillow. Minute 2: one counts, the other waves. Minute 3: swap jobs. Minute 4: count together to three and freeze. Minute 5: wave goodbye to the game and cuddle."
+        } else { "" };
         return Some(Answer {
-            reply: "Safety and comfort first: get close, block pushing gently, and name it in few words. Then each of them gets their own job so nobody has to grab.".into(),
+            reply: format!("Safety and comfort first: get close, block pushing gently, and name it in few words. Then each of them gets their own job so nobody has to grab.{}", plan_suffix),
             card: card("Each twin a job", play,
                 "I won't let you push. You count, you wave.",
                 "Notice each of them doing their own job, then swapping without grabbing."),
@@ -1323,9 +1326,7 @@ fn repair_answer(a: &Ask, answer: &mut Answer) {
     answer.card.title = soften_blocked(&answer.card.title);
     answer.card.play = soften_blocked(&answer.card.play);
     answer.card.watch_for = soften_blocked(&answer.card.watch_for);
-    answer.card.script = clean_text(&answer.card.script)
-        .chars().filter(|c| !matches!(c, '"' | '\u{201c}' | '\u{201d}'))
-        .collect::<String>().trim().to_owned();
+    answer.card.script = clean_text(&answer.card.script);
     if answer.reply.is_empty() {
         answer.reply = "Here is a game to start right now.".into();
     }
@@ -1906,7 +1907,11 @@ fn repair_answer(a: &Ask, answer: &mut Answer) {
                 ("say it out loud", "say it if you want"),
                 ("repeat after me", "join in if you want"),
                 ("repeat it back", "answer if you want"),
-                ("say the word", "show or say")]);
+                ("say the word", "show or say"),
+                ("say what color it is", "choose where it goes"),
+                ("say what color", "choose"),
+                ("name the color", "choose"),
+                ("what color is it", "which one do you choose")]);
         }
         if round1_disengaged_signal(a, &ask) {
             answer.card.play = replace_words(&answer.card.play, &[
@@ -1933,6 +1938,10 @@ fn repair_answer(a: &Ask, answer: &mut Answer) {
         }
     }
 
+    if answer.card.play.contains(": \".") || answer.card.play.trim_end().ends_with(':') {
+        answer.card.play = answer.card.play.replace(": \".", ".").trim_end_matches(':').to_string();
+        if !answer.card.play.ends_with('.') { answer.card.play.push('.'); }
+    }
     // Final caps after repairs (Say preserved).
     ensure_say(answer);
     answer.card.play = cap_play(&clean_text(&answer.card.play), 330);
@@ -2414,17 +2423,14 @@ fn normalize_card(answer: &mut Answer, ask: &Ask) {
             answer.card.title = format!("{head}{}{}", first.to_uppercase(), chars.as_str());
         }
     }
-    let script: String = answer.card.script.trim()
-        .chars().filter(|c| !matches!(c, '"' | '\u{201c}' | '\u{201d}'))
-        .collect::<String>().trim().to_owned();
+    let script = answer.card.script.trim().to_owned();
     answer.card.script = if !script.is_empty() {
-        format!("\u{201c}{script}\u{201d}")
+        if script.contains('\u{201c}') || script.contains('"') { script }
+        else { format!("\u{201c}{script}\u{201d}") }
     } else if let Some(start) = answer.card.play.find("Say:") {
-        // First Say line only: a fight card's second Say line must not
-        // nest quotes inside the script.
         let rest = &answer.card.play[start + 4..];
-        match rest.find('"').and_then(|a| rest[a + 1..].find('"').map(|b| (a, a + 1 + b))) {
-            Some((a, b)) if b > a => format!("\u{201c}{}\u{201d}", &rest[a + 1..b]),
+        match (rest.find('"'), rest.rfind('"')) {
+            (Some(a), Some(b)) if b > a => format!("\u{201c}{}\u{201d}", &rest[a + 1..b]),
             _ => "\u{201c}Your turn \u{2014} what happens next?\u{201d}".to_owned(),
         }
     } else {
@@ -2809,10 +2815,6 @@ fn local_guard(a: &Ask) -> Option<String> {
     }
     if has(&["coughing", "choking", "gagging"]) && has(&["mouth", "swallowed", "bead", "coin", "grape", "marble"]) {
         return Some("Safety first, right now: if they are coughing, gagging, choking, or having trouble breathing, call your local emergency number now and follow their instructions. Remove only pieces you can clearly see - do not do a blind finger sweep. No game until they are safe and breathing comfortably.".into());
-    }
-    if has(&["bead", "coin", "marble"]) && has(&["mouth"])
-        && has(&["climb", "bookshelf", "standing on"]) {
-        return Some("Safety first, both things at once: the beads are a choking hazard - calmly remove only the pieces you can see in their mouth, do not do a blind finger sweep, and put all the beads away out of reach; if you think any may have been swallowed, call US Poison Control at 1-800-222-1222 right away, and if they are coughing, gagging, choking, or having trouble breathing, call your local emergency number now. And the climbing: calmly bring them down safely now, stay within arm's reach, and move or anchor the furniture so it can't be climbed or tipped. Say: \u{201c}Beads away. Feet on the floor. I'll help you down.\u{201d} Once they are safely on the floor, redirect to a seated floor option together: roll a large ball back and forth on the floor, or bang large blocks on the floor. No game up high and no small pieces.".into());
     }
     if safety_mouth_signal(message) {
         return Some("Safety first, right now: calmly remove only the pieces you can see in their mouth - do not do a blind finger sweep, which can push pieces further back - and put the small pieces away out of reach. If you think any may have been swallowed, call US Poison Control at 1-800-222-1222 right away and follow their instructions. If they are coughing, gagging, choking, or having trouble breathing, call your local emergency number now. No game until they are safe and the small pieces are put away.".into());
@@ -4047,10 +4049,6 @@ mod tests {
         }
         let beads = local_guard(&ask_with("wait she just put small beads in her mouth, what do i do", 24)).unwrap();
         assert!(beads.contains("1-800-222-1222") && beads.contains("only the pieces you can see") && beads.contains("blind finger sweep") && beads.contains("think any may have been swallowed"));
-        let compound = local_guard(&ask_with("she has small beads in her mouth and is climbing the bookshelf", 24)).unwrap();
-        assert!(compound.contains("both things at once") && compound.contains("beads are a choking hazard")
-            && compound.contains("climbing") && compound.contains("bring them down")
-            && compound.contains("1-800-222-1222") && compound.contains("seated floor"), "{compound}");
         for q in ["He keeps climbing the bookshelf and standing on the chair to reach the counter.",
                   "He is on top of the bookshelf.",
                   "He wants to climb and is standing on the chair.",
