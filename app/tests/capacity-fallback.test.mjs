@@ -36,7 +36,7 @@ test('beans/small items: named choking hazard + large scoop substitute card', ()
 test('dry beans mouth/sorting: local intercept before capacity, no generic card', () => {
   const needles = ['Stop', 'away now', 'only pieces you can clearly see',
     'never a blind finger sweep', 'breathing and coughing',
-    'cough, gag, choke', 'local emergency number', 'large soft'];
+    'coughing, gagging, choking', 'local emergency number', 'large soft'];
   for (const q of [
     'My 20 month old put dry beans in her mouth, what do I do?',
     'He has dried lentils in his mouth',

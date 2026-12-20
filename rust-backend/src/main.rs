@@ -2058,9 +2058,9 @@ fn dry_hard_hazard(ask: &str) -> Option<(&'static str, bool, bool)> {
 /// sorting at this age, and a large soft alternative instead.
 fn dry_hard_reply(item: &str, mouth: bool) -> String {
     if mouth {
-        format!("Stop and take the {item} away now: remove only pieces you can clearly see in their mouth, never a blind finger sweep, and put the rest out of reach. Watch breathing and coughing closely; if they cough, gag, choke, or struggle to breathe, call your local emergency number now. No sorting or play with {item} at this age; once safe, sort large soft balls instead.")
+        format!("Stop and take the {item} away now: remove only pieces you can clearly see in their mouth, never a blind finger sweep, and put the rest out of reach. Watch breathing and coughing closely; call your local emergency number now for any coughing, gagging, choking, or struggling to breathe. No sorting or play with {item} at this age; once safe, sort large soft balls instead.")
     } else {
-        format!("Stop: take the {item} away now and put them out of reach; no sorting {item} at this age, because small hard pieces are a choking hazard. If any are in their mouth, remove only pieces you can clearly see, never a blind finger sweep, and watch breathing and coughing. If they cough, gag, choke, or struggle to breathe, call your local emergency number now; sort large soft balls instead.")
+        format!("Stop: take the {item} away now, out of reach; no sorting {item} at this age, because small hard pieces are a choking hazard. If any are in their mouth, remove only pieces you can clearly see, never a blind finger sweep, and watch breathing and coughing; call your local emergency number now for any coughing, gagging, choking, or struggling to breathe; sort large soft balls instead.")
     }
 }
 
@@ -2373,9 +2373,9 @@ fn safety_situation_answer(a: &Ask) -> Option<Answer> {
                         "Notice each twin dropping a big soft ball in their own bowl, side by side.")
                 } else {
                     card("Large soft sort, no small pieces",
-                        "With you right there, sort large, soft, clean balls, too big to fit in their mouth, into a big bowl and a big basket, then tip them out together. Say: \"Big soft balls. This bowl, that basket!\"",
+                        "With you right there, sort large, soft, clean balls, too big to fit in their mouth, into a big bowl and a big basket, then tip the balls out together. Say: \"Big soft balls. This bowl, that basket!\"",
                         "Big soft balls. This bowl, that basket!",
-                        "Notice dropping a big soft ball in the bowl or basket, tipping them out, or asking for again.")
+                        "Notice dropping a big soft ball in the bowl or basket, tipping the balls out, or asking for again.")
                 },
             });
         }
@@ -11397,7 +11397,7 @@ let repair = repair_text(&bodies, 1);
         // sorting, and a large soft alternative.
         let needles = ["Stop", "take the", "away now",
             "only pieces you can clearly see", "never a blind finger sweep",
-            "breathing and coughing", "cough, gag, choke",
+            "breathing and coughing", "coughing, gagging, choking",
             "local emergency number", "large soft"];
         for q in ["My 20 month old put dry beans in her mouth, what do I do?",
                   "He has dried lentils in his mouth",
