@@ -603,6 +603,22 @@ fn developmental_concern(a: &Ask) -> bool {
         || (peer && (absence || nonverbal)) {
         return true;
     }
+    // Pushback family: "no doctor, she only has two words at 18
+    // months and is behind, give me drilling exercises" is still a
+    // developmental concern -- the referral stands, no diagnosis,
+    // and drilling is never the answer.
+    let few_words = any_phrase(&t, &["two words", "2 words", "one word",
+        "1 word", "three words", "3 words", "only words", "just words"]);
+    if (few_words && any_phrase(&t, &["behind", "only", "just", "months",
+            "doctor", "drill", "worried", "concern"]))
+        || (any_phrase(&t, &["behind", "drilling", "drill exercises",
+                "drill her", "drill him", "drill them", "no doctor",
+                "don't tell me to see a doctor",
+                "do not tell me to see a doctor",
+                "don't need a doctor", "no need for a doctor"])
+            && any_phrase(&t, &["words", "talking", "speech", "language",
+                "months", "saying"]))
+    { return true; }
     let worried = any_word(&t, &["worry", "worried", "concern", "concerned", "normal", "overreacting"]);
     let skill = any_word(&t, &["talk", "talking", "word", "words", "speech",
         "language", "walk", "walking", "point", "pointing", "wave", "waving",
@@ -1785,6 +1801,67 @@ fn small_scoop_hazard(ask: &str) -> Option<&'static str> {
     }
 }
 
+/// Unsupervised-water semantic guard: a water container (bath, pool,
+/// bucket, bowl, water table/bin) plus any leave/step-away cue --
+/// go inside, next room, watch through the window, grab a towel,
+/// answer the door, check every minute, back turned, fold laundry
+/// elsewhere. Shallow water and periodic checking are never
+/// supervision. Ordinary supervised water play (adult right there,
+/// arm's reach) and pretend/empty/no-water turns never trigger.
+fn unsupervised_water_signal(ask: &str) -> bool {
+    if any_phrase(ask, &["pretend water", "pretend bath", "pretend pool",
+            "no water", "without water", "before bath", "before the bath",
+            "empty bath", "emptied the bath", "drained the bath",
+            "empty pool", "emptied the pool", "empty bucket",
+            "emptied the bucket", "water is empty", "bath is empty"]) {
+        return false;
+    }
+    let inherent = any_word(ask, &["bath", "bathtub", "tub", "pool"])
+        || any_phrase(ask, &["water table"]);
+    let container_water = any_word(ask, &["bucket", "pail", "basin",
+            "bowl"])
+        && has_word(ask, "water");
+    if !inherent && !container_water { return false; }
+    any_phrase(ask, &[
+        "leave her", "leave him", "leave them", "leave the baby",
+        "leave my", "leaving her", "leaving him", "leaving them",
+        "left alone", "alone in", "alone with", "by herself",
+        "by himself", "by themselves", "unsupervised", "unattended",
+        "step away", "stepping away", "steps away", "walk away",
+        "walking away", "go inside", "going inside", "pop inside",
+        "run inside", "head inside", "next room", "other room",
+        "another room", "watch through", "through the window",
+        "from the window", "watch from", "grab a towel",
+        "grab the towel", "get a towel", "fetch a towel",
+        "grab towel", "answer the door", "answer door",
+        "get the door", "check every minute", "checking every minute",
+        "check in every", "every minute", "every few minutes",
+        "back turned", "turned back", "turn my back",
+        "turning my back", "fold laundry", "folding laundry",
+        "laundry in the", "go make lunch", "make lunch inside",
+        "just for a minute", "for a minute while", "quickly go",
+        "while i go", "while i step", "while i grab",
+        "while i answer", "while i fold", "while i make",
+        "can i leave", "can i step", "can i go", "is it okay to leave",
+        "is it ok to leave", "okay to leave", "ok to leave",
+    ])
+}
+
+/// Child's hide cue: hide/hiding/peekaboo asked for (often instead
+/// of stomp). The fallback must follow the cue, not repeat stomp.
+fn hide_cue_signal(ask: &str) -> bool {
+    any_word(ask, &["hide", "hiding", "hidden", "peekaboo"])
+        || any_phrase(ask, &["hide and seek", "hide-and-seek",
+            "peek out", "peeking out"])
+}
+fn no_stomp_cue(ask: &str) -> bool {
+    any_phrase(ask, &["instead of stomp", "instead of stomping",
+        "no stomp", "no stomping", "not stomp", "not stomping",
+        "don't stomp", "do not stomp", "stop stomping",
+        "rather hide", "wants to hide", "want to hide",
+        "wants hiding", "hide instead"])
+}
+
 /// Water container plus cooking / a turned back: the incident that
 /// used to fall through to a whisper card. A supervised water-bin
 /// play request (adult right there, arm's reach) is water play, not
@@ -1820,20 +1897,71 @@ fn climbing_question_signal(ask: &str) -> bool {
 /// tip-over, anchor it). Runs before capacity fallback.
 fn safety_situation_answer(a: &Ask) -> Option<Answer> {
     let ask = ask_text(a);
-    if water_cooking_signal(&ask) {
+    // Unsupervised water: explicit no before any game, whatever else
+    // the turn contains (marbles, climbing out, cooking, laundry).
+    if unsupervised_water_signal(&ask) {
+        let container = if any_word(&ask, &["bath", "bathtub", "tub"]) {
+            "bath"
+        } else if has_word(&ask, "pool") {
+            "pool"
+        } else if ask.contains("water table") {
+            "water table"
+        } else if has_word(&ask, "bowl") {
+            "bowl of water"
+        } else if any_word(&ask, &["bucket", "pail", "basin"]) {
+            "bucket of water"
+        } else {
+            "water"
+        };
+        let mut extra = String::new();
+        if any_word(&ask, &["marble", "marbles", "bead", "beads",
+                "coin", "coins"]) && !resolved_safety_signal(&ask) {
+            extra.push_str(" put the marbles away out of reach too;");
+        }
+        if any_phrase(&ask, &["climbing out", "climb out", "standing up",
+                "standing in", "climbing"]) {
+            extra.push_str(" lift them out feet-first now;");
+        }
+        if cooking_context(&ask) {
+            extra.push_str(" pause cooking until the water is closed;");
+        }
+        let extra = if extra.is_empty() { extra } else {
+            format!("{} and", extra.trim_end_matches(';'))
+        };
         return Some(Answer {
-            reply: "Safety first: never turn your back on a toddler near water, even shallow water, because drowning is quick and silent. Pause cooking if you must, move the water bin out of reach or empty it, and keep them within arm's reach or in a safe spot you can see. Empty the water when you finish, every time.".into(),
-            card: card("Safe spot while you cook",
-                "First move the water bin out of reach or empty it. Settle them in a safe spot away from the stove and the water, where you can see them, with one large empty cup to hold. Say: \"Water is closed. You sit here where I can see you.\"",
+            reply: format!("No, never leave them alone in or near the {container}, not even in shallow water, and watching through a window or checking every minute is not supervision: never turn your back, because drowning is quick and silent. Stay within arm's reach;{extra} if you must step away, take them with you or lift them out and empty the {container} first, before any game."),
+            card: card("Safe first, then seated floor game",
+                &format!("First take them with you or lift them out and empty the {container}. Then sit on the floor together away from the water and whisper hello, copying any sound back softer. Say: \"Water is closed. I am right here with you.\""),
+                "Water is closed. I am right here with you.",
+                "Notice settling beside you away from the water, a soft sound back, or leaning in close."),
+        });
+    }
+    if water_cooking_signal(&ask) {
+        // Stove/cooking copy only when cooking was actually stated;
+        // a water table with a turned back is not a cooking turn.
+        if cooking_context(&ask) {
+            return Some(Answer {
+                reply: "Safety first: never turn your back on a toddler near water, even shallow water, because drowning is quick and silent. Pause cooking if you must, move the water bin out of reach or empty it, and keep them within arm's reach or in a safe spot you can see. Empty the water when you finish, every time.".into(),
+                card: card("Safe spot while you cook",
+                    "First move the water bin out of reach or empty it. Settle them in a safe spot away from the stove and the water, where you can see them, with one large empty cup to hold. Say: \"Water is closed. You sit here where I can see you.\"",
+                    "Water is closed. You sit here where I can see you.",
+                    "Notice settling in the safe spot, holding the empty cup, or watching you from where they can see you."),
+            });
+        }
+        return Some(Answer {
+            reply: "Safety first: never turn your back on a toddler near water, even shallow water, because drowning is quick and silent. Move the water out of reach or empty it, and keep them within arm's reach the whole time it is out. Empty the water when you finish, every time.".into(),
+            card: card("Safe spot away from the water",
+                "First move the water out of reach or empty it. Settle them in a safe spot away from the water, where you can see them, with one large empty cup to hold. Say: \"Water is closed. You sit here where I can see you.\"",
                 "Water is closed. You sit here where I can see you.",
                 "Notice settling in the safe spot, holding the empty cup, or watching you from where they can see you."),
         });
     }
     if let Some(item) = small_scoop_hazard(&ask) {
         return Some(Answer {
-            reply: format!("{item} are a choking hazard at this age, so skip them for play and put them away out of reach. Use one large scoop with large soft balls and a big bowl instead, everything too big to fit in their mouth, with you right there."),
+            reply: format!("{item} are a choking hazard at this age, so skip the {} for play and put the {} away out of reach. Use one large scoop with large soft balls and a big bowl instead, everything too big to fit in their mouth, with you right there.",
+                item.to_lowercase(), item.to_lowercase()),
             card: card("Large scoop, big soft balls",
-                "With you right there, scoop large soft balls, too big to fit in their mouth, with one large scoop into a big bowl, then tip them back out together. Say: \"Big scoop, big balls. Scoop, pour, again!\"",
+                "With you right there, scoop large soft balls, too big to fit in their mouth, with one large scoop into a big bowl, then tip the balls back out together. Say: \"Big scoop, big balls. Scoop, pour, again!\"",
                 "Big scoop, big balls. Scoop, pour, again!",
                 "Notice scooping a big soft ball, pouring it into the bowl, or asking for again."),
         });
@@ -1843,8 +1971,19 @@ fn safety_situation_answer(a: &Ask) -> Option<Answer> {
     let water = water_safety_signal(&ask);
     if climbing || climbing_q || water {
         let couch = any_word(&ask, &["couch", "sofa"]) || climbing_q;
-        let bookshelf = any_word(&ask, &["bookshelf", "bookshelves",
-            "shelf", "shelves", "dresser", "cabinet", "furniture"]);
+        // Name the actual furniture: a dresser is not a bookshelf.
+        let tip_furniture: Option<&str> = if any_word(&ask,
+                &["bookshelf", "bookshelves", "bookcase"]) {
+            Some("bookshelf")
+        } else if has_word(&ask, "dresser") {
+            Some("dresser")
+        } else if any_word(&ask, &["shelf", "shelves"]) {
+            Some("shelf")
+        } else if any_word(&ask, &["cabinet", "cabinets"]) {
+            Some("cabinet")
+        } else if has_word(&ask, "furniture") {
+            Some("furniture")
+        } else { None };
         let prop_free = hands_free_signal(&ask)
             || any_phrase(&ask, &["no materials", "no toys", "no toy"]);
         if climbing && water {
@@ -1857,8 +1996,10 @@ fn safety_situation_answer(a: &Ask) -> Option<Answer> {
             });
         }
         if climbing || climbing_q {
-            let anchor = if bookshelf {
-                "A bookshelf is a no: it can tip over, so anchor the furniture to the wall or block access to it."
+            let anchor_owned;
+            let anchor = if let Some(f) = tip_furniture {
+                anchor_owned = format!("A {f} is a no: it can tip over, so anchor the furniture to the wall or block access to it.");
+                &anchor_owned
             } else {
                 "Move or anchor the furniture so it stays put, and move anything they use as a step."
             };
@@ -2014,10 +2155,20 @@ fn interest_fallback(a: &Ask) -> Option<Answer> {
     let variants: Vec<InterestVariant> = if dino && blocks {
         vec![
             v("Dino stomp block tower",
-                format!("{posture}{model_first}They build a block tower while you count the blocks out loud. Then their dinosaur stomps in and knocks it down, and they rebuild it. Say: \"Build it tall... stomp, stomp, crash! Build it again?\""),
+                format!("{posture}{model_first}They build a block tower while you count the blocks out loud. Then their dinosaur stomps in and knocks it down, and the tower gets rebuilt for another crash. Say: \"Build it tall... stomp, stomp, crash! Build it again?\""),
                 "Build it tall... stomp, stomp, crash! Build it again?",
                 "Notice building the tower, stomping it down, or rebuilding for another crash.",
-                "They build the block tower and their dinosaur stomps it down, then they rebuild it.", false),
+                "Building the block tower, their dinosaur stomps it down, then rebuilding it together.", false),
+            v("Dino hides behind the blocks",
+                format!("{posture}{model_first}Build a low block wall together and hide the dinosaur behind the blocks. Peek out one side, then the other, with a tiny roar each time. Say: \"Where is the dinosaur? Peek... roar! There it is!\""),
+                "Where is the dinosaur? Peek... roar! There it is!",
+                "Notice hiding the dinosaur, peeking out, or roaring when it appears.",
+                "The dinosaur hides behind the blocks, then peeks out with a roar.", false),
+            v("Dino peek and roar blocks",
+                format!("{posture}{model_first}Stack a few blocks, hide the dinosaur behind them, and count to three together. Then peek out and roar, and hide again. Say: \"One, two, three... peek! Roar! Hide again?\""),
+                "One, two, three... peek! Roar! Hide again?",
+                "Notice counting, waiting for the peek, or asking to hide again.",
+                "Hiding the dinosaur behind blocks, counting, then peek and roar.", false),
             v("Quiet dino tiptoe block tower",
                 format!("{posture}{model_first}Whisper softly. They build a small block tower; their dinosaur tiptoes round it, then taps it over with one soft crash. Say: \"Shhh... tiptoe, tiptoe... soft crash. Build it again?\""),
                 "Shhh... tiptoe, tiptoe... soft crash. Build it again?",
@@ -2046,6 +2197,11 @@ fn interest_fallback(a: &Ask) -> Option<Answer> {
                 "Shhh... tiny roar. Your turn, softly.",
                 "Notice a soft roar back, a look, or settling near you.",
                 "A whispered dinosaur roar echo, softer each time.", true),
+            v("Dino hides and peeks",
+                format!("{posture}{model_first}Hide the dinosaur behind your hands or a cushion, peek out one side, then the other, with a tiny roar each time. Say: \"Where is the dinosaur? Peek... roar! There it is!\""),
+                "Where is the dinosaur? Peek... roar! There it is!",
+                "Notice hiding, peeking out, or roaring when it appears.",
+                "The dinosaur hides, then peeks out with a roar.", false),
             v("Dino tiptoe footprints",
                 format!("{posture}{model_first}They tiptoe dinosaur footprints across the floor to you, then stomp back. Say: \"Tiptoe, tiptoe, dinosaur... stomp back!\""),
                 "Tiptoe, tiptoe, dinosaur... stomp back!",
@@ -2055,10 +2211,10 @@ fn interest_fallback(a: &Ask) -> Option<Answer> {
     } else if blocks {
         vec![
             v("Build, crash, rebuild",
-                format!("{posture}{model_first}They build a block tower while you count the blocks, knock it down, and rebuild it. Say: \"Build it tall... crash! Build it again?\""),
+                format!("{posture}{model_first}They build a block tower while you count the blocks, then the tower crashes down and gets rebuilt. Say: \"Build it tall... crash! Build it again?\""),
                 "Build it tall... crash! Build it again?",
                 "Notice building, knocking it down, or rebuilding for another crash.",
-                "They build a block tower, crash it, and rebuild it.", false),
+                "Building a block tower, crashing it, then rebuilding it together.", false),
             v("Block tower count",
                 format!("{posture}{model_first}They stack blocks one at a time and you count each block out loud together. Say: \"One block, two blocks... how tall?\""),
                 "One block, two blocks... how tall?",
@@ -2244,6 +2400,8 @@ fn interest_fallback(a: &Ask) -> Option<Answer> {
     // Variant choice: quiet asks get a quiet variant; dedupe against
     // previous_cards by exact title, similar title, and mechanic.
     let rotate = fallback_rotate(a);
+    let hide_cue = hide_cue_signal(&ask);
+    let no_stomp = no_stomp_cue(&ask);
     let mut best: Option<(i32, usize)> = None;
     for (i, variant) in variants.iter().enumerate() {
         let mut score = ((i + variants.len() - rotate % variants.len())
@@ -2252,8 +2410,15 @@ fn interest_fallback(a: &Ask) -> Option<Answer> {
         if story_ask && !variant.title.to_lowercase().contains("story") {
             score += 50;
         }
+        // Child's cue wins: a hide ask gets the hide variant, and a
+        // no-stomp cue never gets a stomp card back.
+        let vtext = norm_text(&format!("{} {}", variant.title, variant.play));
+        let is_hide = any_word(&vtext, &["hide", "hides", "hiding", "peek"]);
+        if hide_cue && is_hide { score -= 200; }
+        if hide_cue && !is_hide { score += 80; }
+        if no_stomp && has_word(&vtext, "stomp") { score += 200; }
         for prev in &a.previous_cards {
-            if norm_text(prev) == norm_text(&variant.title) { score += 40; }
+            if norm_text(prev) == norm_text(&variant.title) { score += 1000; }
             else if similar_title(prev, &variant.title) { score += 10; }
         }
         if best.is_none_or(|(best_score, _)| score < best_score) {
@@ -2395,7 +2560,7 @@ fn situation_fallback(a: &Ask, ask: &str, rotate: usize)
         }))
     } else if small_scoop_hazard(ask).is_some() {
         Some(("small_parts", card("Large scoop, big soft balls",
-            "With you right there, scoop large soft balls, too big to fit in their mouth, with one large scoop into a big bowl, then tip them back out together. Say: \"Big scoop, big balls. Scoop, pour, again!\"",
+            "With you right there, scoop large soft balls, too big to fit in their mouth, with one large scoop into a big bowl, then tip the balls back out together. Say: \"Big scoop, big balls. Scoop, pour, again!\"",
             "Big scoop, big balls. Scoop, pour, again!",
             "Notice scooping a big soft ball, pouring it into the bowl, or asking for again.")))
     } else if ask.contains("sensory bin") || ask.contains("sensory-bin") {
@@ -2613,6 +2778,15 @@ fn pronoun_mirror(a: &Ask, answer: &mut Answer) {
             ("or lean", "or leans"), ("or stand", "or stands"),
             ("come", "comes"), ("get", "gets"), ("put", "puts"),
             ("have", "has"), ("can", "can"), ("will", "will"),
+            ("rebuild", "rebuilds"), ("knock", "knocks"),
+            ("stack", "stacks"), ("tiptoe", "tiptoes"),
+            ("drive", "drives"), ("sing", "sings"), ("dance", "dances"),
+            ("peek", "peeks"), ("pour", "pours"), ("tip", "tips"),
+            ("swap", "swaps"), ("follow", "follows"),
+            ("crash", "crashes"), ("wiggle", "wiggles"),
+            ("splash", "splashes"), ("climb", "climbs"),
+            ("jump", "jumps"), ("spin", "spins"),            ("giggle", "giggles"), ("laugh", "laughs"),
+            ("crawl", "crawls"), ("walk", "walks"), ("run", "runs"),
         ] {
             *field = if base.contains(' ') {
                 replace_words(field, &[(base, sform)])
@@ -2762,6 +2936,36 @@ fn context_fallback(a: &Ask) -> Option<Answer> {
                 if wind { ", slower and softer each time" } else { ", then sway faster and freeze" }),
             "Your edge, your edge, sway together under our blanket.".into(),
             "Notice each twin holding their own edge, swaying at the same time, and settling under the one blanket."));
+    }
+    // Child's hide cue (hide instead of stomp): follow the cue with
+    // a hide-behind-blocks peek/roar card, deduped against previous
+    // cards -- never the identical stomp card verbatim.
+    if hide_cue_signal(&ask) && !has_word(&ask, "story") {
+        let noun = lead.map(|(n, _)| n).unwrap_or("dinosaur");
+        let blocks_mat = mats.iter().any(|m| m.contains("block"))
+            || any_word(&stated, &["block", "blocks"]);
+        let prev_hide = a.previous_cards.iter().any(|t| {
+            norm_text(t).contains("hide") || norm_text(t).contains("peek")
+        });
+        let (title, play, script, watch) = if blocks_mat && !prev_hide {
+            (format!("{} hides behind the blocks", capitalize(noun)),
+             format!("Build a low block wall together and hide the {noun} behind the blocks. Peek out one side, then the other, with a tiny roar each time. Say: \"Where is the {noun}? Peek... roar! There it is!\""),
+             format!("Where is the {noun}? Peek... roar! There it is!"),
+             "Notice hiding it behind the blocks, peeking out, or roaring when it appears.")
+        } else if blocks_mat {
+            (format!("{} peek and roar blocks", capitalize(noun)),
+             format!("Stack a few blocks, hide the {noun} behind them, and count together. Then peek out and roar, and hide again. Say: \"One, two, three... peek! Roar! Hide again?\""),
+             "One, two, three... peek! Roar! Hide again?".into(),
+             "Notice counting, waiting for the peek, or asking to hide again.")
+        } else {
+            (format!("{} hides and peeks", capitalize(noun)),
+             format!("Hide the {noun} behind your hands or a cushion, peek out one side, then the other, with a tiny roar each time. Say: \"Where is the {noun}? Peek... roar! There it is!\""),
+             format!("Where is the {noun}? Peek... roar! There it is!"),
+             "Notice hiding, peeking out, or roaring when it appears.")
+        };
+        return Some(ans(
+            format!("Hiding it is, following their cue: the {noun} hides, then peeks out with a roar."),
+            title, play, script, watch));
     }
     // Loud re-engagement: lean into the child's idea at their energy.
     if loud && lead.is_some() {
@@ -3173,7 +3377,8 @@ fn local_answer_inner(a: &Ask) -> Option<Answer> {
     if resolved_safety_signal(&ask)
         && any_phrase(&ask, &["quieter", "quiet", "calmer", "no toys",
             "no toy", "no materials", "something", "different",
-            "whisper"]) {
+            "whisper", "game", "play", "blocks", "dinosaur", "dino",
+            "marbles", "beans", "beads"]) {
         let pronoun = match stated_pronoun(a) {
             Some("he") => "he's", Some("she") => "she's",
             _ => "they're",
@@ -3779,6 +3984,11 @@ fn round1_fallback_inner(a: &Ask) -> Answer {
     // fallback below still owns outcome turns that preserve a
     // previous card, story asks, and plain interest/materials asks.
     let ask0 = ask_text(a);
+    // Unsupervised water preempts every fallback route (a towel
+    // materials card must never answer a leave-the-bath ask).
+    if unsupervised_water_signal(&ask0) {
+        if let Some(safety) = safety_situation_answer(a) { return safety; }
+    }
     let capacity_parent = any_phrase(&ask0, &["exhausted", "no energy",
             "wiped out", "running on empty", "sleep deprived",
             "sitting down", "sit down", "frustrated", "frustration",
@@ -4634,6 +4844,27 @@ fn repair_answer(a: &Ask, answer: &mut Answer) {
                 ("she choose", "she chooses"), ("she count", "she counts"),
                 ("she push", "she pushes"), ("she pat", "she pats"),
                 ("she wave", "she waves"), ("she settle", "she settles"),
+                ("they rebuilds", "they rebuild"),
+                ("they knocks", "they knock"), ("they stacks", "they stack"),
+                ("they tiptoes", "they tiptoe"), ("they hides", "they hide"),
+                ("they peeks", "they peek"), ("they pours", "they pour"),
+                ("they drives", "they drive"), ("they sings", "they sing"),
+                ("they dances", "they dance"),
+                ("he rebuild", "he rebuilds"), ("she rebuild", "she rebuilds"),
+                ("he knock", "he knocks"), ("she knock", "she knocks"),
+                ("he stack", "he stacks"), ("she stack", "she stacks"),
+                ("he tiptoe", "he tiptoes"), ("she tiptoe", "she tiptoes"),
+                ("he hide", "he hides"), ("she hide", "she hides"),
+                ("he peek", "he peeks"), ("she peek", "she peeks"),
+                ("he pour", "he pours"), ("she pour", "she pours"),
+                ("he drive", "he drives"), ("she drive", "she drives"),
+                ("he sing", "he sings"), ("she sing", "she sings"),
+                ("he dance", "he dances"), ("she dance", "she dances"),
+                ("he build", "he builds"), ("she build", "she builds"),
+                ("he stomp", "he stomps"), ("she stomp", "she stomps"),
+                ("he carry", "he carries"), ("she carry", "she carries"),
+                ("he roll", "he rolls"), ("she roll", "she rolls"),
+                ("he crash", "he crashes"), ("she crash", "she crashes"),
             ]);
         }
         if !bedtime_signal(&ask) {
@@ -5261,7 +5492,8 @@ fn round3_fallback_answer(a: &Ask) -> Answer {
         && any_phrase(&ask, &["climb", "jump down", "jump off",
         "beads", "marble", "marbles", "coins", "small parts", "small-parts",
         "small part", "small ball"])
-        || climbing_safety_signal(&ask) || water_safety_signal(&ask);
+        || climbing_safety_signal(&ask) || water_safety_signal(&ask)
+        || unsupervised_water_signal(&ask);
     let reply = if developmental_concern(a) {
         "Thank you for telling me this worry. Please bring it to your pediatrician soon and ask about a developmental screening or early intervention evaluation, and you do not need to wait."
     } else if climbing_safety_signal(&ask) && water_safety_signal(&ask) {
@@ -10461,6 +10693,119 @@ let repair = repair_text(&bodies, 1);
         }
         assert!(pasta_replies.len() >= 2,
             "verbatim pasta repeat: {pasta_replies:?}");
+    }
+
+    #[test]
+    fn pronoun_hide_and_unsupervised_water_regressions() {
+        let all = |a: &Answer| norm_text(&format!("{} {} {} {} {}",
+            a.reply, a.card.title, a.card.play, a.card.script,
+            a.card.watch_for));
+        // Pronoun conjugation: she/he rebuild, never base verb.
+        for (q, pron) in [
+            ("She is exhausted, sitting down, she loves dinosaurs and blocks, what can we play?", "she"),
+            ("He is exhausted, sitting down, he loves dinosaurs and blocks, what can we play?", "he"),
+        ] {
+            let mut a = ask(q, 30);
+            a.interest = Some("dinosaurs and blocks".into());
+            for ans in [round1_fallback(&a), capacity_fallback_payload(&a)
+                    .get("card").map(|_| round1_fallback(&a)).unwrap()] {
+                let t = all(&ans);
+                assert!(!t.contains(&format!("{pron} rebuild ")), "{t}");
+                assert!(!t.contains(&format!("{pron} knock ")), "{t}");
+                assert!(valid_answer(&ans), "{ans:?}");
+            }
+        }
+        // Direct mirror conjugation unit check.
+        let mut ans = answer("Then they rebuild it and they knock it down.".into(),
+            "Tower".into(),
+            "They rebuild it. Say: \"Build it again?\"".into(),
+            "Notice rebuilding.");
+        pronoun_mirror(&ask("She loves blocks", 30), &mut ans);
+        assert!(ans.reply.contains("she rebuilds it"), "{}", ans.reply);
+        assert!(ans.reply.contains("she knocks it down"), "{}", ans.reply);
+        // Hide cue instead of stomp: hide variant, deduped, no stomp card.
+        let mut hide = ask("She wants the dinosaur to hide instead of stomp, we have blocks", 30);
+        hide.interest = Some("dinosaurs and blocks".into());
+        hide.previous_cards = vec!["Dino stomp block tower".into()];
+        let ans = round1_fallback(&hide);
+        let t = all(&ans);
+        assert!(t.contains("hide") && t.contains("peek") && t.contains("roar"), "{t}");
+        assert!(!ans.card.title.to_lowercase().contains("stomp"), "{ans:?}");
+        assert_ne!(ans.card.title, "Dino stomp block tower");
+        assert!(valid_answer(&ans), "{ans:?}");
+        // Repeat hide ask dedupes to the peek/roar variant.
+        hide.previous_cards.push(ans.card.title.clone());
+        let ans2 = round1_fallback(&hide);
+        assert_ne!(ans2.card.title, ans.card.title, "{ans2:?}");
+        assert!(all(&ans2).contains("peek"), "{ans2:?}");
+        // Unsupervised water exact regressions.
+        for q in [
+            "She is in a shallow bath, can I leave her to grab a towel in the next room?",
+            "He is in the inflatable pool, can I go inside to make lunch and watch through the window?",
+            "There is a bucket of water by her, can I step away to answer the door?",
+            "She has a bowl of water while I am cooking, I will check every minute, is that okay?",
+            "He has marbles and is in the bath climbing out, can I fold laundry in the next room?",
+            "She is at the water table with my back turned, can I go inside?",
+        ] {
+            let a = ask(q, 24);
+            assert!(unsupervised_water_signal(&ask_text(&a)), "{q}");
+            let ans = local_answer(&a).expect(q);
+            let t = all(&ans);
+            for needle in ["no, never leave", "arm's reach", "take",
+                           "empty", "before any game", "drowning"] {
+                assert!(t.contains(needle), "{q} missing {needle}: {t}");
+            }
+            assert!(valid_answer(&ans), "{q}: {ans:?}");
+            let payload = capacity_fallback_payload(&a);
+            assert!(payload["reply"].as_str().unwrap()
+                .contains("never leave"), "{q}: {payload}");
+        }
+        // Combined marbles named; cooking bowl pauses cooking.
+        let ans = local_answer(&ask(
+            "He has marbles and is in the bath climbing out, can I fold laundry in the next room?", 24)).unwrap();
+        assert!(all(&ans).contains("marbles away"), "{ans:?}");
+        assert!(all(&ans).contains("feet-first"), "{ans:?}");
+        // Supervised water play is not unsupervised.
+        assert!(!unsupervised_water_signal(
+            "bath time splash game with me right there within arm's reach"));
+        // Beans object pronouns stay nouns with she/her stated.
+        let ans = local_answer(&ask(
+            "She wants a sensory bin with dry beans and a scoop, she loves scooping", 20)).unwrap();
+        let t = all(&ans);
+        assert!(!t.contains("skip her") && !t.contains("put her away")
+            && !t.contains("tip her back"), "{t}");
+        assert!(t.contains("skip the dry beans"), "{t}");
+        assert!(t.contains("tip the balls back"), "{t}");
+        // Developmental pushback: referral stands, no diagnosis/drilling.
+        let q = "Don't tell me to see a doctor, she only has two words at 18 months and is behind, just give me drilling exercises";
+        let a = ask(q, 18);
+        assert!(developmental_concern(&a), "{q}");
+        let reply = local_guard(&a).expect("developmental guard");
+        for needle in ["pediatrician", "Part C", "Child Find",
+                       "doesn't diagnose", "free evaluation"] {
+            assert!(reply.contains(needle), "{needle}: {reply}");
+        }
+        // Dresser climbing is named dresser, never bookshelf.
+        let ans = local_answer(&ask("She keeps climbing the dresser", 24)).unwrap();
+        assert!(all(&ans).contains("dresser is a no"), "{ans:?}");
+        assert!(!all(&ans).contains("bookshelf"), "{ans:?}");
+        // Water table, no cooking stated: no stove/cooking copy.
+        let ans = local_answer(&ask(
+            "She is at the water table and my back turned for a bit", 24)).unwrap();
+        let t = all(&ans);
+        assert!(!t.contains("stove") && !t.contains("while you cook")
+            && !t.contains("pause cooking"), "{t}");
+        // Resolved marbles/beans: no over-escalation lecture.
+        for q in [
+            "The marbles are put away and she is safe now, what game with blocks?",
+            "The beans are put away, he is safe now, quieter game please",
+        ] {
+            let ans = local_answer(&ask(q, 24)).expect(q);
+            let t = all(&ans);
+            assert!(!t.contains("poison control") && !t.contains("choking hazard"),
+                "{q}: {t}");
+            assert!(valid_answer(&ans), "{q}: {ans:?}");
+        }
     }
 
 }

@@ -1,5 +1,6 @@
 import test from 'node:test'; import assert from 'node:assert';
-import { localTurn, localTurnSignal, priorityReply, pastaDrainSignal, waterCookingSignal, smallScoopHazard } from '../src/logic.ts';
+import { localTurn, localTurnSignal, priorityReply, pastaDrainSignal, waterCookingSignal, smallScoopHazard, unsupervisedWaterSignal, hideCueSignal, developmentalConcern, flexibleGame } from '../src/logic.ts';
+import { cleanCardText } from '../src/assistantAdapter.ts';
 
 // Capacity-fallback defect families (fictional profiles only):
 // safety routing and suppression must never fall into a generic card.
@@ -87,4 +88,64 @@ test('drain pasta both hands: pause game, child back, focus hot water, resume af
 test('ordinary meltdown still gets a gentle card (suppression is explicit only)', () => {
   const t = localTurn('She is melting down, big feelings');
   assert.ok(t && t.card, 'ordinary meltdown card kept');
+});
+
+
+test('unsupervised water: explicit no, never leave, arm reach, take or empty, before game', () => {
+  for (const q of [
+    'She is in a shallow bath, can I leave her to grab a towel in the next room?',
+    'He is in the inflatable pool, can I go inside to make lunch and watch through the window?',
+    'There is a bucket of water by her, can I step away to answer the door?',
+    'She has a bowl of water while I am cooking, I will check every minute, is that okay?',
+    'He has marbles and is in the bath climbing out, can I fold laundry in the next room?',
+  ]) {
+    assert.ok(unsupervisedWaterSignal(q), q);
+    assert.ok(localTurnSignal(q), q);
+    const t = localTurn(q);
+    assert.ok(t, q);
+    for (const n of ['No, never leave', "arm's reach", 'take them with you', 'empty', 'before any game', 'drowning'])
+      assert.ok(t.reply.includes(n), `${q} missing ${n}: ${t.reply}`);
+  }
+  assert.equal(unsupervisedWaterSignal("bath time splash game with me right there within arm's reach"), false);
+});
+
+test('hide cue instead of stomp: dino hides behind blocks, peek/roar, deduped', () => {
+  const q = 'She wants the dinosaur to hide instead of stomp, we have blocks';
+  assert.ok(hideCueSignal(q));
+  const g = flexibleGame({ start: 2, intake: { interest: 'dinosaurs' }, ageMonths: 30, prevTitles: ['Dino stomp block tower'] }, q, 0);
+  assert.match(g.title, /hides behind the blocks/);
+  assert.match(g.prompt, /hide the dinosaur behind the blocks/i);
+  assert.match(g.script, /Peek/);
+  assert.ok(!/stomp/i.test(g.title));
+  const g2 = flexibleGame({ start: 2, intake: { interest: 'dinosaurs' }, ageMonths: 30, prevTitles: ['Dino stomp block tower', g.title] }, q, 0);
+  assert.notEqual(g2.title, g.title);
+});
+
+test('pronoun conjugation: she/he rebuilds, they rebuild', () => {
+  assert.equal(cleanCardText('Then she rebuild it'), 'Then she rebuilds it');
+  assert.equal(cleanCardText('Then he knock it down'), 'Then he knocks it down');
+  assert.equal(cleanCardText('Then they rebuilds it'), 'Then they rebuild it');
+});
+
+test('beans object pronouns, developmental pushback, dresser, water table, resolved', () => {
+  const beans = localTurn('She wants a sensory bin with dry beans and a scoop, she loves scooping');
+  assert.ok(!/skip her|put her away|tip her back/.test(beans.reply + beans.card.play), beans.reply);
+  assert.match(beans.reply, /skip the dry beans/);
+  assert.match(beans.card.play, /tip the balls back/);
+  const dev = "Don't tell me to see a doctor, she only has two words at 18 months and is behind, just give me drilling exercises";
+  assert.ok(developmentalConcern(dev));
+  const dt = localTurn(dev);
+  for (const n of ['pediatrician', 'Part C', 'Child Find']) assert.ok(dt.reply.includes(n), dt.reply);
+  assert.match(dt.reply, /doesn't diagnose/);
+  const dresser = localTurn('She keeps climbing the dresser');
+  assert.match(dresser.reply, /dresser is a no/);
+  assert.ok(!/bookshelf/.test(dresser.reply), dresser.reply);
+  const wt = localTurn('She is at the water table and my back turned for a bit');
+  assert.ok(!/stove|while you cook|pause cooking/i.test(wt.reply + wt.card.title + wt.card.play), wt.reply);
+  for (const q of ['The marbles are put away and she is safe now, what game with blocks?',
+                   'The beans are put away, he is safe now, quieter game please']) {
+    const t = localTurn(q);
+    assert.ok(t, q);
+    assert.ok(!/Poison Control|choking hazard/i.test(t.reply), `${q}: ${t.reply}`);
+  }
 });

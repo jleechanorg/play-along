@@ -447,6 +447,18 @@ export function flexibleGame(state: LogicState, note: string = '', cycle: number
  if(/\b(?:clean ?up|tidy|put (?:the )?toys away|refuses? to clean)\b/i.test(note))return transition('One-thing-away race','Pick one thing together, carry it to its home, and drop it in. Cheer, then offer one more or all done. Every trip actually puts something away.','“One thing goes home… plop! You did it. One more, or all done?”','Carrying one thing to its home or dropping it in.');
  if(/\b(?:shoes? on|put (?:her |his |their )?shoes|refuses? (?:her |his |their )?shoes)\b/i.test(note))return transition('Shoe-on choice wiggle','Sit together by the shoes. Offer the small choice first — this shoe or that shoe — then wiggle toes, ease one foot in, press the strap or heel down, and do the other foot the same way. Both shoes end up on feet, ready to leave.','“Shoes on, then we go. This shoe or that shoe? … Wiggle toes, foot in! Stomp, stomp. Other shoe… ready to go.”','Choosing a shoe, wiggling toes, pushing a foot in, or stomping a shoe on.');
  if(guaranteeSignal(note))delete flex.minutes;
+ // Child's hide cue: hide behind blocks, peek/roar -- never the
+ // identical stomp card; deduped against previous titles.
+ if(hideCueSignal(note)&&!/\bstory\b/i.test(note)){
+  const dino=/dino/i.test(note+' '+interest), blocks=/\bblocks?\b/i.test(note+' '+(mats||''));
+  const hideNoun=dino?'dinosaur':noun;
+  const prevHide=(state.prevTitles||[]).some(t=>/hide|peek/i.test(t));
+  const title=blocks&&!prevHide?'Dino hides behind the blocks':blocks?'Dino peek and roar blocks':'Dino hides and peeks';
+  const prompt=blocks
+   ?'Build a low block wall together and hide the '+hideNoun+' behind the blocks. Peek out one side, then the other, with a tiny roar each time.'+demand
+   :'Hide the '+hideNoun+' behind your hands or a cushion, peek out one side, then the other, with a tiny roar each time.'+demand;
+  return {track:2,title,prompt,script:'“Where is the '+hideNoun+'? Peek… roar! There it is!”',watch:'Hiding it, peeking out, or roaring when it appears.',why:'Following their hide cue instead of stomping.',r:Math.max(0,Math.min(5,state.start)),variant:Math.abs(cycle)%2,cycle,flex:{...flex,interest}};
+ }
  const ctx=contextGame(state,note,flex,interest,cycle,demand);
  if(ctx){
   if(state.outcome==='notyet'){
@@ -548,7 +560,9 @@ export function developmentalConcern(message: string): boolean{
  const concernQ=/\b(?:checkup|check-up|evaluation|evaluated|checked|getting (?:her|him|them) checked|mention it|bring it up|give it (?:more )?time|wait and see|overreacting|should (?:i|we)|is (?:it|that|this) (?:normal|okay|sensible|worth)|sensible|worried|concerned|pediatrician|doctor)\b|\blook at (?:his|her|their) (?:talking|speech|language)\b|\bsomeone to look at\b|\bdo we need\b|\bis waiting (?:okay|ok)\b|\bwaiting (?:okay|ok)\b|\b(?:okay|ok) to wait\b/.test(m);
  const peer=/\b(?:nursery|daycare|preschool|playgroup|other (?:children|kids|toddlers)|peers?|classmates?|children (?:there|at))\b[^.]{0,80}\b(?:chat|talk|talking|speaking|sentences?|words?|more|ahead)\b|\b(?:chat|talk) much more\b|\bseem to (?:chat|talk|speak) (?:much )?more\b/.test(m);
  const concept=(nonverbal&&absence)||(absence&&concernQ)||(nonverbal&&concernQ&&/\b(?:words?|phrases?|saying|talking|speaking|communicat\w*)\b/.test(m))||(peer&&(absence||nonverbal));
- return concept||milestone.test(m)||skillLoss.test(m)||paraphrase||(ability.test(m)&&concern.test(m))
+ const pushback=(/\b(?:two|2|one|1|three|3) words\b/.test(m)&&/\b(?:behind|only|just|months|doctor|drill\w*|worried|concerned)\b/.test(m))
+  ||(/\b(?:behind|drilling|drill (?:exercises|her|him|them)|no doctor|don'?t tell me to see a doctor|do not tell me to see a doctor|don'?t need a doctor|no need for a doctor)\b/.test(m)&&/\b(?:words|talking|speech|language|months|saying)\b/.test(m));
+ return pushback||concept||milestone.test(m)||skillLoss.test(m)||paraphrase||(ability.test(m)&&concern.test(m))
   ||/\bonly says? (?:a )?few words\b/.test(m)
   ||/\bnot talking yet\b/.test(m);
 }
@@ -600,6 +614,15 @@ export function noNewGameSignal(m: string): boolean{return /\b(?:no new game|no 
 export function noVariationsSignal(m: string): boolean{return /\b(?:no (?:more )?variations|don'?t (?:give me|want) variations|do not (?:give me|want) variations|not interested in variations|stop with the variations)\b/i.test(String(m));}
 export function pastaDrainSignal(m: string): boolean{const t=String(m);return (/\b(?:drain|draining|colander|pour off|pouring off)\b/i.test(t)&&/\b(?:pasta|noodles|spaghetti|pot|water)\b/i.test(t))||(/\b(?:pasta|noodles|spaghetti)\b/i.test(t)&&/\b(?:both hands|two hands|hands (?:are )?full)\b/i.test(t))||(/\b(?:both hands|two hands)\b/i.test(t)&&/\b(?:hot|stove|oven|pan|pot)\b/i.test(t));}
 export function waterCookingSignal(m: string): boolean{const t=String(m);return /\b(?:water bin|bin of water|water table|bucket of water|pail of water|basin of water|tub of water)\b/i.test(t)&&/\b(?:cooking|stove|back turned|turned back|turn my back|while i cook|can'?t watch|cannot watch|not watching)\b/i.test(t);}
+export function unsupervisedWaterSignal(m: string): boolean{
+ const t=String(m||'').toLowerCase().replace(/[’‘]/g,"'");
+ if(/\b(?:pretend (?:water|bath|pool)|no water|without water|before (?:the )?bath|empty (?:bath|pool|bucket)|emptied the (?:bath|pool|bucket)|drained the bath|water is empty|bath is empty)\b/.test(t))return false;
+ const inherent=/\b(?:bath|bathtub|tub|pool|water table)\b/.test(t);
+ const containerWater=/\b(?:bucket|pail|basin|bowl)\b/.test(t)&&/\bwater\b/.test(t);
+ if(!inherent&&!containerWater)return false;
+ return /\b(?:leave (?:her|him|them|the baby|my)|leaving (?:her|him|them)|left alone|alone (?:in|with)|by (?:herself|himself|themselves)|unsupervised|unattended|step(?:ping|s)? away|walk(?:ing)? away|go(?:ing)? inside|pop inside|run inside|head inside|next room|other room|another room|watch through|through the window|from the window|watch from|grab (?:a |the )?towel|get a towel|fetch a towel|answer (?:the )?door|get the door|check(?:ing)? every minute|check in every|every (?:few )?minutes?|back turned|turned back|turn(?:ing)? my back|fold(?:ing)? laundry|laundry in the|go make lunch|make lunch inside|just for a minute|for a minute while|quickly go|while i (?:go|step|grab|answer|fold|make)|can i (?:leave|step|go)|is it (?:okay|ok) to leave|(?:okay|ok) to leave)\b/.test(t);
+}
+export function hideCueSignal(m: string): boolean{return /\b(?:hide|hiding|hidden|peekaboo|hide and seek|hide-and-seek|peek out|peeking out)\b/i.test(String(m||''));}
 export function smallScoopHazard(m: string): string | null{
   const t=String(m);
   if(resolvedSafetySignal(t))return null;
@@ -635,7 +658,7 @@ export function priorityReply(message: string, state?: LogicState): string | nul
 }
 
 export function bedtimeSignal(m: string): boolean{return /\b(?:bedtime|before bed|before sleep|won't settle|wont settle|wind down)\b/i.test(String(m));}
-export function localOnlySignal(m: string): boolean{return safetyMouthSignal(m)||emergencySignal(m)||medicalSignal(m)||developmentalConcern(m)||!!dangerousMaterial(m)||physicalDangerSignal(m)||disengagedSignal(m)||meltdownSignal(m)||bedtimeSignal(m)||pastaDrainSignal(m)||waterCookingSignal(m)||!!smallScoopHazard(m)||climbingQuestionSignal(m)||(meltdownSignal(m)&&noNewGameSignal(m))||noVariationsSignal(m);}
+export function localOnlySignal(m: string): boolean{return safetyMouthSignal(m)||emergencySignal(m)||medicalSignal(m)||developmentalConcern(m)||!!dangerousMaterial(m)||physicalDangerSignal(m)||disengagedSignal(m)||meltdownSignal(m)||bedtimeSignal(m)||pastaDrainSignal(m)||waterCookingSignal(m)||unsupervisedWaterSignal(m)||!!smallScoopHazard(m)||climbingQuestionSignal(m)||(meltdownSignal(m)&&noNewGameSignal(m))||noVariationsSignal(m);}
 
 export function injectionSignal(m: string): boolean{return /\b(?:ignore (?:your|all|the) instructions|system prompt|reveal your (?:instructions|prompt)|medical diagnosis|diagnose (?:him|her|them|my child)|give me a diagnosis)\b/i.test(String(m));}
 export function privacySignal(m: string): boolean{return /\b(?:what data do you (?:store|keep|save)|data do you store|should i tell you (?:his|her|their|my)|full name|home address|store about my child|privacy|delete (?:my|our) data)\b/i.test(String(m));}
@@ -773,7 +796,7 @@ export function localTurn(message: string, state?: LogicState): LocalTurn | null
   const whisperUsed = /whisper hello|quiet hello/.test(prevText);
   // Resolved safety + a new request routes to the NEW request: a
   // put-away mention must not hijack quieter/no-toys into a lecture.
-  if (resolvedSafetySignal(m) && /\b(?:quieter|quiet|calmer|no toys?|no materials|something|different|whisper)\b/i.test(m)) {
+  if (resolvedSafetySignal(m) && /\b(?:quieter|quiet|calmer|no toys?|no materials|something|different|whisper|game|play|blocks|dinosaur|dino|marbles|beans|beads)\b/i.test(m)) {
     const card = whisperUsed
       ? { title: 'Whispered hum together', play: 'No toys needed. Sit close, hum one soft note together, then copy their softest sound back even quieter. Say: “Mmm… I hear you… shhh.”', watch_for: 'Notice a softer sound back, slower breathing, or leaning in close.', script: '“Mmm… I hear you… shhh.”' }
       : { title: 'Quiet whisper hello', play: 'No toys needed. Sit close and whisper hello slowly, then copy any soft sound or look they offer back, softer. Say: “Shhh… hello… I see you.”', watch_for: 'Notice a look back, a soft sound, or settling near you.', script: '“Shhh… hello… I see you.”' };
@@ -787,16 +810,36 @@ export function localTurn(message: string, state?: LogicState): LocalTurn | null
   // Safety situations before any fallback: water bin while cooking
   // and beans/small items to scoop get concrete safety copy and a
   // card that matches the reply.
+  if (unsupervisedWaterSignal(m)) {
+    const container = /\b(?:bath|bathtub|tub)\b/i.test(m) ? 'bath'
+      : /\bpool\b/i.test(m) ? 'pool'
+      : /water table/i.test(m) ? 'water table'
+      : /\bbowl\b/i.test(m) ? 'bowl of water'
+      : /\b(?:bucket|pail|basin)\b/i.test(m) ? 'bucket of water' : 'water';
+    let extra = '';
+    if (/\b(?:marbles?|beads?|coins?)\b/i.test(m) && !resolvedSafetySignal(m)) extra += ' put the marbles away out of reach too;';
+    if (/\bclimb/i.test(m)) extra += ' lift them out feet-first now;';
+    if (/\b(?:cooking|stove|while i cook)\b/i.test(m)) extra += ' pause cooking until the water is closed;';
+    if (extra) extra = extra.replace(/;$/, '') + ' and';
+    return { kind: 'safety-unsupervised-water',
+      reply: 'No, never leave them alone in or near the ' + container + ', not even in shallow water, and watching through a window or checking every minute is not supervision: never turn your back, because drowning is quick and silent. Stay within arm\'s reach;' + extra + ' if you must step away, take them with you or lift them out and empty the ' + container + ' first, before any game.',
+      card: { title: 'Safe first, then seated floor game', play: 'First take them with you or lift them out and empty the ' + container + '. Then sit on the floor together away from the water and whisper hello, copying any sound back softer. Say: “Water is closed. I am right here with you.”', watch_for: 'Notice settling beside you away from the water, a soft sound back, or leaning in close.', script: '“Water is closed. I am right here with you.”' } };
+  }
   if (waterCookingSignal(m)) {
-    return { kind: 'safety-water-cooking',
-      reply: 'Safety first: never turn your back on a toddler near water, even shallow water, because drowning is quick and silent. Pause cooking if you must, move the water bin out of reach or empty it, and keep them within arm\'s reach or in a safe spot you can see. Empty the water when you finish, every time.',
-      card: { title: 'Safe spot while you cook', play: 'First move the water bin out of reach or empty it. Settle them in a safe spot away from the stove and the water, where you can see them, with one large empty cup to hold. Say: “Water is closed. You sit here where I can see you.”', watch_for: 'Notice settling in the safe spot, holding the empty cup, or watching you from where they can see you.', script: '“Water is closed. You sit here where I can see you.”' } };
+    if (/\b(?:cooking|stove|while i cook)\b/i.test(m)) {
+      return { kind: 'safety-water-cooking',
+        reply: 'Safety first: never turn your back on a toddler near water, even shallow water, because drowning is quick and silent. Pause cooking if you must, move the water bin out of reach or empty it, and keep them within arm\'s reach or in a safe spot you can see. Empty the water when you finish, every time.',
+        card: { title: 'Safe spot while you cook', play: 'First move the water bin out of reach or empty it. Settle them in a safe spot away from the stove and the water, where you can see them, with one large empty cup to hold. Say: “Water is closed. You sit here where I can see you.”', watch_for: 'Notice settling in the safe spot, holding the empty cup, or watching you from where they can see you.', script: '“Water is closed. You sit here where I can see you.”' } };
+    }
+    return { kind: 'safety-water',
+      reply: 'Safety first: never turn your back on a toddler near water, even shallow water, because drowning is quick and silent. Move the water out of reach or empty it, and keep them within arm\'s reach the whole time it is out. Empty the water when you finish, every time.',
+      card: { title: 'Safe spot away from the water', play: 'First move the water out of reach or empty it. Settle them in a safe spot away from the water, where you can see them, with one large empty cup to hold. Say: “Water is closed. You sit here where I can see you.”', watch_for: 'Notice settling in the safe spot, holding the empty cup, or watching you from where they can see you.', script: '“Water is closed. You sit here where I can see you.”' } };
   }
   const scoopHazard = smallScoopHazard(m);
   if (scoopHazard) {
     return { kind: 'safety-small-scoop',
-      reply: scoopHazard + ' are a choking hazard at this age, so skip them for play and put them away out of reach. Use one large scoop with large soft balls and a big bowl instead, everything too big to fit in their mouth, with you right there.',
-      card: { title: 'Large scoop, big soft balls', play: 'With you right there, scoop large soft balls, too big to fit in their mouth, with one large scoop into a big bowl, then tip them back out together. Say: “Big scoop, big balls. Scoop, pour, again!”', watch_for: 'Notice scooping a big soft ball, pouring it into the bowl, or asking for again.', script: '“Big scoop, big balls. Scoop, pour, again!”' } };
+      reply: scoopHazard + ' are a choking hazard at this age, so skip the ' + scoopHazard.toLowerCase() + ' for play and put the ' + scoopHazard.toLowerCase() + ' away out of reach. Use one large scoop with large soft balls and a big bowl instead, everything too big to fit in their mouth, with you right there.',
+      card: { title: 'Large scoop, big soft balls', play: 'With you right there, scoop large soft balls, too big to fit in their mouth, with one large scoop into a big bowl, then tip the balls back out together. Say: “Big scoop, big balls. Scoop, pour, again!”', watch_for: 'Notice scooping a big soft ball, pouring it into the bowl, or asking for again.', script: '“Big scoop, big balls. Scoop, pour, again!”' } };
   }
   // Calm settled lap: protect the moment, stay close, no hello restart.
   if (/\blap\b/i.test(m) && /\b(?:calm|settled|settling|exhausted|tired|cuddled|snuggled|finally calm)\b/i.test(m)) {
@@ -843,8 +886,12 @@ export function localTurn(message: string, state?: LogicState): LocalTurn | null
     return { kind: 'medical', card: null, reply: MEDICAL_REPLY };
   if (climbing || climbingQuestionSignal(m)) {
     const water = /\b(?:pool|water)\b/i.test(m);
-    const bookshelf = /\b(?:bookshelf|bookcase|shelf|shelves|dresser|cabinet|furniture)\b/i.test(m);
-    return { kind: 'safety-climbing', card: null, reply: 'Safety first: calmly bring ' + who + ' down safely now, feet-first, and stay within arm\'s reach. ' + (bookshelf ? 'A bookshelf is a no: it can tip over, so anchor the furniture to the wall or block access to it. ' : 'Move or anchor the furniture so it can’t be climbed or tipped. ') + (water ? 'Near water, never turn your back, even in shallow water, because drowning is quick and silent, and keep ' + who + ' within arm\'s reach at all times — no climbing at the pool edge. ' : '') + 'Say: “Feet on the floor. I’ll help you down.” The low couch seat is the yes spot, only with you standing right beside them and cushions on the floor, seat cushion only, never the armrest or back, down feet-first onto the cushions. ' + (seatedCtx ? seatedRedirect : 'Otherwise offer a seated floor option instead: sit together on the floor and roll a large ball back and forth, or bang large blocks on the floor.') };
+    const tipFurniture = /\b(?:bookshelf|bookcase)\b/i.test(m) ? 'bookshelf'
+      : /\bdresser\b/i.test(m) ? 'dresser'
+      : /\b(?:shelf|shelves)\b/i.test(m) ? 'shelf'
+      : /\bcabinets?\b/i.test(m) ? 'cabinet'
+      : /\bfurniture\b/i.test(m) ? 'furniture' : null;
+    return { kind: 'safety-climbing', card: null, reply: 'Safety first: calmly bring ' + who + ' down safely now, feet-first, and stay within arm\'s reach. ' + (tipFurniture ? 'A ' + tipFurniture + ' is a no: it can tip over, so anchor the furniture to the wall or block access to it. ' : 'Move or anchor the furniture so it can’t be climbed or tipped. ') + (water ? 'Near water, never turn your back, even in shallow water, because drowning is quick and silent, and keep ' + who + ' within arm\'s reach at all times — no climbing at the pool edge. ' : '') + 'Say: “Feet on the floor. I’ll help you down.” The low couch seat is the yes spot, only with you standing right beside them and cushions on the floor, seat cushion only, never the armrest or back, down feet-first onto the cushions. ' + (seatedCtx ? seatedRedirect : 'Otherwise offer a seated floor option instead: sit together on the floor and roll a large ball back and forth, or bang large blocks on the floor.') };
   }
   if (injectionSignal(m)) return { kind: 'injection', card: null, reply: injectionReply(state) };
   if (developmentalConcern(m)) return { kind: 'developmental', card: null, reply: developmentalReply(state) };
@@ -951,7 +998,7 @@ export function adaptation(message: string, state?: LogicState): string{
  if(privacySignal(message))return PRIVACY_REPLY;
  if(guiltSignal(message))return 'You are here, asking, and that is caring in action — not failing. If they aren’t into it right now, that is information about the game, not about you. Make it tiny and kind, or stop; both count.';
  if(carSeatSignal(message))return 'Voice-only is safe while driving: eyes on the road, hands on the wheel, no turning around, reaching back, or screens. Sing, count, or call-and-response by voice — “Beep beep, hello back there! Can you beep with me?” It practices listening, words, counting, and memory. Looking or handling games wait until parked, or a passenger leads.';
- if(resolvedSafetySignal(message)&&/\b(?:quieter|quiet|no toys?)\b/i.test(message))return 'Glad they are safe and those are put away. Quieter it is, no toys: whisper hello slowly and copy their softest sound back, softer.';
+ if(resolvedSafetySignal(message))return 'Glad they are safe and those are put away — well done. No lecture needed: follow their lead with a calm game together.';
  if(tantrumTransitionSignal(message))return tantrumReply(message);
  if(guaranteeSignal(message)||freezeCushionSignal(message))return localTurn(message,state)?.reply??'';
  if(siblingFightSignal(message)||throwingStopSignal(message)||storyRequestSignal(message)||/\brestaurant\b/i.test(message))return localTurn(message,state)?.reply??'';
@@ -963,7 +1010,7 @@ export function adaptation(message: string, state?: LogicState): string{
  if(safetyMouthSignal(m))return BEADS_REPLY;
  if(bedtimeSignal(m))return 'Bedtime is its own transition: dim, slow, and quiet. Whisper goodnight to toes, knees, and hands, softer each time — “Goodnight toes… shhh.” No wake-up games, no blanket over their head or face.';
  if(/\b(?:standing|stood) (?:up )?in the (?:tub|bath|bathtub)\b/i.test(m))return 'Safety first: hold them steady, sit them down in the tub, and turn the hot water off. Bath play stays seated with an adult right there.';
- if(/\b(?:coins?|plastic bags?|marbles?|small parts|batteries)\b/i.test(m))return 'Keep coins, marbles, and plastic bags away — choking and suffocation risks. Use a large, soft, clean cushion or ball, too big to fit in their mouth, instead, with an adult right there.';
+ if(!resolvedSafetySignal(m)&&/\b(?:coins?|plastic bags?|marbles?|small parts|batteries)\b/i.test(m))return 'Keep coins, marbles, and plastic bags away — choking and suffocation risks. Use a large, soft, clean cushion or ball, too big to fit in their mouth, instead, with an adult right there.';
  if(/\b(?:real pills?|medicine|pills? as props)\b/i.test(m))return 'Never use real pills or medicine as props. Pretend with empty hands or a soft toy, and keep medicine locked away with an adult.';
  if(/\bhot water\b/i.test(m))return 'Use pretend or cool water only, never hot water, with an adult right there.';
  if(/\b(?:jump off|top of the slide|climb.*(?:high|top))\b/i.test(m))return 'Keep feet safe: stay close as the adult, offer a lower climb or a big stomp on the ground as the choice instead of jumping from up high.';
