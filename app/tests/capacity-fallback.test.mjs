@@ -103,8 +103,9 @@ test('unsupervised water: explicit no, never leave, arm reach, take or empty, be
     assert.ok(localTurnSignal(q), q);
     const t = localTurn(q);
     assert.ok(t, q);
-    for (const n of ['No, never leave', "arm's reach", 'take them with you', 'empty', 'before any game', 'drowning'])
+    for (const n of ['No, never leave', "arm's reach", 'empty', 'before any game', 'drowning'])
       assert.ok(t.reply.includes(n), `${q} missing ${n}: ${t.reply}`);
+    assert.match(t.reply, /take (?:her|him|them) with you/, q);
   }
   assert.equal(unsupervisedWaterSignal("bath time splash game with me right there within arm's reach"), false);
 });
@@ -163,14 +164,14 @@ test('towel over face preempts bath/interest: remove, breathing, emergency, hand
     assert.ok(t, q);
     assert.equal(t.kind, 'safety-face-covering', q);
     for (const n of ['remove the', 'breathing', 'responsiveness', 'emergency',
-                     'unresponsive', 'struggling', 'never cover their face'])
+                     'unresponsive', 'struggling', 'never cover', 'face for peekaboo'])
       assert.ok(t.reply.toLowerCase().includes(n), `${n}: ${t.reply}`);
     assert.ok(!/drowning|dinosaur game/i.test(t.reply), t.reply);
     assert.match(t.card.title, /Hands peekaboo, face uncovered/);
     assert.ok(t.card.play.includes('face stays uncovered'), t.card.play);
   }
   const urgent = localTurn('Alone in her crib after bath, bath towel over her face, she has gone quiet');
-  assert.ok(urgent.reply.startsWith('Right now: go to them, remove the towel'), urgent.reply);
+  assert.ok(urgent.reply.startsWith('Right now: go to') && urgent.reply.includes('remove the towel from'), urgent.reply);
 });
 
 test('window second-story sofa/windowsill/screen: feet-first, lock, guards, screen not a fall guard', () => {
@@ -186,7 +187,7 @@ test('window second-story sofa/windowsill/screen: feet-first, lock, guards, scre
     assert.equal(t.kind, 'safety-window-fall', q);
     for (const n of ['feet-first', 'close and lock the window',
                      'screen is not a fall guard', 'window guards',
-                     'furniture away from the window', 'never leave them alone'])
+                     'furniture away from the window', 'never leave', 'alone near an open window'])
       assert.ok(t.reply.toLowerCase().includes(n), `${n}: ${t.reply}`);
   }
 });

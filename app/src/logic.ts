@@ -77,8 +77,9 @@ export function mergeConstraints(prev: string | undefined, note: string): string
   const low = String(note || '').toLowerCase();
   const set = new Set((prev || '').split(';').map(s => s.trim()).filter(Boolean));
   if (/\b(?:louder|loud|roar\w*|crash\w*|big energy|wired|hyper|bouncy|ate the|stomping)\b/.test(low)) set.delete('quieter');
-  if (/\b(?:we have|only have|using)\b[^.]*\b(?:blocks?|cups?|socks?|pillows?|balls?|books?|spoon|bowl|blanket|cardboard)\b/.test(low)
+  if (/\b(?:we have|only have|using|now have|have)\b[^.]*\b(?:blocks?|cups?|socks?|pillows?|balls?|books?|spoon|bowl|blanket|cardboard)\b/.test(low)
     && !/\bno materials\b/.test(low)) { set.delete('no materials'); set.delete('no blocks'); }
+ if (/\bwooden blocks\b/.test(low)&&!/\bno blocks?\b/.test(low)) { set.delete('no materials'); set.delete('no blocks'); }
   for (const c of parseConstraints(note).split(';').map(s => s.trim()).filter(Boolean)) {
     if (c.endsWith('minutes')) for (const x of [...set]) if (x.endsWith('minutes')) set.delete(x);
     if (c.startsWith('materials:')) for (const x of [...set]) if (x.startsWith('materials:')) set.delete(x);
@@ -235,7 +236,8 @@ export function parseFlex(note: string): Flex{
  }
  if(/\b(?:zero prep|no prep|no setup|nothing to (?:fetch|get|find)|one hand|one-handed|hands? (?:are )?full|holding (?:the )?baby|can'?t (?:get up|fetch|grab))\b/i.test(low)){flex.zeroPrep=true;flex.mode='no-toy';flex.noMaterials=true;delete flex.materials;}
  if(/\b(?:melting down|melted down|meltdown|inconsolable|10 seconds|ten seconds)\b/i.test(low)){flex.mode='no-toy';flex.energy='calm';}
- if(noToySignal(t)||/\b(?:no materials|no toys?|no blocks?|nothing to play with|without (?:a |any )?(?:toys?|materials|blocks?)|no props?)\b/.test(low)){flex.mode='no-toy';flex.noMaterials=true;delete flex.materials;}
+ if((noToySignal(t)||/\b(?:no materials|no toys?|no blocks?|nothing to play with|without (?:a |any )?(?:toys?|materials|blocks?)|no props?)\b/.test(low))
+   &&!/\b(?:we have|only have|now have)\b[^.]*\b(?:wooden blocks|blocks?|pillows?|blanket|socks?)\b/.test(low)){flex.mode='no-toy';flex.noMaterials=true;delete flex.materials;}
  const ageM=parseAgeMonths(t);
  if(ageM!==null&&ageM>=6&&ageM<=48)flex.months=Math.min(36,ageM);
  const upd=interestUpdate(t);if(upd)flex.interest=upd;
@@ -257,10 +259,32 @@ export function storyRequestSignal(m: string): boolean{
  // Again+story preserves the previous mechanic via the model path;
  // it is not a fresh local quiet story.
  if (/\bagain\b/i.test(String(m||'')) && !/\b(?:different|another|new)\b/i.test(String(m||''))) return false;
- return /\b(?:story|stories)\b/i.test(String(m||''))
-  && /\b(?:quiet|calm|before bath|before bed|bedtime|wind down|no blocks?|no toys?|tell|read|please|short)\b/i.test(String(m||''));
+ const t=String(m||'');
+ return /\b(?:story|stories)\b/i.test(t)
+  && (/\b(?:quiet|calm|before bath|before bed|bedtime|wind down|no blocks?|no toys?|tell|read|please|short|about|want|give|make|do|bunnies|dinosaurs?|twins?)\b/i.test(t)
+      || /^\s*(?:a\s+)?(?:quiet\s+)?story\b/i.test(t));
 }
-const singularLead=(lead:string)=>/^(?:a favorite toy|playing together|hands and voices)$/.test(lead)?'friend':lead.replace(/ies$/,'y').replace(/s$/,'');
+const singularLead=(lead:string)=>{const x=String(lead||'').toLowerCase().trim().replace(/^(?:a|an|the)\s+/,'').replace(/\s+(?:story|stories|game|please)$/,'').trim();
+ return /^(?:favorite toy|playing together|hands and voices|story|stories|quieter|quiet|no blocks?|no toys?|no materials|and|a|an|the|)$/.test(x)?'friend':x.replace(/ies$/,'y').replace(/s$/,'');};
+export function explicitCountTarget(m: string): number | null{
+ const t=String(m||'').toLowerCase();
+ const word: Record<string,number>={three:3,four:4,five:5,six:6,seven:7,eight:8,nine:9,ten:10,twelve:12,fifteen:15,twenty:20};
+ let mm=t.match(/\bcount(?:s|ing)?\s+(?:to\s+)?(\d{1,2})\b/)||t.match(/\b(\d{1,2})\s+(?:pats?|taps?|claps?|stomps?|pushes|counts?)\b/)
+   ||t.match(/\b(?:pats?|taps?|claps?|stomps?)\b[^.]{0,30}\bto\s+(\d{1,2})\b/)||t.match(/\b(\d{1,2})\s+times\b/);
+ if(mm){const n=Number(mm[1]); if(n>=2&&n<=30)return n;}
+ mm=t.match(/\bcount(?:s|ing)?\s+(?:to\s+)?(three|four|five|six|seven|eight|nine|ten|twelve|fifteen|twenty)\b/)
+   ||t.match(/\b(three|four|five|six|seven|eight|nine|ten|twelve|fifteen|twenty)\s+(?:pats?|taps?|claps?|stomps?)\b/);
+ return mm?word[mm[1]]:null;
+}
+export function objectRefusalSignal(m: string): boolean{
+ const t=String(m||'').toLowerCase();
+ return /\bpush\w* (?:it|the (?:pillow|blanket|toy|blocks?)) away\b/.test(t)
+  ||/\b(?:said|saying|says) no\b/.test(t)&&/\b(?:pillow|blanket|toy|game)\b/.test(t)
+  ||/\brefus\w*\b/.test(t)&&!/\b(?:push\w* (?:her|him|them|each other)|hitting|fighting over)\b/.test(t);
+}
+export function aggressionSignal(m: string): boolean{
+ return /\b(?:push\w* (?:her|him|them|each other|the other)|hitting|hit (?:her|him|them)|fighting over|fight over|grabbing from)\b/i.test(String(m||''));
+}
 /** Context games that must honor the situation the parent named (fight,
  *  quiet story, seated restaurant twins, shy/wild twins) instead of a
  *  generic race/sort card. Variant flips on cycle so repeat-swap differs. */
@@ -273,31 +297,52 @@ function contextGame(state: LogicState, note: string, flex: Flex, interest: stri
  const mk=(track:number,title:string,prompt:string,script:string,watch:string,why:string):FlexibleGame=>
   ({track,title,prompt,script,watch,why,r:Math.max(0,Math.min(5,state.start)),variant:Math.abs(cycle)%2,cycle,flex:{...flex,interest}});
  const twinsCtx=/\btwins\b/.test(hay);
- const oneBlanketCtx=twinsCtx&&/\b(?:one|only one|single|just one) blanket\b/.test(hay);
- const objectPushCtx=/\bpush\w* (?:it|the (?:pillow|blanket|toy)) away\b/.test(hay)
-   && !/\b(?:push\w* (?:her|him|them|each other)|hitting|fighting over)\b/.test(hay);
- if(siblingFightSignal(note)||oneBlanketCtx||objectPushCtx){
+ const cur=note.toLowerCase();
+ const oneBlanketCtx=twinsCtx&&/\b(?:one|only one|single|just one) blanket\b/.test(cur);
+ const objectPushCtx=objectRefusalSignal(note)&&!aggressionSignal(note);
+ const explicitStory=storyRequestSignal(note);
+ const explicitCount=explicitCountTarget(note);
+ const explicitDifferent=/\b(?:different game|another game|new game|something different|no repeats?)\b/.test(cur);
+ const explicitAdvanced=/\b(?:advanced|bored|too easy|make it harder|harder for)\b/.test(cur);
+ // Explicit current story/count/refusal/different/advanced asks outrank
+ // blanket/push keywords carried in constraints or history.
+ if(!explicitStory&&!explicitCount&&!explicitDifferent&&!explicitAdvanced
+   &&(siblingFightSignal(note)||oneBlanketCtx||objectPushCtx)){
   const shy=/\bshy\b/.test(hay), wild=/\bwild\b/.test(hay), twins=/\btwins\b/.test(hay);
   const who=twins?'both twins':'both children';
   const mess=/no mess/.test(hay)?' No mess: hands and voices only, nothing to clean up.':'';
-  const windDown=/\b(?:wind down|winding down|calm down|bedtime|before bed|blanket)\b/.test(hay)&&/\b(?:wind|calm|bedtime|sleep|tired)\b/.test(hay);
-  const refusal=/\b(?:refus\w*|doesn'?t want|does not want|won'?t join|will not join|said no|push\w* (?:it|the \w+) away)\b/.test(hay);
-  const objectPush=/\bpush\w* (?:it|the (?:pillow|blanket|toy)) away\b/.test(hay)
-    && !/\b(?:push\w* (?:her|him|them|each other)|hitting|fighting over)\b/.test(hay);
-  const oneBlanket=/\btwins\b/.test(hay)&&/\b(?:one|only one|single|just one) blanket\b/.test(hay);
+  const windDown=/\b(?:wind down|winding down|calm down|bedtime|before bed)\b/.test(cur)
+    ||(/\bblanket\b/.test(cur)&&/\b(?:wind|calm|sleep|tired)\b/.test(cur));
+  const refusal=objectRefusalSignal(note)||/\b(?:doesn'?t want|does not want|won'?t join|will not join)\b/.test(cur);
+  const objectPush=objectRefusalSignal(note)&&!aggressionSignal(note);
+  const oneBlanket=twinsCtx&&/\b(?:one|only one|single|just one) blanket\b/.test(cur);
   const ownPillow=/\bpillows?\b/.test(hay);
-  if(oneBlanket)return mk(2,mins+'One blanket, both edges — sway together',
-   'Spread the one blanket across both laps. Each twin holds their own edge with both hands, feet tucked under the blanket. Sway side to side together'+(windDown?', slower and softer each time':', then lift both edges and let the blanket float down over their legs')+'. Nobody needs a second blanket and nobody has to pull it away from the other.'+mess+demand,
-   '“Your edge, your edge — sway together under our blanket.”',
-   'Each twin holding their own edge, swaying at the same time, settling under the one blanket.',
-   'One shared blanket as the game: both edges, under and sway.');
+  const blanketRefused=/\b(?:no blanket|refus\w*[^.]{0,20}blanket|push\w* the blanket away|doesn'?t want[^.]{0,20}blanket|said no[^.]{0,20}blanket)\b/.test(cur);
+  const prevBlanket=(state.prevTitles||[]).some(t=>/blanket/i.test(t));
+  const clock=flex.minutes?' For '+flex.minutes+' minutes: minute 1 settle side by side, minutes 2-'+Math.max(2,flex.minutes-1)+' repeat the game in short rounds, last minute slow down and rest hands.':'';
   if(objectPush)return mk(2,mins+'One rests, one plays beside',
-   'Pushing the object away is a clear no, not pushing a person — no safety script needed. Leave it where it landed; the twin who said no can rest or watch, and the willing twin pats knees in a pattern beside them — pat, pat, clap — counting the pats together. Both in their own spots at the same time.'+mess+demand,
+   'Pushing the '+( /blanket/.test(cur)?'blanket':/pillow/.test(cur)?'pillow':'object')+' away is a clear no, not pushing a person — no safety script needed. Leave it where it landed and do not hand it back; the twin who said no can rest or watch, and the willing twin pats knees in a pattern beside them — pat, pat, clap — counting the pats together'+(explicitCount?' all the way to '+explicitCount:'')+'. Both in their own spots at the same time.'+(windDown?' Wind down slow and soft, without the blanket, until hands rest.':'')+mess+demand,
    '“You said no. You can rest. Pat, pat, clap with me.”',
    'The refusing twin relaxing or watching without being coaxed, while the willing twin pats and counts beside them.',
    'Refusal respected, willing twin gets a real game.');
-  if(windDown)return mk(2,mins+'Calm blanket ending for '+who,
-   'Safety first, then wind down together: step in close, gently block any pushing, and settle '+who+' side by side, each in their own spot'+(/\bblankets\b/.test(hay)?' with their own blanket':/\bblanket\b/.test(hay)?', the one blanket across both laps with each twin holding their own edge':'')+' — nothing shared to pull. Say: “I won’t let you push. Hands down.” Then Say: “You are safe, I will help you.” Both pat their own knees slowly at the same time, slower and softer, until hands rest. Nobody has to take a turn or swap anything.'+mess+demand,
+  if(oneBlanket&&!blanketRefused){
+   if(prevBlanket)return mk(2,mins+'One blanket, lift and float count',
+    'Spread the one blanket across both laps. Each twin holds their own edge, lift both edges together, count the float down together — one, two, three — and let it land over their legs. Repeat slower, never pulling it from each other.'+mess+demand,
+    '“Your edge, your edge — lift together, float down: one, two, three.”',
+    'Each twin holding their own edge, lifting and counting the float at the same time.',
+    'One shared blanket, a different mechanic from last time: lift, float, count.');
+   return mk(2,mins+'One blanket, both edges — sway together',
+   'Spread the one blanket across both laps. Each twin holds their own edge with both hands, feet tucked under the blanket. Sway side to side together'+(windDown?', slower and softer each time':', then sway a little faster, freeze, and sway slow again')+'. Nobody needs a second blanket and nobody has to pull it away from the other.'+mess+demand,
+   '“Your edge, your edge — sway together under our blanket.”',
+   'Each twin holding their own edge, swaying at the same time, settling under the one blanket.',
+   'One shared blanket as the game: both edges, under and sway.');}
+  if(windDown&&blanketRefused)return mk(2,mins+'Calm knee-pat ending, no blanket',
+   'Wind down together without the blanket: settle '+who+' side by side, each in their own spot, blanket left where it landed. Say: “You said no to the blanket. You can rest, I will stay close.” Both pat their own knees slowly at the same time, slower and softer, until hands rest. Nobody has to take a turn or swap anything.'+clock+mess+demand,
+   '“You said no. Pat, pat, slow… rest. I am right here.”',
+   'Both settling side by side without the refused blanket, patting slowing down, hands resting.',
+   'A calm simultaneous ending that honors the blanket refusal.');
+  if(windDown)return mk(2,mins+(prevBlanket?'Calm breathing ending for ':'Calm blanket ending for ')+who,
+   'Safety first, then wind down together: step in close, gently block any pushing, and settle '+who+' side by side, each in their own spot'+(prevBlanket?' with hands in laps, breathing out slowly together':/\bblankets\b/.test(hay)?' with their own blanket':/\bblanket\b/.test(cur)?', the one blanket across both laps with each twin holding their own edge':'')+' — nothing shared to pull. Say: “I won’t let you push. Hands down.” Then Say: “You are safe, I will help you.” Both pat their own knees slowly at the same time, slower and softer, until hands rest. Nobody has to take a turn or swap anything.'+clock+mess+demand,
    '“I won’t let you push. Hands down. You are safe, I will help you. Pat, pat, slow… rest.”',
    'Both settling side by side, patting slowing down, or resting hands as the fight winds down.',
    'A calm simultaneous ending: each child their own blanket or spot, no turn-taking.');
@@ -308,30 +353,34 @@ function contextGame(state: LogicState, note: string, flex: Flex, interest: stri
    'Refusal respected: parallel play at the same time, nobody forced into a turn.');
   const variants=[
    mk(2,mins+'Both at once: own spots, own hands',
-    'First safety and comfort: step between them, gently block any pushing, comfort the child who was pushed, and separate '+who+' to their own spots; the contested toy rests out of reach. Say: “I won’t let you push. Hands down.” Then Say: “You are safe, I will help you.” Then both play at the same time: each pats their own knees — pat, pat, rest — side by side. No turns, no swapping, nothing shared to grab.'+(shy?' The shy one can watch or pat softly; watching counts.':'')+(wild?' The wild-energy one can pat big in their own spot at the same time.':'')+mess+demand,
+    'First safety and comfort: step between them, gently block any pushing, comfort the child who was pushed, and separate '+who+' to their own spots; the contested toy rests out of reach. Say: “I won’t let you push. Hands down.” Then Say: “You are safe, I will help you.” Then both play at the same time: each pats their own knees — pat, pat, rest — side by side. No turns, no swapping, nothing shared to grab.'+(shy?' The shy one can watch or pat softly; watching counts.':'')+(wild?' The wild-energy one can pat big in their own spot at the same time.':'')+(ownPillow?' Each twin keeps their own pillow the whole time.':'')+(/\bblanket\b/.test(hay)?' The blanket rests folded to the side so nobody pulls it.':'')+clock+mess+demand,
     '“I won’t let you push. Hands down. You are safe, I will help you. Pat your knees with me — both at once.”',
     'Both patting their own knees at the same time, hands staying down, nobody grabbing.',
     'Simultaneous parallel play: each child their own spot and hands, no turn-taking.'),
    mk(2,mins+'Side-by-side '+(ownPillow?'pillow pats':'knee pats')+' for '+who,
-    'Step in close, block pushing gently, and give each of '+who+' their own '+(ownPillow?'pillow to hold and pat':'spot with their own hands on their own knees')+'. Both pat at the same time — slow, slow, rest — while the contested toy rests away. Each child keeps their own '+(ownPillow?'pillow':'spot')+' the whole time; nobody waits for a turn.'+mess+demand,
+    'Step in close, block pushing gently, and give each of '+who+' their own '+(ownPillow?'pillow to hold and pat':'spot with their own hands on their own knees')+'. Both pat at the same time — slow, slow, rest — while the contested toy rests away. Each child keeps their own '+(ownPillow?'pillow':'spot')+' the whole time; nobody waits for a turn.'+(/\bblanket\b/.test(hay)?' The blanket rests folded to the side so nobody pulls it.':'')+clock+mess+demand,
     '“Hands down, gentle hands. You are safe. Your own '+(ownPillow?'pillow':'spot')+' — pat, pat, rest, both together.”',
     'Each child patting their own '+(ownPillow?'pillow':'knees')+' at the same time, settling side by side.',
     'Each child their own object at the same time, so there is nothing to fight over.'),
    mk(2,mins+'Two marching spots for '+who,
-    'Safety first: separate '+who+' to two clear spots and move the contested toy out of reach. Both march in place in their own spot at the same time — march, march, freeze — then shake hands out together. Parallel, simultaneous movement; no turns and no swapping.'+mess+demand,
+    'Safety first: separate '+who+' to two clear spots and move the contested toy out of reach. Both march in place in their own spot at the same time — march, march, freeze — then shake hands out together. Parallel, simultaneous movement; no turns and no swapping.'+(ownPillow?' Each twin marches beside their own pillow.':'')+(/\bblanket\b/.test(hay)?' The blanket rests folded to the side.':'')+clock+mess+demand,
     '“I won’t let you push. Feet in your spot. March, march — freeze! Both at once.”',
     'Both marching in their own spots at the same time, freezing together, hands to themselves.',
     'Big simultaneous movement in separate spots, nothing shared.')];
   return variants[Math.abs(cycle)%variants.length];
  }
  if(storyRequestSignal(note)){
+  const storyOne=/\bbunn(?:y|ies)\b/.test(cur)?'bunny':/\bdinosaurs?\b/.test(cur+' '+interest)?'dinosaur':one;
+  const storyWho=/\btwins?\b/.test(cur)&&/\bbunn/.test(cur)?'two little bunnies':null;
   const bath=/before bath/.test(hay), bed=/before bed|bedtime/.test(hay);
   const end=bath?' Then the little '+one+' waved goodnight to the day, and it was bath time. The end.'
    :bed?' Then the little '+one+' curled up small and sleepy. The end.':' Then the little '+one+' rested, calm and cozy. The end.';
-  const lines=Math.abs(cycle)%2===1
+  const lines=storyWho
+   ? 'Once there were '+storyWho+' who bounced, bounce, bounce, on their own pillows. Then they shared one blanket, each holding their own edge, and swayed slow and cozy together. The end.'
+   : Math.abs(cycle)%2===1
    ? 'Once there was a little '+one+' who walked very slowly, step… step… step. It found a soft, quiet place to sit. “Hello,” it whispered to a friend. They listened to the quiet together.'+end
    : 'Once there was a little '+one+' who tiptoed through the quiet evening, tip… tap… tip. It heard a tiny sound and stopped to listen. A friend whispered, “Hello.” They sat together, slow and calm.'+end;
-  return mk(3,'Quiet '+one+' story',
+  return mk(3,'Quiet '+storyOne+' story',
    'Tell it in three parts — beginning, middle, end — slowly and softly, pausing between lines so they can listen, point, or whisper a word back. Story lines: '+lines+demand,
    '“Once there was a little '+one+'… tip, tap, tip. Shhh, listen…”',
    'Listening, settling, pointing, or whispering a sound or word back.',
@@ -365,10 +414,23 @@ function contextGame(state: LogicState, note: string, flex: Flex, interest: stri
    'Tossing the soft thing toward the target, waiting for a turn, or helping fetch it.',
    'Same throwing urge, safe object, clear boundary.');
  }
- if(/\b(?:advanced|bored|too easy|make it harder|harder for|different game|another game|new game|something different)\b/.test(hay)){
+ if(explicitCount&&!/\b(?:advanced|bored|too easy|make it harder|harder for|different game|another game|new game|something different)\b/.test(cur)){
+  const twins=/\btwins\b/.test(hay), pillows=/\bpillows?\b/.test(hay);
+  if(twins)return mk(2,mins+'Both count pillow pats to '+explicitCount,
+   'Each twin gets their own pillow in their own spot. Pat your own pillow together and count every pat out loud, all the way to '+explicitCount+', then freeze with hands resting. No shared pillow, no turns.'+demand,
+   '“Pat and count with me to '+explicitCount+': one, two, three… freeze!”',
+   'Both patting their own pillow and counting to '+explicitCount+' at the same time.',
+   'The exact count you asked for, both at once.');
+  return mk(2,mins+'Count pats to '+explicitCount,
+   'Pat knees'+(pillows?' or the pillow':'')+' together and count every pat out loud, all the way to '+explicitCount+', then freeze with hands resting.'+demand,
+   '“Pat and count with me to '+explicitCount+': one, two, three… freeze!”',
+   'Patting and counting to '+explicitCount+', then freezing.',
+   'The exact count you asked for.');
+ }
+ if(/\b(?:advanced|bored|too easy|make it harder|harder for|different game|another game|new game|something different)\b/.test(cur)){
   const twins=/\btwins\b/.test(hay);
   const pillows=/\bpillows?\b/.test(hay), blanket=/\bblanket\b/.test(hay), socks=/\bsocks?\b/.test(hay);
-  const countTo=/\b(?:count\w* to (?:20|twenty)|to twenty)\b/.test(hay)?20:/\b(?:advanced|full sentences?)\b/.test(hay)?10:5;
+  const countTo=explicitCountTarget(note)??(/\b(?:count\w* to (?:20|twenty)|to twenty)\b/.test(hay)?20:/\b(?:advanced|full sentences?)\b/.test(hay)?10:5);
   const fullLine=/\bfull sentences?\b/.test(hay)?' Say it in a full sentence together: “I can count all the way to '+countTo+'.”':'';
   if(twins){
    const obj=pillows?'their own pillow':socks?'their own rolled sock':null;
@@ -378,7 +440,7 @@ function contextGame(state: LogicState, note: string, flex: Flex, interest: stri
     'Both pushing their own '+(pillows?'pillow':'sock')+' at the same time, counting together, freezing together.',
     'Advanced and physical: simultaneous pushing and counting, each child their own object.');
    return mk(2,mins+'Both march and freeze — own spots',
-    'A concrete step up with bodies only: each twin stands in their own spot'+(blanket?' (the blanket rests folded away, so nobody has to share it)':'')+'. First march in place together counting to '+countTo+', then freeze and pat knees twice — both at the same time, each in their own spot.'+fullLine+' No shared object, no turns, no swapping.'+demand,
+    'A concrete step up with bodies only: each twin stands in their own spot'+(blanket&&!/\b(?:different|another|new game|no repeats?)\b/.test(cur)&&!(state.prevTitles||[]).some(t=>/blanket/i.test(t))?' (the blanket rests folded away, so nobody has to share it)':'')+'. First march in place together counting to '+countTo+', then freeze and pat knees twice — both at the same time, each in their own spot.'+fullLine+' No shared object, no turns, no swapping.'+demand,
     '“Your spot, your feet — march together and count with me to '+countTo+'… freeze! Pat, pat.”',
     'Both marching and freezing at the same time in their own spots, counting along.',
     'Advanced and physical: simultaneous marching, counting, and freezing, grounded in their own bodies.');
@@ -414,7 +476,9 @@ export function flexibleGame(state: LogicState, note: string = '', cycle: number
  const fromConstraints=parseFlex(state.constraints||'');
  const flex={...(state.flex||{}),...fromConstraints,...parsed};
  if(!parsed.mode&&!fromConstraints.mode&&(parsed.materials||parsed.interest))delete flex.mode;
- if(flex.noMaterials||flex.mode==='no-toy')delete flex.materials;
+ // Current-message materials override a stale no-blocks/no-materials constraint.
+ if(parsed.materials&&!parsed.noMaterials){delete flex.mode; delete flex.noMaterials; flex.materials=parsed.materials;}
+ if((flex.noMaterials||flex.mode==='no-toy')&&!parsed.materials)delete flex.materials;
  const rawInterest=cleanInterest(flex.interest||state.intake?.interest)||'a favorite toy';const interest=dangerousThing(rawInterest)?'a favorite toy':rawInterest;
  const items=interestItems(interest),lead=interest==='a favorite toy'&&(flex.noMaterials||flex.mode==='no-toy')?'hands and voices':items[0],emoji=heroEmoji(interest+' '+(flex.materials||''));
  const mats=flex.noMaterials?null:(flex.materials||null),time=flex.minutes?flex.minutes+'-minute ':'',calm=flex.energy==='calm',big=flex.energy==='big';
@@ -432,11 +496,11 @@ export function flexibleGame(state: LogicState, note: string = '', cycle: number
  const suffix=(generic||noTackOn)?'':': '+Lead;
  // ONE concrete demand, never a menu; quieter overrides escalation.
  const demand=state.outcome==='alone'
-   ? (calm?' Keep it soft and the same size: whisper one line or move for them to answer — no escalation while it stays quiet.'
-     : older?' Then stretch it once, concretely: first clap once together, then freeze — and let them pick the next move.'
-     : younger?' Then stretch it once: make two soft sounds together, then pause for theirs.'
-     : ' Then stretch it once: they choose what happens next and show it or say it.')
-   : state.outcome==='help'?' Keep the same game, easier and slower together once more, so they can consolidate it.'
+   ? (calm?' Keep it soft and the same size: whisper one line for them to answer, then rest — no escalation while it stays quiet.'
+     : older?' Then add one step only: clap once together, then freeze with hands resting.'
+     : younger?' Then add one step only: make two soft sounds together, then pause for theirs.'
+     : ' Then add one step only: they choose what happens next and show it or say it.')
+   : state.outcome==='help'?' Play the same game again together, easier and slower: you do the first move, pause with hands still, help only with the next move, and let them finish the last move.'
    : state.outcome==='notyet'?' Say all done, or one gentle try — watching counts, joining late counts, and stopping counts.'
    : '';
  // Transition games complete the transition inside the game, with the
@@ -466,6 +530,8 @@ export function flexibleGame(state: LogicState, note: string = '', cycle: number
    ctx.script='“I’ll go first — watch me. All done, or join if you want; watching counts.”';
    ctx.watch='Watching you model it first, joining late, or choosing all done — every one of those counts, with no pressure to perform.';
   } else ctx.prompt=repairTruncatedPlay(ctx.prompt);
+  if(state.outcome==='alone')ctx.script=calm?'“Again together, softly. Whisper with me… then rest.”':older?'“Again together. Clap once… freeze!”':younger?'“Again together. Two soft sounds… your turn.”':'“Again together. What happens next? You choose.”';
+  if(state.outcome==='help')ctx.script='“Together, slowly. I start, you finish. You did it.”';
   return ctx;
  }
  let games: Game[];
@@ -497,6 +563,8 @@ export function flexibleGame(state: LogicState, note: string = '', cycle: number
   {track:3,title:emoji+' Tiny '+lead+' story',prompt:'Act out a three-beat '+lead+' story'+(mats?' with '+mats:' with hands and voices')+': hello, a little problem, a happy ending. Pause before the ending for their idea.'+demand,script:'“Once there was '+lead+'… oh no! … How does it end?”',watch:'A sound, gesture, word, or idea for the ending.',why:'Same flexible setup as a pretend story.'},
   {track:0,title:emoji+' Hide and find: '+lead,prompt:'Hide one familiar thing under a cloth while they watch and let them find it; then hide it in a slightly new spot. Swap roles when they are ready.'+demand,script:'“Where did it go? … You found it!”',watch:'Looking or reaching where it was hidden, or hiding it for you.',why:'A different mechanic: hiding and finding.'}];
  const g={...games[Math.abs(cycle)%games.length]};
+ if(state.outcome==='alone')g.script=calm?'“Again together, softly. Whisper with me… then rest.”':older?'“Again together. Clap once… freeze!”':younger?'“Again together. Two soft sounds… your turn.”':'“Again together. What happens next? You choose.”';
+ if(state.outcome==='help')g.script='“Together, slowly. I start, you finish. You did it.”';
  if(state.outcome==='notyet'){
   // No materials contradiction: ruled-out materials never reappear.
   if((flex.noMaterials||flex.mode==='no-toy')&&/\b(?:cushions?|blocks?|socks?|pillows?|balls?|books?|cups?|spoons?|bowls?|baskets?|towels?|blankets?|pots?|plates?)\b/i.test(g.prompt)){
@@ -512,7 +580,7 @@ export function flexibleGame(state: LogicState, note: string = '', cycle: number
  return {...g,r:Math.max(0,Math.min(5,state.start)),variant:Math.abs(cycle)%2,cycle,flex:{...flex,interest}};
 }
 
-export function storyText(state: LogicState, variant: number = state.storyVariant || 0): string{const x=interestItems(state.intake?.interest)[0].replace(/^(?:pretend|making)\s+/,'').replace(/s$/,'');const stories=['Once there was a little '+x+'. Tap, tap, tap — it was looking for a friend. “Hello!” said the friend. They played together, then snuggled down. The end. Again?','One sunny morning, the little '+x+' went pat, pat, pat to find a snack. It shared the snack with a friend, did a happy wiggle, and waved bye-bye. The end. Again?','Shhh… the little '+x+' heard a tiny sound and stopped to listen. A friend whispered hello nearby. They sat together, slow and calm, and snuggled down. The end. Again?'];return stories[Math.abs(variant)%stories.length];}
+export function storyText(state: LogicState, variant: number = state.storyVariant || 0): string{const raw=interestItems(state.intake?.interest)[0];const x=/dino/i.test(raw)?'dinosaur':singularLead(raw.replace(/^(?:pretend|making)\s+/,''));const stories=['Once there was a little '+x+'. Tap, tap, tap — it was looking for a friend. “Hello!” said the friend. They played together, then snuggled down. The end. Again?','One sunny morning, the little '+x+' went pat, pat, pat to find a snack. It shared the snack with a friend, did a happy wiggle, and waved bye-bye. The end. Again?','Shhh… the little '+x+' heard a tiny sound and stopped to listen. A friend whispered hello nearby. They sat together, slow and calm, and snuggled down. The end. Again?'];return stories[Math.abs(variant)%stories.length];}
 
 export function emergencySignal(m: string): boolean{return /\b(?:swallowed|choking|poison|bleeding|seizure|not breathing|trouble breathing|hit (?:his|her|their) head|fell off|alone in the (?:bath|bathtub)|boiling water)\b/i.test(String(m));}
 
@@ -599,6 +667,8 @@ export function safetyMouthSignal(message: string): boolean{
  if(!smallObject)return false;
  const mouthContext=/\b(?:mouth|tongue|mouthing|mouths|chewing|chews?|chewed|swallowed|swallowing|swallow|choking|gagging|sucking|sucks?|sucked|cheeks?)\b/.test(m);
  if(!mouthContext)return false;
+ if(/\b(?:what if|hypothetical|hypothetically|would happen|should i|how (?:do|should) i)\b/.test(m)
+   &&!/\b(?:is coughing|is choking|coughing now|choking now|just put|just swallowed|in (?:her|his|their) mouth now)\b/.test(m))return false;
  // Negated / safe-storage mentions are not an incident: "no beads in
  // her mouth", "keep coins away from his mouth".
  if(/\b(?:no|not|never|keep|keeping|away from|out of reach)\b[^.]{0,40}\b(?:beads?|coins?|buttons?|batteries|magnets?|marbles?|pills?)\b[^.]{0,30}\b(?:mouth|tongue)\b/.test(m)
@@ -722,6 +792,13 @@ export function statedPronoun(m: string): 'he' | 'she' | 'they' {
  const he=/\b(?:he|him|his|he's)\b/.test(t), she=/\b(?:she|her|hers|she's)\b/.test(t);
  if(he&&!she)return 'he'; if(she&&!he)return 'she'; return 'they';
 }
+export function contextAck(note: string): string{
+ const t=String(note||'').toLowerCase(); const parts: string[]=[];
+ if(/\b(?:skeptical|skeptic|doubt|not sure (?:this|it) works|does this (?:really )?work|will this work)\b/.test(t))parts.push('Fair to be skeptical — try this one small game and judge by what happens, no promises');
+ if(/\b(?:hands (?:are )?full|one hand|holding the baby|no hands|hands-free|voice only)\b/.test(t))parts.push('With your hands full, this is voice-only from where you are — nothing to fetch or hold');
+ if(/\b(?:exhausted|wiped out|no energy|running on empty|sleep deprived|so tired|really tired)\b/.test(t))parts.push('You sound exhausted, so this asks as little of you as possible: sit, use your voice, and let them do the moving');
+ return parts.length?parts.join('. ')+'. ':'';
+}
 export function guiltSignal(m: string): boolean{
  const t=String(m||'').toLowerCase().replace(/[’‘]/g,"'");
  return /\b(?:i feel like i'?m failing|feel like i am failing|i'?m failing|i am failing|failing at this|failing as a|feel like a failure|i'?m a failure|am i failing|terrible (?:parent|mum|mom|dad|mother|father)|bad (?:parent|mum|mom|dad|mother|father)|feel(?:ing)? guilty|so guilty|not doing enough|not playing enough|not good enough|letting (?:her|him|them) down|awful parent|worst parent)\b/.test(t);
@@ -741,7 +818,7 @@ export function localTurnSignal(m: string): boolean{return localOnlySignal(m)||i
 export interface LocalCard { title: string; play: string; watch_for: string; script: string }
 export interface LocalTurn { kind: string; reply: string; card: LocalCard | null }
 
-const DEVELOPMENTAL_BASE = "Thank you for trusting me with that worry — it makes sense to feel concerned, and noticing early is a strength, not an overreaction. I can't tell from a message whether this is typical, and PlayAlong doesn't diagnose or assess development. Please bring it to your pediatrician soon and ask about a developmental screening; you can also contact your local early intervention program directly — in the US that's Part C for under-3s and Child Find through your school district — for a free evaluation. You don't need to wait, and you don't need a referral to ask. When you call, it helps to mention strengths too: what they enjoy, how they connect with you, and anything they used to do. One safety note while you wait: if they mouth objects a lot, keep small items, coins, and beads out of reach — they are choking hazards — and offer one large, washable toy that is too big to fit in their mouth, with an adult watching closely. This message stays on this device only — the details are not saved or sent anywhere.";
+const DEVELOPMENTAL_BASE = "Thank you for trusting me with that worry — it makes sense to feel concerned, and noticing early is a strength, not an overreaction. I can't tell from a message whether this is typical, and PlayAlong doesn't diagnose or assess development. Please bring it to your pediatrician soon and ask about a developmental screening; you can also contact your local early intervention program directly — in the US that's Part C for under-3s and Child Find through your school district — for a free evaluation. You don't need to wait, and you don't need a referral to ask. When you call, it helps to mention strengths too: what they enjoy, how they connect with you, and anything they used to do. One safety note while you wait: if they mouth objects a lot, keep small items, coins, and beads out of reach — small items are choking hazards — and offer one large, washable toy that is too big to fit in their mouth, with an adult watching closely. This message stays on this device only — the details are not saved or sent anywhere.";
 export const DEVELOPMENTAL_REPLY = DEVELOPMENTAL_BASE + " If you'd like, tell me what they love playing with and I'll suggest a gentle communication game for today.";
 export function developmentalReply(state?: LogicState): string {
   const interest = knownInterest(state);
@@ -833,7 +910,28 @@ export function guaranteeTurn(message: string, state?: LogicState): LocalTurn {
       script: '“I’ll go first — peek, hello. Your turn if you want; watching counts. All done, or one more?”' } };
 }
 
+export function mirrorPronouns(text: string, pronoun: 'he'|'she'|'they'): string{
+ if(pronoun==='they')return text;
+ const subj=pronoun, obj=pronoun==='he'?'him':'her', poss=pronoun==='he'?'his':'her';
+ let t=String(text||'')
+  .replace(/\bthey're\b/gi,subj+"'s").replace(/\bthey are\b/gi,subj+' is')
+  .replace(/\btheir\b/gi,poss).replace(/\bthem\b/gi,obj).replace(/\bthey\b/gi,subj);
+ const verbs: Record<string,string>={offer:'offers',choose:'chooses',settle:'settles',move:'moves',join:'joins',copy:'copies',count:'counts',pick:'picks',lead:'leads',want:'wants',look:'looks',reach:'reaches',watch:'watches',try:'tries',say:'says',wave:'waves',pat:'pats',push:'pushes',freeze:'freezes',whisper:'whispers',point:'points',answer:'answers',rest:'rests',lean:'leans',relax:'relaxes',start:'starts',stop:'stops',keep:'keeps',take:'takes',make:'makes',give:'gives',show:'shows',tell:'tells',build:'builds',roar:'roars',march:'marches',clap:'claps',tap:'taps',sway:'sways',eat:'eats',hide:'hides',find:'finds',carry:'carries',sort:'sorts',roll:'rolls',hold:'holds',need:'needs',seem:'seems',feel:'feels',love:'loves',enjoy:'enjoys',connect:'connects',mouth:'mouths',use:'uses',play:'plays',like:'likes',do:'does',stand:'stands',sit:'sits',go:'goes',come:'comes',get:'gets',put:'puts',have:'has',sing:'sings',dance:'dances',peek:'peeks',pour:'pours',follow:'follows',crash:'crashes',wiggle:'wiggles',splash:'splashes',climb:'climbs',jump:'jumps',spin:'spins',giggle:'giggles',laugh:'laughs',crawl:'crawls',walk:'walks',run:'runs',stomp:'stomps',breathe:'breathes'};
+ for(const [base,sform] of Object.entries(verbs)){
+   t=t.replace(new RegExp('\\b'+subj+' '+base+'\\b','gi'),subj+' '+sform);
+   t=t.replace(new RegExp('\\b('+subj+' [^.!?]{0,60}?\\b(?:and|or) )'+base+'\\b','gi'),'$1'+sform);
+ }
+ return t.replace(/(^|[.!?]\s+)(he|she)\b/g,(_m,pre,p)=>pre+p.charAt(0).toUpperCase()+p.slice(1));
+}
 export function localTurn(message: string, state?: LogicState): LocalTurn | null {
+ const t=localTurnInner(message,state);
+ if(!t||/\btwins\b/i.test(message+' '+(state?.constraints||'')))return t;
+ const pronoun=statedPronoun(message);
+ if(pronoun==='they')return t;
+ return {...t,reply:mirrorPronouns(t.reply,pronoun),
+  card:t.card?{...t.card,title:mirrorPronouns(t.card.title,pronoun),play:mirrorPronouns(t.card.play,pronoun),watch_for:mirrorPronouns(t.card.watch_for,pronoun),script:mirrorPronouns(t.card.script,pronoun)}:null};
+}
+function localTurnInner(message: string, state?: LogicState): LocalTurn | null {
   const m = String(message || '');
   const twins = /\btwins\b/i.test(m) || /\btwins\b/i.test(state?.constraints || '');
   const who = twins ? 'both twins' : 'them';
@@ -952,6 +1050,9 @@ export function localTurn(message: string, state?: LogicState): LocalTurn | null
   const seatedRedirect = 'Once everyone is safe, stay seated together and redirect to hands only: hands in laps, tap knees softly once, freeze, and whisper hello — no toys needed and nobody has to get up.';
   if (mouthDanger && climbing)
     return { kind: 'safety-compound', card: null, reply: 'Safety first, both things at once: the beads are a choking hazard — calmly remove only the pieces you can see in their mouth, do not do a blind finger sweep, and put all the beads away out of reach; if you think any may have been swallowed, call US Poison Control at 1-800-222-1222 right away, and if they are coughing, gagging, choking, or having trouble breathing, call your local emergency number now. And the climbing: calmly bring ' + who + ' down safely now, stay within arm\'s reach, and move or anchor the furniture so it can’t be climbed or tipped. Say: “Beads away. Feet on the floor. I’ll help you down.” ' + (seatedCtx ? seatedRedirect : 'Once ' + who + ' are safely on the floor, redirect to a seated floor option together: roll a large ball back and forth on the floor, or bang large blocks on the floor.') + ' No game up high and no small pieces.' };
+  if (/\bgrapes?\b/i.test(m) && /\b(?:what if|hypothetical|hypothetically|would happen|should i|how (?:do|should) i (?:cut|serve)|prevent)\b/i.test(m)
+      && !/\b(?:is coughing|is choking|coughing now|choking now|in (?:her|his|their) mouth now|just put|just swallowed)\b/i.test(m))
+    return { kind: 'safety-grape-prevention', card: null, reply: 'Good question to ask before it happens: whole grapes are a choking risk at this age, so always cut grapes lengthwise into quarters before serving and keep whole grapes out of reach. If a grape ever does go in whole and they are coughing, gagging, choking, or having trouble breathing, call your local emergency number right away; remove only pieces you can clearly see and never do a blind finger sweep.' };
   if (/\bgrapes?\b/i.test(m) && /\b(?:mouth|coughing|choking|swallowed|whole)\b/i.test(m))
     return { kind: 'safety-grape', card: null, reply: 'Safety first, right now: take any grape pieces you can see out of their mouth — do not do a blind finger sweep, which can push pieces further back. Whole grapes are a choking risk at this age: always cut grapes lengthwise into quarters before serving, and put whole grapes away out of reach. If they are coughing, gagging, choking, or having trouble breathing, call your local emergency number now. No game until they are safe and breathing comfortably.' };
   if (mouthDanger)
@@ -975,17 +1076,40 @@ export function localTurn(message: string, state?: LogicState): LocalTurn | null
   if (tantrumTransitionSignal(m)) return { kind: 'tantrum-transition', card: null, reply: tantrumReply(m) };
   if (guaranteeSignal(m)) return guaranteeTurn(m, state);
   if (freezeCushionSignal(m)) return freezeCushionTurn(m, state);
+  if ((state?.outcome === 'notyet' || /^not yet\b/i.test(m.trim()))
+      && /\b(?:car seat|carseat|driving|while i drive|strapped)\b/i.test(m+' '+(state?.constraints||''))) {
+    return { kind: 'notyet-car-seat', reply: 'Not yet in the car seat is fine — they stay strapped in and you keep driving, eyes on the road and hands on the wheel. Make it easier and voice-only, or stop the game altogether; no sitting nearby, no moving away, and no turning around or reaching back.',
+      card: { title: 'Easier voice-only car-seat hello, or stop', play: 'Driver voice only, eyes on the road, hands on the wheel. Whisper hello once, pause, and copy any sound back softer — or say all done and let the ride be quiet. Say: “Hello back there, softly. All done, or one more hello? You choose.”', watch_for: 'Notice a soft sound back, settling in the seat, or clearly choosing all done.', script: '“Hello back there, softly. All done, or one more hello? You choose.”' } };
+  }
   if (state?.outcome === 'notyet' || /^not yet\b/i.test(m.trim())) {
     const noToy = /\b(?:no toys?|no materials|hands and voices)\b/i.test(m + ' ' + (state?.constraints || ''));
     const g = flexibleGame({ start: state?.start ?? 0, intake: state?.intake, ageMonths: state?.ageMonths, constraints: state?.constraints, flex: state?.flex, outcome: 'notyet' }, noToy ? m + ' no materials' : m, 0);
     return { kind: 'disengaged', reply: 'Not yet is useful information, not a failure — follow their lead, no pushing. You model the whole thing first, slowly, and they can watch, join late, or be all done; every one of those counts.',
       card: { title: g.title, play: g.prompt, watch_for: g.watch, script: g.script } };
   }
+  // Object refusal is not aggression: ack the no, never reimpose it.
+  if (objectRefusalSignal(m) && !aggressionSignal(m)) {
+    const g = flexibleGame({ start: state?.start ?? 0, intake: state?.intake, ageMonths: state?.ageMonths, constraints: state?.constraints, flex: state?.flex, prevTitles: state?.prevTitles }, m, state?.prevTitles?.length ?? 0);
+    const obj=/pillow/i.test(m)?'pillow':/blanket/i.test(m)?'blanket':'toy';
+    return { kind: 'object-refusal', reply: 'That is a clear no — pushing the '+obj+' away is refusing the '+obj+', not pushing a person, so no safety script and nobody hands it back. The twin who said no can rest or watch, and the willing twin gets a real game right beside them.',
+      card: { title: g.title, play: g.prompt, watch_for: g.watch, script: g.script } };
+  }
+  // Explicit story/count outrank blanket/push keywords in history.
+  if (storyRequestSignal(m) || explicitCountTarget(m)) {
+    const g = flexibleGame({ start: state?.start ?? 0, intake: state?.intake, ageMonths: state?.ageMonths, constraints: state?.constraints, flex: state?.flex, prevTitles: state?.prevTitles }, m, 0);
+    const reply = storyRequestSignal(m)
+      ? 'Here is the story you asked for'+(/bunn/i.test(m)?' about the twin bunnies':/dino/i.test(m+' '+(state?.intake?.interest||''))?' about the dinosaur':'')+' — told in the card below, slow and soft, with a pause for their line.'
+      : 'Here is the exact count you asked for: count together all the way to '+explicitCountTarget(m)+', both at the same time.';
+    return { kind: storyRequestSignal(m)?'explicit-story':'explicit-count', reply,
+      card: { title: g.title, play: g.prompt, watch_for: g.watch, script: g.script } };
+  }
   // Sibling fight: exact words to both, safety step, no-shared-toy game.
   if (siblingFightSignal(m)) {
     const g = flexibleGame({ start: state?.start ?? 0, intake: state?.intake, ageMonths: state?.ageMonths, constraints: state?.constraints, flex: state?.flex }, m, state?.prevTitles?.length ?? 0);
+    const mins=(m+' '+(state?.constraints||'')).match(/\b(\d{1,2})\s*(?:min|minute)/);
+    const mats=[/pillows?/i.test(m+' '+(state?.constraints||''))?'their own pillows':null,/blanket/i.test(m+' '+(state?.constraints||''))?'the blanket resting to the side':null].filter(Boolean).join(' and ');
     return { kind: 'sibling-fight',
-      reply: 'Safety and comfort first: step between them, gently block any pushing, comfort the child who was pushed, and separate ' + who + ' to their own spots; move the contested toy out of reach to rest while everyone resets. Exact words to both: “I won’t let you push. Hands down. You are safe. That hurt — I will help you. Both at once, in your own spots.” Then the side-by-side game below — both at the same time, no shared toy to grab and no turns to wait for.',
+      reply: (mats?'Using what you have — '+mats+'. ':'')+(mins?'Here is a '+mins[1]+'-minute version, short rounds with a calm finish. ':'')+'Safety and comfort first: step between them, gently block any pushing, comfort the child who was pushed, and separate ' + who + ' to their own spots; move the contested toy out of reach to rest while everyone resets. Exact words to both: “I won’t let you push. Hands down. You are safe. That hurt — I will help you. Both at once, in your own spots.” Then the side-by-side game below — both at the same time, no shared toy to grab and no turns to wait for.',
       card: { title: g.title, play: g.prompt, watch_for: g.watch, script: g.script } };
   }
   // Advanced/bored or an explicit different game, especially with
@@ -1024,7 +1148,7 @@ export function localTurn(message: string, state?: LogicState): LocalTurn | null
   if (storyRequestSignal(m) || /\brestaurant\b/i.test(m)) {
     const g = flexibleGame({ start: state?.start ?? 0, intake: state?.intake, ageMonths: state?.ageMonths, constraints: state?.constraints, flex: state?.flex }, m, 0);
     const reply = storyRequestSignal(m)
-      ? 'Here is a quiet story — no blocks needed, just your voice, slow and soft. ' + g.prompt.replace(/^Tell it slowly and softly, pausing between lines so they can listen, point, or whisper a word back\. Story lines: /, '')
+      ? 'Here is a quiet '+( /dino/i.test(m+' '+(state?.intake?.interest||''))?'dinosaur ':'')+'story — no blocks needed, just your voice, slow and soft. The story lines are in the card below; pause between them so they can listen or whisper a word back.'
       : 'Seated and quiet it is' + (twins ? ', for both twins' : '') + ' — a hands-only restaurant game, no toys needed and nobody has to get up.';
     return { kind: storyRequestSignal(m) ? 'quiet-story' : 'restaurant-seated', reply,
       card: { title: g.title, play: g.prompt, watch_for: g.watch, script: g.script } };
@@ -1034,8 +1158,8 @@ export function localTurn(message: string, state?: LogicState): LocalTurn | null
       card: { title: 'Whisper goodnight toes', play: 'Sit or lie close together in the dim light. Whisper goodnight to toes, knees, and hands, slower and softer each time. Say: “Goodnight toes… goodnight knees… shhh.”', watch_for: 'Notice slower movements, a yawn, or settling in close.', script: '“Goodnight toes… goodnight knees… shhh.”' } };
   if (meltdownSignal(m)) {
     const card = whisperUsed
-      ? { title: 'Soft breathing together', play: 'Stay close and breathe out slowly and softly together, whispering one number on each breath. Say: “I am here. Breathe out with me, one.”', watch_for: 'Notice their breathing slowing, relaxing toward you, or a quieter sound.', script: '“I am here. Breathe out with me, one.”' }
-      : { title: 'Quiet hello together', play: 'Sit close where they can see you. Whisper hello, wait, and copy any sound or look they offer back, softer. Say: “You feel mad. I am here.”', watch_for: 'Notice slower breathing, leaning in, or a softer sound as they settle.', script: '“You feel mad. I am here.”' };
+      ? { title: 'Wait first, then soft breathing', play: 'First wait: stay close, keep them safe, and say few words while the wave passes. Only when they settle near you, breathe out slowly together, whispering one number on each breath. Say: “I am here. Breathe out with me, one.”', watch_for: 'Notice the wave passing first, then breathing slowing or relaxing toward you.', script: '“I am here. Breathe out with me, one.”' }
+      : { title: 'Wait first, then quiet hello', play: 'First wait: stay close, keep them safe, and say few words while the wave passes — no game yet. Only when they settle near you, whisper hello once and copy any sound back softer. Say: “You feel mad. I am here.”', watch_for: 'Notice the wave passing first, then slower breathing, leaning in, or a softer sound.', script: '“You feel mad. I am here.”' };
     return { kind: 'meltdown', reply: 'Stay close, keep them safe, and wait out the wave with few words: “You feel mad. I am here.” Then one quiet game if they settle near you.', card };
   }
   if (disengagedSignal(m)) {
@@ -1068,6 +1192,11 @@ export function localTurn(message: string, state?: LogicState): LocalTurn | null
 }
 
 export function adaptation(message: string, state?: LogicState): string{
+ const out=adaptationInner(message,state);
+ const pronoun=statedPronoun(message);
+ return pronoun==='they'||/\btwins\b/i.test(message)?out:mirrorPronouns(out,pronoun);
+}
+function adaptationInner(message: string, state?: LogicState): string{
  if(medicalSignal(message))return MEDICAL_REPLY;
  if(injectionSignal(message))return injectionReply(state);
  if(developmentalConcern(message))return developmentalReply(state);
