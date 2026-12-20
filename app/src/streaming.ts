@@ -84,6 +84,15 @@ export interface StreamTurnDeps {
   fetchJsonAnswer: () => Promise<Answer>;
   /** Called with cumulative validated reply text as sentences release. */
   onSentence: (cumulativeText: string) => void;
+  /** Immediate server-composed preview (never model text), shown while
+   *  the provider buffers the reply. Replaced by partial/sentence text;
+   *  does not affect fallback/retract: a pre-sentence failure still
+   *  falls back to JSON with the same turn_id. */
+  onPreview?: (text: string) => void;
+  /** Cumulative complete-word opening of sentence one, released before
+   *  its terminator arrives. Same fallback rule as preview: only a
+   *  complete shown sentence blocks the JSON fallback. */
+  onPartial?: (cumulativeText: string) => void;
   /** User cancellation: an aborted turn never falls back to JSON and
    *  never retracts to the local game — it just stops. */
   signal?: AbortSignal;
@@ -98,6 +107,8 @@ const abortError = (): Error => {
 /**
  * One chat turn, streaming-first with JSON fallback (see header for the
  * fallback/retract contract). Wire events:
+ *   preview  {"text": "<server-composed early feedback>"}
+ *   partial  {"text": "<cumulative complete-word opening>"}
  *   sentence {"text": "<one validated sentence>", "seq": n}
  *   answer   {"reply": ..., "card": {...}, ...}  (same shape as /api/chat)
  *   error    {"error": "...", "retract": bool, "refunded": bool}
@@ -116,6 +127,15 @@ export async function runStreamingTurn(deps: StreamTurnDeps): Promise<Answer> {
   // Returns an Answer when the turn resolves (answer event, or JSON
   // fallback after a pre-sentence error event), else null to keep reading.
   const handle = (ev: SseEvent): Promise<Answer> | Answer | null => {
+    if (ev.event === 'preview' || ev.event === 'partial') {
+      const { text } = JSON.parse(ev.data) as { text: string };
+      if (typeof text !== 'string' || !text.trim()) throw new Error(`bad ${ev.event} shape`);
+      if (sentencesShown === 0) {
+        if (ev.event === 'preview') deps.onPreview?.(text);
+        else deps.onPartial?.(text);
+      }
+      return null;
+    }
     if (ev.event === 'sentence') {
       const { text } = JSON.parse(ev.data) as { text: string };
       if (typeof text !== 'string' || !text.trim()) throw new Error('bad sentence shape');
