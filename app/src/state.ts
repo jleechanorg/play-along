@@ -163,3 +163,10 @@ export function shareMessage(session: Session, baseUrl: string): { title: string
     url,
   };
 }
+
+export function thinkingLabel(elapsedMs: number): string {
+  if (elapsedMs < 900) return 'Thinking…';
+  if (elapsedMs < 2500) return 'Thinking… picking one game for you.';
+  if (elapsedMs < 6000) return 'Still thinking… almost there.';
+  return 'Still working — you can keep playing, or tap Stop.';
+}
