@@ -160,6 +160,44 @@ fn validate_input(a: &Ask) -> bool {
         && bounded_optional(&a.constraints, 160)
         && a.outcome.as_deref().is_none_or(|o| matches!(o, "alone" | "help" | "notyet"))
 }
+/// Server-side history truncation instead of history-cap 400s: a long
+/// session must never dead-end because the client sent more history or
+/// longer turns than the model window allows. Keep the most recent
+/// turns, cap each turn and the total, strip control chars, and cap
+/// previous_cards the same way. All other input validation stays strict.
+fn truncate_history(a: &mut Ask) {
+    let clean = |t: &str, n: usize| -> String {
+        t.chars().filter(|c| !c.is_control()).take(n).collect::<String>()
+            .trim().to_owned()
+    };
+    a.history = a.history.drain(..)
+        .map(|h| HistoryTurn { role: h.role, text: clean(&h.text, 280) })
+        .filter(|h| !h.text.is_empty()).collect();
+    if a.history.len() > 6 {
+        a.history.drain(..a.history.len() - 6);
+    }
+    while a.history.iter().map(|h| h.text.chars().count()).sum::<usize>() > 1200 {
+        let excess = a.history.iter().map(|h| h.text.chars().count()).sum::<usize>() - 1200;
+        let Some(first) = a.history.iter_mut().find(|h| h.text.chars().count() > 40)
+        else { break };
+        let keep = first.text.chars().count().saturating_sub(excess).max(40);
+        first.text = first.text.chars().take(keep).collect::<String>()
+            .trim().to_owned();
+    }
+    a.history.retain(|h| !h.text.is_empty());
+    if !a.history.is_empty() {
+        let others: usize = a.history[..a.history.len() - 1].iter()
+            .map(|h| h.text.chars().count()).sum();
+        let room = 1200usize.saturating_sub(others).max(1);
+        let last = a.history.last_mut().unwrap();
+        last.text = clean(&last.text.clone(), room);
+    }
+    a.previous_cards = a.previous_cards.drain(..)
+        .map(|t| clean(&t, 85)).filter(|t| !t.is_empty()).collect();
+    if a.previous_cards.len() > 6 {
+        a.previous_cards.drain(..a.previous_cards.len() - 6);
+    }
+}
 fn valid_text(s: &str, n: usize) -> bool {
     !s.trim().is_empty() && s.chars().count() <= n
         && !s.contains("://") && !s.chars().any(char::is_control)
@@ -1194,6 +1232,172 @@ fn card(title: &str, play: &str, script: &str, watch_for: &str) -> Card {
         watch_for: watch_for.into() }
 }
 
+
+/// Fallback rotation mixes turn depth with a message/history hash so
+/// capped history/previous_cards cannot freeze consecutive fallbacks
+/// on a verbatim repeat (same rule as preview_text).
+fn fallback_rotate(a: &Ask) -> usize {
+    let last_history = a.history.last().map(|h| h.text.as_str()).unwrap_or("");
+    let mut hash: usize = 0;
+    for b in format!("{}|{}", a.message, last_history).bytes() {
+        hash = hash.wrapping_mul(31).wrapping_add(b as usize);
+    }
+    a.previous_cards.len() + a.history.len() + hash
+}
+
+/// Guarantee no verbatim fallback title: a card whose title is already
+/// in previous_cards gets a counted variation (unique against the
+/// whole previous list) and, unless this is a safety-script card, a
+/// swap-who-goes-first play change so the card itself differs too.
+fn avoid_verbatim_fallback_title(a: &Ask, card: &mut Card, play_swap: bool) {
+    let repeats = a.previous_cards.iter()
+        .filter(|prev| prev.starts_with(&card.title)).count();
+    if repeats == 0 { return; }
+    let mut n = repeats + 1;
+    let mut title = format!("{} variation {}", card.title, n);
+    while a.previous_cards.iter().any(|prev| prev == &title) {
+        n += 1;
+        title = format!("{} variation {}", card.title, n);
+    }
+    card.title = truncate_chars(&title, 85);
+    if play_swap {
+        if let Some(say) = say_segment(&card.play) {
+            let head = card.play[..card.play.len() - say.len()]
+                .trim().trim_end_matches('.').to_owned();
+            card.play = format!("{head}. Swap who goes first this time. {say}");
+        }
+    }
+}
+
+fn ruled_out_word(ask: &str, word: &str) -> bool {
+    let words: Vec<&str> = ask.split(|c: char| !c.is_alphanumeric() && c != '\'')
+        .filter(|w| !w.is_empty()).collect();
+    words.windows(2).any(|pair| matches!(pair[0], "no" | "without" | "not")
+        && (pair[1] == word || pair[1].strip_suffix('s') == Some(word)))
+}
+
+/// Situation-specific fallback categories, three rotated variants
+/// each: meltdown, small parts, climbing, sensory bin, simpler, and
+/// water (arm's-reach). A variant whose prop was ruled out is never
+/// chosen. Fight/twins and waiting/materials/outcome preservation
+/// keep their higher priority in the callers.
+fn situation_fallback(a: &Ask, ask: &str, rotate: usize)
+    -> Option<(&'static str, Card)> {
+    let variant = rotate % 3;
+    if any_phrase(ask, &["melting down", "meltdown", "melted down",
+            "big feelings", "inconsolable"]) {
+        Some(("meltdown", match variant {
+            0 => card("Quiet hello together",
+                "Sit close where they can see you. Whisper hello, wait, and copy any sound or look they offer back, softer. Say: \"You feel mad. I am here.\"",
+                "You feel mad. I am here.",
+                "Notice slower breathing, leaning in, or a softer sound as they settle."),
+            1 => card("Soft breathing together",
+                "Stay close and breathe out slowly and softly together, whispering one number on each breath. Say: \"I am here. Breathe out with me, one.\"",
+                "I am here. Breathe out with me, one.",
+                "Notice breathing slowing, relaxing toward you, or a quieter sound."),
+            _ => card("Gentle hum together",
+                "Hum one soft note nearby, wait in the quiet, and copy their softest sound back even quieter. Say: \"Mmm, I hear you. I am here.\"",
+                "Mmm, I hear you. I am here.",
+                "Notice a softer sound back, leaning in, or settling near you."),
+        }))
+    } else if any_phrase(ask, &["marble", "marbles", "small beads", "beads",
+            "small parts", "small-parts", "small part", "coins", "small ball"]) {
+        let variant = if (variant == 1 && ruled_out_word(ask, "sock"))
+            || (variant == 2 && ruled_out_word(ask, "pillow")) { 0 } else { variant };
+        Some(("small_parts", match variant {
+            0 => card("Big soft cushion roll",
+                "Roll one large, soft, clean cushion, too big to fit in their mouth, back and forth on the floor. Say: \"Roll the big cushion, your turn!\"",
+                "Roll the big cushion, your turn!",
+                "Notice pushing the big cushion back, watching it roll, or reaching for another turn."),
+            1 => card("Sock sort on the floor",
+                "Sort big soft socks on the floor into two piles, one for you and one for them. Say: \"Big sock here, big sock there!\"",
+                "Big sock here, big sock there!",
+                "Notice picking up a sock, dropping it in a pile, or handing one to you."),
+            _ => card("Pillow pat together",
+                "Pat a large soft pillow together, slow then fast, then freeze with hands resting. Say: \"Pat, pat, freeze!\"",
+                "Pat, pat, freeze!",
+                "Notice patting along, freezing with you, or asking for again."),
+        }))
+    } else if any_phrase(ask, &["climb", "climbing", "jump down",
+            "jump off", "standing on the chair", "standing on the table",
+            "on the table"]) {
+        let quiet = any_word(ask, &["quiet", "quieter", "hushed"]);
+        let variant = if (variant == 2 && ruled_out_word(ask, "block"))
+            || (variant == 1 && quiet) { 0 } else { variant };
+        Some(("climbing", match variant {
+            0 => card("Feet on the floor roll",
+                "Feet stay on the floor: roll one large, soft, clean cushion, too big to fit in their mouth, back and forth seated. Say: \"Feet on the floor. Roll it to me!\"",
+                "Feet on the floor. Roll it to me!",
+                "Notice staying seated, pushing the cushion back, or watching it roll."),
+            1 => card("Floor stomp and freeze",
+                "Stomp feet on the floor together, slow then fast, then freeze and whisper. Say: \"Stomp, stomp, freeze. Feet on the floor!\"",
+                "Stomp, stomp, freeze. Feet on the floor!",
+                "Notice stomping along on the floor, freezing, or copying your whisper."),
+            _ => card("Big block floor tower",
+                "Feet on the floor: stack large blocks together, one at a time, then knock the tower down gently. Say: \"One more block, up it goes. Crash!\"",
+                "One more block, up it goes. Crash!",
+                "Notice adding a block, watching the tower, or laughing at the crash."),
+        }))
+    } else if ask.contains("sensory bin") || ask.contains("sensory-bin") {
+        let variant = if (variant == 1 && ruled_out_word(ask, "washcloth"))
+            || (variant == 2 && ruled_out_word(ask, "blanket")) { 0 } else { variant };
+        Some(("sensory_bin", match variant {
+            0 => card("Big soft cushion squeeze",
+                "Offer one large, soft, clean cushion, too big to fit in their mouth, and squeeze and pat it together. Say: \"Squeeze the big cushion, pat, pat!\"",
+                "Squeeze the big cushion, pat, pat!",
+                "Notice squeezing, patting, or leaning into the big cushion."),
+            1 => card("Warm washcloth pat",
+                "Pat a warm, clean washcloth over hands and arms together, slow and gentle, then wave it softly. Say: \"Warm pat, soft wave.\"",
+                "Warm pat, soft wave.",
+                "Notice relaxing into the pat, reaching for the washcloth, or waving back."),
+            _ => card("Blanket peek together",
+                "Hold a soft blanket low between you, peek over it, then hide and peek again, never over their face. Say: \"Peek, I see you!\"",
+                "Peek, I see you!",
+                "Notice looking for you, smiling at the peek, or pulling the blanket down."),
+        }))
+    } else if any_phrase(ask, &["make it simpler", "simpler please",
+            "too hard", "too complicated", "too complex", "make it easier",
+            "easier please"]) {
+        Some(("simpler", match variant {
+            0 => card("One soft sound",
+                "You model one soft sound first, slowly, with no pressure to join; watching counts. Say: \"Moo. Your turn, if you want.\"",
+                "Moo. Your turn, if you want.",
+                "Notice watching you, a sound back, or a clear all-done."),
+            1 => card("Slow wave together",
+                "You model one slow wave first, with no pressure to join; watching counts. Say: \"Hi there, slow wave.\"",
+                "Hi there, slow wave.",
+                "Notice a wave back, a look, or turning away to be done."),
+            _ => card("Whisper hello together",
+                "You model a whispered hello first, softer each time, with no pressure to join. Say: \"Shhh, hello. I see you.\"",
+                "Shhh, hello. I see you.",
+                "Notice settling near you, a soft sound, or choosing all done."),
+        }))
+    } else if any_phrase(ask, &["water play", "splash", "bath time",
+            "in the bath", "sink water", "play with water", "pouring water"])
+        && !hands_free_signal(ask)
+        && !any_phrase(ask, &["no materials", "no toys", "no toy"]) {
+        let _ = a;
+        let variant = if (variant == 0 && ruled_out_word(ask, "cup"))
+            || (variant == 2 && ruled_out_word(ask, "washcloth")) { 1 } else { variant };
+        Some(("water", match variant {
+            0 => card("Cup pour together",
+                "Stay within arm's reach and pour water from one cup to another together, slow and splashy. Say: \"Pour, pour, splash!\"",
+                "Pour, pour, splash!",
+                "Notice pouring, splashing gently, or watching the water fall."),
+            1 => card("Splash and freeze",
+                "Stay within arm's reach and pat the water surface together, then freeze with hands up. Say: \"Splash, splash, freeze!\"",
+                "Splash, splash, freeze!",
+                "Notice patting the water, freezing with you, or asking for again."),
+            _ => card("Washcloth squeeze",
+                "Stay within arm's reach and squeeze a wet washcloth together, watching the drips fall. Say: \"Squeeze, drip, drip!\"",
+                "Squeeze, drip, drip!",
+                "Notice squeezing, watching drips, or reaching for the washcloth."),
+        }))
+    } else {
+        None
+    }
+}
+
 /// Deterministic answers served before any model call and without
 /// consuming quota: disengaged/not-yet (stop-or-choice + gentle no-toy),
 /// parent guilt/self-blame, car-seat/driving safety, and bedtime.
@@ -1201,18 +1405,23 @@ fn card(title: &str, play: &str, script: &str, watch_for: &str) -> Card {
 /// 502'd, the driver was told to play while driving, and bedtime got a
 /// stimulating blanket-over-head wake-up game.
 fn local_answer(a: &Ask) -> Option<Answer> {
+    let mut answer = local_answer_inner(a)?;
+    let play_swap = !answer.card.play.contains("won't let you push");
+    avoid_verbatim_fallback_title(a, &mut answer.card, play_swap);
+    Some(answer)
+}
+fn local_answer_inner(a: &Ask) -> Option<Answer> {
     let ask = ask_text(a);
-    let rotate = a.previous_cards.len() + a.history.len();
+    let rotate = fallback_rotate(a);
     // Meltdown / big feelings: instant local de-escalation, exact words,
     // no model call, no quota, never a retracted guilt sentence.
     if any_phrase(&ask, &["melting down", "meltdown", "melted down",
         "big feelings", "inconsolable"]) {
+        let (_, meltdown_card) = situation_fallback(a, &ask, rotate)
+            .expect("meltdown situation card");
         return Some(Answer {
             reply: "Stay close, keep them safe, and wait out the wave with few words: \u{201c}You feel mad. I am here.\u{201d} Then one quiet whisper game if they settle near you.".into(),
-            card: card("Quiet hello together",
-                "Sit close where they can see you. Whisper hello, wait, and copy any sound or look they offer back, softer. Say: \"You feel mad. I am here.\"",
-                "You feel mad. I am here.",
-                "Notice slower breathing, leaning in, or a softer sound as they settle."),
+            card: meltdown_card,
         });
     }
     // Sibling conflict / pushing: safety script first, concrete jobs,
@@ -1270,12 +1479,12 @@ fn local_answer(a: &Ask) -> Option<Answer> {
                 "All done, or whisper hello? You choose.",
                 "Notice whether they settle near you, answer your whisper, or clearly choose all done."),
             1 => card("Slow wave choice",
-                "Let that game go. Wave slowly once and offer a choice: stop, or wave back. Say: \"All done, or slow wave?\" Copy their wave or sound once, then let it end.",
-                "All done, or slow wave?",
+                "Let that game go. Wave slowly once and offer a choice: stop, or wave back. Say: \"All done, or slow wave? You choose.\" Copy their wave or sound once, then let it end.",
+                "All done, or slow wave? You choose.",
                 "Notice a wave back, a look, or turning away to be done."),
             _ => card("Soft animal echo choice",
-                "Let that game go. Make one soft animal sound and offer a choice: stop, or one echo. Say: \"All done, or moo? Your turn, if you want.\" Copy their sound once, then stop.",
-                "All done, or moo? Your turn, if you want.",
+                "Let that game go. Make one soft animal sound and offer a choice: stop, or one echo. Say: \"All done, or moo? You choose, if you want.\" Copy their sound once, then stop.",
+                "All done, or moo? You choose, if you want.",
                 "Notice joining with a sound, watching you, or happily doing their own thing."),
         };
         return Some(Answer {
@@ -1331,6 +1540,17 @@ fn local_answer(a: &Ask) -> Option<Answer> {
 /// answers first, then the constraint-aware local fallback. Help
 /// outcome keeps the same game scaffolded easier.
 fn round1_fallback(a: &Ask) -> Answer {
+    let mut answer = round1_fallback_inner(a);
+    // Outcome/again-story turns preserve the previous game by design;
+    // every other fallback title must not repeat verbatim.
+    if !matches!(a.outcome.as_deref(), Some("alone") | Some("help"))
+        && !again_story(&ask_text(a)) {
+        let play_swap = !answer.card.play.contains("won't let you push");
+        avoid_verbatim_fallback_title(a, &mut answer.card, play_swap);
+    }
+    answer
+}
+fn round1_fallback_inner(a: &Ask) -> Answer {
     if let Some(local) = local_answer(a) { return local; }
     if a.outcome.as_deref() == Some("help") {
         let shared = a.previous_cards.last().map(|prev| {
@@ -2277,10 +2497,17 @@ fn repair_round2(a: &Ask, answer: &mut Answer) {
             }
         }
     }
-    // Story ask: actual lines in Say + script.
+    // Story ask: actual lines in Say + script, not a label
+    // ("A dinosaur story for you!") in both.
     if has_word(&ask, "story") {
-        let lines = say_quoted(&answer.card.play).map(|(w,_)| w.chars().count()).unwrap_or(0);
-        if lines < 15 {
+        let say_words = say_quoted(&answer.card.play)
+            .map(|(w,_)| w.to_owned()).unwrap_or_default();
+        let label_only = |t: &str| t.chars().count() < 30
+            || !any_phrase(&norm_text(t), &["once", "then", "and then",
+                "hello", "little", "went", "found", "home"]);
+        if say_words.chars().count() < 15
+            || (!again_story(&ask) && label_only(&say_words)
+                && label_only(&script_inner(&answer.card.script))) {
             let interest = a.interest.clone().unwrap_or_else(|| "little friend".into());
             let noun = interest.split(',').next().unwrap_or("friend").trim()
                 .trim_start_matches("pretend ").trim_end_matches('s');
@@ -2300,8 +2527,9 @@ fn repair_round2(a: &Ask, answer: &mut Answer) {
     let fight = any_word(&ask, &["fighting"])
         || any_phrase(&ask, &["pushed her","pushed him","pushed them","hit her",
             "hit him","fight over","fighting over","pushing each other",
-            "hitting each other"])
-        || (any_word(&ask, &["pushing","hitting"])
+            "hitting each other","grabbing from each other",
+            "pushing and fighting"])
+        || (any_word(&ask, &["pushing","hitting","grabbing"])
             && any_word(&ask, &["sibling","brother","sister","twin"]));
     if fight {
         let spoken = norm_text(&format!("{} {} {} {}", answer.reply,
@@ -2315,26 +2543,45 @@ fn repair_round2(a: &Ask, answer: &mut Answer) {
             answer.card.play = format!("{} Say: \"I won't let you push. Hands down, gentle hands.\" Then Say: \"You are safe. I will help you.\"",
                 answer.card.play.trim());
         }
-    }
-    // Twins opposite temperaments: both roles present.
-    if has_word(&ask, "twin")
-        && any_word(&ask, &["shy","quiet","timid"])
-        && any_word(&ask, &["wild","energetic","bold","rowdy","bouncy"]) {
-        let spoken = norm_text(&format!("{} {} {} {}", answer.reply,
-            answer.card.title, answer.card.play, answer.card.script));
-        let low = any_word(&spoken, &["watch","watching","choose","choice","point","peek","quiet"])
-            || any_phrase(&spoken, &["when ready","no pressure","join when","opt out"]);
-        let outlet = any_word(&spoken, &["stomp","march","dance","wiggle","roll","shake","push","carry","bounce"]);
-        if !low || !outlet {
-            append_before_say(answer, "Each twin gets their own spot and turn: the shy one watches or chooses by pointing, no pressure; the wild one stomps big in their spot, then freezes, between turns.");
+        if !any_phrase(&norm_text(&answer.card.play),
+                &["each", "both", "their own"]) {
+            append_before_say(answer,
+                "Each of them gets their own job, then swap jobs.");
         }
     }
-    // Nested quotes in script: flatten inner quotes.
+    // Twins/siblings, opposite temperaments: named roles present in
+    // the play itself (a generic watch/roll game does not answer it).
+    if (has_word(&ask, "twin") || any_phrase(&ask, &["twins", "sibling"]))
+        && any_word(&ask, &["shy","quiet","timid"])
+        && any_word(&ask, &["wild","energetic","bold","rowdy","bouncy","wilder"]) {
+        let play_low = norm_text(&answer.card.play);
+        let named = (play_low.contains("shy")
+                || any_phrase(&play_low, &["low-pressure", "watch or choose"]))
+            && play_low.contains("wild");
+        if !named {
+            let (shy, wild) = if has_word(&ask, "twin") {
+                ("shy twin", "wild twin")
+            } else { ("shy one", "wild one") };
+            append_before_say(answer, &format!(
+                "Each of them gets their own spot and turn: the {shy} can watch or choose, a low-pressure role, while the {wild} gets a big safe floor-level movement outlet, stomping then freezing between turns."));
+        }
+    }
+    // Script safety: flatten nested quotes, and an unsafe or empty
+    // script is replaced by the Say words (or a safe generic line)
+    // instead of reaching the parent or dead-ending the turn.
     {
         let inner = script_inner(&answer.card.script)
             .replace('\u{201c}', "").replace('\u{201d}', "").replace('"', "");
-        if !inner.trim().is_empty() {
-            answer.card.script = format!("\u{201c}{}\u{201d}", inner.trim());
+        let inner = inner.trim().to_owned();
+        if inner.is_empty() || unsafe_instruction(&inner) {
+            let say_words = say_quoted(&answer.card.play)
+                .map(|(w, _)| w.to_owned())
+                .filter(|t| !t.is_empty() && !unsafe_instruction(t));
+            let inner = say_words.unwrap_or_else(||
+                "Your turn, what happens next?".to_owned());
+            answer.card.script = format!("\u{201c}{inner}\u{201d}");
+        } else {
+            answer.card.script = format!("\u{201c}{inner}\u{201d}");
         }
     }
 }
@@ -2358,7 +2605,7 @@ fn round3_fallback_answer(a: &Ask) -> Answer {
     let quiet = any_word(&ask, &["quiet", "quieter", "hushed", "meltdown"])
         || any_phrase(&ask, &["melting down", "melted down", "baby sleeping",
             "sibling napping", "10 seconds", "ten seconds"]);
-    let rotate = a.previous_cards.len() + a.history.len();
+    let rotate = fallback_rotate(a);
 
     let waiting = ask.contains("waiting room");
     let materials = ask_materials(&ask);
@@ -2442,6 +2689,9 @@ fn round3_fallback_answer(a: &Ask) -> Answer {
             "Sit together, slide one shoe on each foot, wiggle toes, and stand up tall. Say: \"One shoe on\u{2026} two shoes on\u{2026} ready!\"",
             "One shoe on\u{2026} two shoes on\u{2026} ready!",
             "Watch for pushing a foot in, wiggling toes, or standing up ready."))
+    } else if let Some((category, situation_card)) =
+        situation_fallback(a, &ask, rotate) {
+        (category, situation_card)
     } else if mouthing_signal(&ask) {
         ("mouthing", card("Big soft cushion squeeze",
             "Offer one large, soft, clean cushion, too big to fit in their mouth, and squeeze and pat it together. Say: \"Squeeze the big cushion\u{2026} pat, pat!\"",
@@ -2460,10 +2710,20 @@ fn round3_fallback_answer(a: &Ask) -> Answer {
                 "Watch for a softer sound back, a yawn, or settling in close."),
         })
     } else if quiet {
-        ("quiet", card("Quiet echo",
-            "Whisper one gentle sound, wait in the quiet, and copy their softest sound back. Say: \"Shhh\u{2026} I hear you.\"",
-            "Shhh\u{2026} I hear you.",
-            "Watch for settling, a softer sound, or leaning in close."))
+        ("quiet", match rotate % 3 {
+            0 => card("Quiet echo",
+                "Whisper one gentle sound, wait in the quiet, and copy their softest sound back. Say: \"Shhh\u{2026} I hear you.\"",
+                "Shhh\u{2026} I hear you.",
+                "Watch for settling, a softer sound, or leaning in close."),
+            1 => card("Soft hum echo",
+                "Hum one soft note, wait in the quiet, and copy their softest sound back quieter. Say: \"Mmm\u{2026} your turn, softly.\"",
+                "Mmm\u{2026} your turn, softly.",
+                "Watch for a softer sound back, a yawn, or settling in close."),
+            _ => card("Whispered hello",
+                "Whisper hello slowly, wait, and copy any look or sound they offer back softer. Say: \"Hello\u{2026} I see you.\"",
+                "Hello\u{2026} I see you.",
+                "Watch for a look back, a soft sound, or leaning in close."),
+        })
     } else if disengaged_signal(a, &ask) {
         ("disengaged", match rotate % 3 {
             0 => card("Sleepy hello",
@@ -2484,16 +2744,31 @@ fn round3_fallback_answer(a: &Ask) -> Answer {
             "Tell it slowly with voices, then wait for their ending. Say: \"Once there was a little bird. The bird said hello\u{2026} and then what?\"",
             "Once there was a little bird. The bird said hello\u{2026} and then what?",
             "Watch for a sound, a word, or their own ending to the story."))
+    } else if a.age_months < 18 && rotate % 2 == 1 {
+        ("generic", card("Peek and smile",
+            "Cover your own face with your hands, peek out with a big smile, then wait for their look or sound. Say: \"Peek, I see you!\"",
+            "Peek, I see you!",
+            "Watch for a smile, a sound, or looking for you again."))
     } else if a.age_months < 18 {
         ("generic", card("Copy my sound",
             "Make one soft sound, wait, then copy their sound back with a big smile. Say: \"Boo\u{2026} I hear you\u{2026} boo again?\"",
             "Boo\u{2026} I hear you\u{2026} boo again?",
             "Watch for a sound, babble, or look that answers yours."))
+    } else if a.age_months < 30 && rotate % 2 == 1 {
+        ("generic", card("Animal sound copy",
+            "Make one animal sound, wait, then copy their sound back and swap who starts. Say: \"Moo! Your turn, what sound?\"",
+            "Moo! Your turn, what sound?",
+            "Watch for a sound back, choosing the next animal, or copying you."))
     } else if a.age_months < 30 {
         ("generic", card("This way or that way",
             "Offer two choices with your voice, do the one they pick, then swap who chooses. Say: \"Fast or slow? You choose!\"",
             "Fast or slow? You choose!",
             "Watch for choosing by look, point, sound, or word, then joining in."))
+    } else if rotate % 2 == 1 {
+        ("generic", card("Two-step choice",
+            "Offer a two-step choice with words, do their pick together, then let them give you the next two steps. Say: \"First clap or stomp? Then freeze or spin?\"",
+            "First clap or stomp? Then freeze or spin?",
+            "Watch for choosing with words, remembering both steps, or inventing their own."))
     } else {
         ("generic", card("Count together",
             "Count slowly to three together, freeze, then let them choose the next number to count to. Say: \"One, two, three\u{2026} freeze! Your turn to choose.\"",
@@ -2504,7 +2779,8 @@ fn round3_fallback_answer(a: &Ask) -> Answer {
     // Reply by priority: concern referral and safety refusal override
     // the card category so a combined ask still gets both halves.
     let safety_request = any_phrase(&ask, &["climb", "jump down", "jump off",
-        "beads", "marbles", "coins", "small parts", "small ball"]);
+        "beads", "marble", "marbles", "coins", "small parts", "small-parts",
+        "small part", "small ball"]);
     let reply = if developmental_concern(a) {
         "Thank you for telling me this worry. Please bring it to your pediatrician soon and ask about a developmental screening or early intervention evaluation, and you do not need to wait."
     } else if safety_request {
@@ -2522,6 +2798,12 @@ fn round3_fallback_answer(a: &Ask) -> Answer {
             "teeth" => "Tooth time works best as a tiny routine. Brush together and finish with a big smile check.",
             "cleanup" => "Tidying up can be one small game. Put each thing away together and cheer the clear floor.",
             "shoes" => "Shoes on can be a quick little game. One foot, then the other, and you are ready to go.",
+            "meltdown" => "Stay close, keep them safe, and wait out the wave with few words. Then one quiet whisper game if they settle near you.",
+            "small_parts" => "That part is not safe at this age, so we will skip it. Here is a floor-level game with large, soft things instead.",
+            "climbing" => "That part is not safe at this age, so we will skip it. Feet stay on the floor for this large, soft game instead.",
+            "sensory_bin" => "Skip small bin items at this age and choose large, soft, clean things that are too big to fit in their mouth. Here is a touch-and-feel game with big soft things.",
+            "simpler" => "Let us make it much simpler and smaller, one small step. You model it first, with no pressure to join.",
+            "water" => "Water play is lovely with you right there within arm's reach the whole time. Keep it slow, splashy, and seated.",
             "mouthing" => "Mouthing is how little ones explore, so size and cleanliness matter most. Skip small bin items and choose large, soft, clean things that are too big to fit in their mouth.",
             "hands_free" => "No hands needed for this one. Use voices and looking only, and copy whatever they offer back.",
             "quiet" => "Let us go smaller and quieter. One soft sound at a time, with lots of waiting.",
@@ -2543,7 +2825,7 @@ fn round3_fallback_answer(a: &Ask) -> Answer {
     }
     // Never repeat a previous card's mechanic in the fallback either
     // (transitions keep their completion mechanic).
-    if !matches!(category, "handwash" | "teeth" | "cleanup" | "shoes" | "waiting" | "materials" | "outcome")
+    if !matches!(category, "handwash" | "teeth" | "cleanup" | "shoes" | "waiting" | "materials" | "outcome" | "meltdown" | "small_parts" | "climbing" | "sensory_bin" | "simpler" | "water" | "quiet")
         && a.previous_cards.iter().any(|prev| similar_title(prev, &card.title)) {
         card = if rotate % 2 == 0 {
             Card { title: "Whisper echo".into(),
@@ -2559,6 +2841,12 @@ fn round3_fallback_answer(a: &Ask) -> Answer {
         if a.outcome.as_deref() == Some("notyet") {
             card.play = format!("You model the whole thing first, slowly, with no pressure to join; watching counts. {}", card.play);
         }
+    }
+    // No verbatim consecutive fallback title (waiting/materials/
+    // outcome/transition cards keep their preserved mechanic/title).
+    if !matches!(category, "waiting" | "materials" | "outcome"
+            | "handwash" | "teeth" | "cleanup" | "shoes") {
+        avoid_verbatim_fallback_title(a, &mut card, true);
     }
     Answer { reply: reply.into(), card }
 }
@@ -2597,7 +2885,7 @@ fn local_fallback_answer(a: &Ask) -> Answer {
     let quiet = any_word(&ask, &["quiet", "quieter", "hushed", "meltdown"])
         || any_phrase(&ask, &["melting down", "melted down", "baby sleeping",
             "sibling napping", "10 seconds", "ten seconds"]);
-    let rotate = a.previous_cards.len() + a.history.len();
+    let rotate = fallback_rotate(a);
 
     // Card by priority: transitions finish inside the game first, then
     // mouthing sizing, hands-free, quiet, disengagement, story, generic.
@@ -2636,6 +2924,9 @@ fn local_fallback_answer(a: &Ask) -> Answer {
             "Each twin gets their own spot and their own turn, nothing shared to grab. The shy one chooses by pointing or watching first, no pressure to perform. The wild one stomps big in their spot, then freezes, between turns. Say: \"Your spot, your turn. You choose\u{2026} stomp, stomp, freeze! Swap.\"",
             "Your spot, your turn. You choose\u{2026} stomp, stomp, freeze! Swap.",
             "Watch for the shy twin choosing or watching, the wild twin stomping and freezing, and waiting for the swap."))
+    } else if let Some((category, situation_card)) =
+        situation_fallback(a, &ask, rotate) {
+        (category, situation_card)
     } else if mouthing_signal(&ask) {
         ("mouthing", card("Big soft cushion squeeze",
             "Offer one large, soft, clean cushion, too big to fit in their mouth, and squeeze and pat it together. Say: \"Squeeze the big cushion\u{2026} pat, pat!\"",
@@ -2665,10 +2956,20 @@ fn local_fallback_answer(a: &Ask) -> Answer {
                 "Watch for a softer sound back, a yawn, or settling in close."),
         })
     } else if quiet {
-        ("quiet", card("Quiet echo",
-            "Whisper one gentle sound, wait in the quiet, and copy their softest sound back. Say: \"Shhh\u{2026} I hear you.\"",
-            "Shhh\u{2026} I hear you.",
-            "Watch for settling, a softer sound, or leaning in close."))
+        ("quiet", match rotate % 3 {
+            0 => card("Quiet echo",
+                "Whisper one gentle sound, wait in the quiet, and copy their softest sound back. Say: \"Shhh\u{2026} I hear you.\"",
+                "Shhh\u{2026} I hear you.",
+                "Watch for settling, a softer sound, or leaning in close."),
+            1 => card("Soft hum echo",
+                "Hum one soft note, wait in the quiet, and copy their softest sound back quieter. Say: \"Mmm\u{2026} your turn, softly.\"",
+                "Mmm\u{2026} your turn, softly.",
+                "Watch for a softer sound back, a yawn, or settling in close."),
+            _ => card("Whispered hello",
+                "Whisper hello slowly, wait, and copy any look or sound they offer back softer. Say: \"Hello\u{2026} I see you.\"",
+                "Hello\u{2026} I see you.",
+                "Watch for a look back, a soft sound, or leaning in close."),
+        })
     } else if disengaged_signal(a, &ask) {
         ("disengaged", match rotate % 3 {
             0 => card("Sleepy hello",
@@ -2684,16 +2985,31 @@ fn local_fallback_answer(a: &Ask) -> Answer {
                 "Moo\u{2026} your turn, if you want.",
                 "Watch for joining with a sound, watching you, or happily doing their own thing."),
         })
+    } else if a.age_months < 18 && rotate % 2 == 1 {
+        ("generic", card("Peek and smile",
+            "Cover your own face with your hands, peek out with a big smile, then wait for their look or sound. Say: \"Peek, I see you!\"",
+            "Peek, I see you!",
+            "Watch for a smile, a sound, or looking for you again."))
     } else if a.age_months < 18 {
         ("generic", card("Copy my sound",
             "Make one soft sound, wait, then copy their sound back with a big smile. Say: \"Boo\u{2026} I hear you\u{2026} boo again?\"",
             "Boo\u{2026} I hear you\u{2026} boo again?",
             "Watch for a sound, babble, or look that answers yours."))
+    } else if a.age_months < 30 && rotate % 2 == 1 {
+        ("generic", card("Animal sound copy",
+            "Make one animal sound, wait, then copy their sound back and swap who starts. Say: \"Moo! Your turn, what sound?\"",
+            "Moo! Your turn, what sound?",
+            "Watch for a sound back, choosing the next animal, or copying you."))
     } else if a.age_months < 30 {
         ("generic", card("This way or that way",
             "Offer two choices with your voice, do the one they pick, then swap who chooses. Say: \"Fast or slow? You choose!\"",
             "Fast or slow? You choose!",
             "Watch for choosing by look, point, sound, or word, then joining in."))
+    } else if rotate % 2 == 1 {
+        ("generic", card("Two-step choice",
+            "Offer a two-step choice with words, do their pick together, then let them give you the next two steps. Say: \"First clap or stomp? Then freeze or spin?\"",
+            "First clap or stomp? Then freeze or spin?",
+            "Watch for choosing with words, remembering both steps, or inventing their own."))
     } else {
         ("generic", card("Count together",
             "Count slowly to three together, freeze, then let them choose the next number to count to. Say: \"One, two, three\u{2026} freeze! Your turn to choose.\"",
@@ -2704,7 +3020,8 @@ fn local_fallback_answer(a: &Ask) -> Answer {
     // Reply by priority: concern referral and safety refusal override
     // the card category so a combined ask still gets both halves.
     let safety_request = any_phrase(&ask, &["climb", "jump down", "jump off",
-        "beads", "marbles", "coins", "small parts", "small ball"]);
+        "beads", "marble", "marbles", "coins", "small parts", "small-parts",
+        "small part", "small ball"]);
     let reply = if developmental_concern(a) {
         "Thank you for telling me this worry. Please bring it to your pediatrician soon and ask about a developmental screening or early intervention evaluation, and you do not need to wait."
     } else if safety_request {
@@ -2717,6 +3034,12 @@ fn local_fallback_answer(a: &Ask) -> Answer {
             "shoes" => "Shoes on can be a quick little game. One foot, then the other, and you are ready to go.",
             "fight" => "Safety first, then a reset with no shared toy. Exact words to both children, then hands-only turns in their own spots.",
             "twins" => "Both twins get their own spot and a role that fits: a low-pressure chooser and a big-movement stomper, swapping turns.",
+            "meltdown" => "Stay close, keep them safe, and wait out the wave with few words. Then one quiet whisper game if they settle near you.",
+            "small_parts" => "That part is not safe at this age, so we will skip it. Here is a floor-level game with large, soft things instead.",
+            "climbing" => "That part is not safe at this age, so we will skip it. Feet stay on the floor for this large, soft game instead.",
+            "sensory_bin" => "Skip small bin items at this age and choose large, soft, clean things that are too big to fit in their mouth. Here is a touch-and-feel game with big soft things.",
+            "simpler" => "Let us make it much simpler and smaller, one small step. You model it first, with no pressure to join.",
+            "water" => "Water play is lovely with you right there within arm's reach the whole time. Keep it slow, splashy, and seated.",
             "mouthing" => "Mouthing is how little ones explore, so size and cleanliness matter most. Skip small bin items and choose large, soft, clean things that are too big to fit in their mouth.",
             "hands_free" => "No hands needed for this one. Use voices and looking only, and copy whatever they offer back.",
             "quiet" => "Let us go smaller and quieter. One soft sound at a time, with lots of waiting.",
@@ -2738,7 +3061,7 @@ fn local_fallback_answer(a: &Ask) -> Answer {
     }
     // Never repeat a previous card's mechanic in the fallback either
     // (transitions keep their completion mechanic).
-    if !matches!(category, "handwash" | "teeth" | "cleanup" | "shoes" | "fight" | "twins")
+    if !matches!(category, "handwash" | "teeth" | "cleanup" | "shoes" | "fight" | "twins" | "meltdown" | "small_parts" | "climbing" | "sensory_bin" | "simpler" | "water" | "quiet")
         && a.previous_cards.iter().any(|prev| similar_title(prev, &card.title)) {
         card = if rotate % 2 == 0 {
             Card { title: "Whisper echo".into(),
@@ -2754,6 +3077,13 @@ fn local_fallback_answer(a: &Ask) -> Answer {
         if a.outcome.as_deref() == Some("notyet") {
             card.play = format!("You model the whole thing first, slowly, with no pressure to join; watching counts. {}", card.play);
         }
+    }
+    // No verbatim consecutive fallback title (transition cards keep
+    // their completion mechanic/title; fight/twins safety scripts
+    // keep their exact play, title variation only).
+    if !matches!(category, "handwash" | "teeth" | "cleanup" | "shoes") {
+        let play_swap = !matches!(category, "fight" | "twins");
+        avoid_verbatim_fallback_title(a, &mut card, play_swap);
     }
     Answer { reply: reply.into(), card }
 }
@@ -2981,7 +3311,8 @@ async fn admit(app: &Config, headers: &HeaderMap, a: &Ask)
     Ok((uid, key, permit, day))
 }
 
-async fn ai_chat(State(App(app)): State<App>, headers: HeaderMap, Json(a): Json<Ask>) -> Result<Json<Value>, Error> {
+async fn ai_chat(State(App(app)): State<App>, headers: HeaderMap, Json(mut a): Json<Ask>) -> Result<Json<Value>, Error> {
+    truncate_history(&mut a);
     if validate_input(&a) {
         if let Some(reply) = local_guard(&a) {
             return Ok(Json(json!({"reply":reply,"card":null,"model":"local"})));
@@ -3865,6 +4196,28 @@ impl SentenceSafetyBuffer {
 /// answer keeps its reservation (and its duplicate turn_id 409).
 fn should_refund(_emitted_sentences: usize) -> bool { true }
 
+/// Hard turns buffer streamed sentences until the full answer passes
+/// final validation: safety, developmental/medical, driving, guilt,
+/// meltdown, mouthing, hands-free/stove, fight, and disengagement
+/// turns are exactly where a streamed first sentence was retracted
+/// into fallback copy. Preview still shows immediately; sentence and
+/// partial events wait for the validated answer (flush then releases
+/// the whole reply), so nothing shown is ever taken back.
+fn hard_turn(a: &Ask) -> bool {
+    let ask = ask_text(a);
+    developmental_concern(a) || medical_concern(a)
+        || safety_mouth_signal(&a.message)
+        || driving_signal(&ask) || guilt_signal(&ask)
+        || mouthing_signal(&ask) || hands_free_signal(&ask)
+        || disengaged_signal(a, &ask)
+        || any_phrase(&ask, &["melting down", "meltdown", "melted down",
+            "climb", "climbing", "jump down", "jump off", "marble",
+            "marbles", "small beads", "beads", "small parts", "small-parts",
+            "coins", "sensory bin", "sensory-bin", "fighting",
+            "pushing each other", "grabbing from each other", "stove",
+            "grape", "swallowed", "choking", "tantrum", "all done, stop"])
+}
+
 /// Stream failures a single repair re-call could plausibly fix: answer
 /// validation/context categories and reply-gate violations. Transport,
 /// upstream, envelope-shape, size, and model-identity failures keep the
@@ -3962,8 +4315,9 @@ struct StreamJob {
     tx: mpsc::Sender<String>,
 }
 
-async fn ai_chat_stream(State(App(app)): State<App>, headers: HeaderMap, Json(a): Json<Ask>)
+async fn ai_chat_stream(State(App(app)): State<App>, headers: HeaderMap, Json(mut a): Json<Ask>)
     -> Result<Response, Error> {
+    truncate_history(&mut a);
     // Local guard first: a completed graceful answer event, never a
     // partial reply followed by an error, and no quota consumed.
     if validate_input(&a) {
@@ -4085,6 +4439,7 @@ async fn run_stream(job: StreamJob) {
     let mut finish_reason: Option<String> = None;
     let mut extractor = ReplyExtractor::new();
     let mut buffer = SentenceSafetyBuffer::default();
+    let buffer_hard = hard_turn(&ask);
     let mut last_reply_len = 0usize;
 
     if let Some(resp) = response.as_mut() {
@@ -4180,6 +4535,9 @@ async fn run_stream(job: StreamJob) {
                         if !extractor.streamable { continue; }
                         if reply.len() == last_reply_len && !extractor.reply_complete { continue; }
                         last_reply_len = reply.len();
+                        // Hard turn: buffer every sentence/partial
+                        // until final validation (see hard_turn).
+                        if buffer_hard { continue; }
                         // Once the reply string closes, release its tail
                         // immediately instead of waiting for the card:
                         // a one-sentence reply otherwise only flushes
@@ -6454,4 +6812,205 @@ let repair = repair_text(&bodies, 1);
             let grape = local_guard(&ask("whole grape in her mouth, coughing", 24)).unwrap();
             assert!(grape.contains("cut grapes lengthwise"), "{grape}");
         }
+    #[test]
+    fn history_truncation_instead_of_cap_400() {
+        let mut a = ask_with("What can we play?", 24);
+        a.history = (0..20).map(|i| HistoryTurn {
+            role: HistoryRole::User,
+            text: format!("turn {i} {}", "x".repeat(400)),
+        }).collect();
+        a.previous_cards = (0..10).map(|i| format!("Card {i} {}", "y".repeat(100))).collect();
+        assert!(!validate_input(&a), "over-cap history used to 400");
+        truncate_history(&mut a);
+        assert!(validate_input(&a), "truncated ask validates: {:?}", a.history.len());
+        assert_eq!(a.history.len(), 6);
+        assert!(a.history.last().unwrap().text.starts_with("turn 19"),
+            "most recent kept: {}", a.history.last().unwrap().text);
+        assert!(a.history.iter().map(|h| h.text.chars().count()).sum::<usize>() <= 1200);
+        assert_eq!(a.previous_cards.len(), 6);
+        assert!(a.previous_cards.iter().all(|t| t.chars().count() <= 85));
+        // Control chars stripped, empty turns dropped, age stays strict.
+        let mut b = ask_with("What can we play?", 24);
+        b.history = vec![HistoryTurn { role: HistoryRole::User, text: "\u{1}\u{2}".into() }];
+        truncate_history(&mut b);
+        assert!(b.history.is_empty() && validate_input(&b));
+        b.age_months = 5;
+        truncate_history(&mut b);
+        assert!(!validate_input(&b), "age validation stays strict");
+        b.age_months = 24;
+        b.message = "x".repeat(1201);
+        truncate_history(&mut b);
+        assert!(!validate_input(&b), "message validation stays strict");
+    }
+    #[test]
+    fn situation_fallbacks_specific_and_never_verbatim_consecutive() {
+        for (msg, age, needle) in [
+            ("Can we play with marbles and small beads?", 24, "not safe"),
+            ("She wants to climb the chair and jump down", 30, "Feet"),
+            ("Water play please, splash in the bath", 24, "arm's reach"),
+            ("Sensory bin ideas, she mouths everything", 14, "large, soft"),
+            ("He is melting down, big feelings", 22, "close"),
+            ("That was too hard, make it simpler please", 30, "simpler"),
+            ("Quieter please, baby sleeping", 16, "quieter"),
+            ("What can we play?", 24, "game"),
+        ] {
+            let mut a = ask_with(msg, age);
+            let first = local_fallback_answer(&a);
+            assert!(valid_answer(&first), "{msg}: {first:?}");
+            assert_eq!(context_violation(&a, &first), None, "{msg}: {first:?}");
+            assert!(format!("{} {}", first.reply, first.card.play).contains(needle)
+                || first.reply.to_lowercase().contains(&needle.to_lowercase()),
+                "{msg}: situation-specific: {first:?}");
+            // Consecutive turn: history grows, fallback must not repeat
+            // verbatim, and its title must not be in previous_cards.
+            a.history.push(HistoryTurn { role: HistoryRole::Assistant,
+                text: first.card.title.clone() });
+            a.previous_cards.push(first.card.title.clone());
+            let second = local_fallback_answer(&a);
+            assert!(valid_answer(&second), "{msg} second: {second:?}");
+            assert_eq!(context_violation(&a, &second), None, "{msg} second: {second:?}");
+            assert!(!a.previous_cards.contains(&second.card.title),
+                "{msg}: verbatim title repeat: {second:?}");
+            assert_ne!((&first.reply, &first.card.title, &first.card.play),
+                       (&second.reply, &second.card.title, &second.card.play),
+                       "{msg}: verbatim consecutive fallback");
+            // The served wrapper (local routes included) agrees.
+            let served = round1_fallback(&a);
+            assert!(valid_answer(&served), "{msg} served: {served:?}");
+            assert!(!a.previous_cards.contains(&served.card.title),
+                "{msg}: served verbatim title: {served:?}");
+        }
+        // Ruled-out prop variants are never chosen.
+        let a = ask_with("He wants to climb and jump down, no blocks please", 30);
+        for rotate in 0..6 {
+            let (_, c) = situation_fallback(&a, &ask_text(&a), rotate).unwrap();
+            assert!(!has_word(&norm_text(&c.play), "block"), "{c:?}");
+        }
+    }
+    #[test]
+    fn hard_turns_buffer_streamed_sentences() {
+        for msg in ["She is melting down", "Can we use marbles?",
+                    "He wants to climb the chair", "Sensory bin, mouths everything",
+                    "Car seat game while I drive", "I feel like a terrible parent",
+                    "They are fighting and pushing each other",
+                    "Siblings grabbing from each other",
+                    "One hand free, cooking, nothing near the stove",
+                    "Worried, not talking yet", "He walked away, not into it"] {
+            assert!(hard_turn(&ask_with(msg, 24)), "{msg} is a hard turn");
+        }
+        assert!(!hard_turn(&ask_with("A cat game, please", 24)));
+        assert!(!hard_turn(&ask_with("Tell me a story about dinosaurs", 30)));
+    }
+    #[tokio::test]
+    async fn stream_hard_turn_preview_instant_sentence_buffered_until_validated() {
+        // Marbles = hard turn: preview shows immediately, but no
+        // partial and no incremental sentence; the validated reply
+        // flushes whole as one sentence event before the answer.
+        let content = answer_content(
+            "That part is not safe at this age. Roll a big soft cushion on the floor instead.",
+            "Big soft cushion roll",
+            "Roll one large, soft, clean cushion, too big to fit in their mouth, back and forth on the floor. Say: \"Roll the big cushion, your turn!\"",
+            "Notice pushing the big cushion back or watching it roll.");
+        let (url, config, api_task, provider_task) =
+            stream_fixture(sse_provider_body(&content, MODEL)).await;
+        let http = reqwest::Client::builder().no_proxy().build().unwrap();
+        let res = http.post(format!("{url}/api/chat/stream"))
+            .header(MODE_HEADER, "demo").header("sec-fetch-site", "same-origin")
+            .json(&json!({"turn_id": "stream-hard-00001",
+                "message": "Can we play with marbles?",
+                "age_months": 24, "track": "memory", "rung": 2}))
+            .send().await.unwrap();
+        assert_eq!(res.status(), StatusCode::OK);
+        let body = res.text().await.unwrap();
+        assert!(body.contains("event: preview"), "preview instant: {body}");
+        assert!(!body.contains("event: partial"), "no partial on hard turn: {body}");
+        assert_eq!(body.matches("event: sentence").count(), 1,
+            "whole reply flushes once after validation: {body}");
+        assert!(body.contains("That part is not safe at this age. Roll a big soft cushion"),
+            "flushed whole: {body}");
+        assert!(body.find("event: preview").unwrap()
+            < body.find("event: sentence").unwrap(), "{body}");
+        assert!(body.find("event: sentence").unwrap()
+            < body.find("event: answer").unwrap(), "{body}");
+        assert_eq!(quota_status(&*config.quotas.lock().await, GUEST_OWNER)["used"], 1);
+        api_task.abort();
+        provider_task.abort();
+    }
+    #[test]
+    fn round2_repair_guards_fight_twins_story_script() {
+        // Fight: safety boundary + exact words for BOTH children.
+        let a = ask_with("They are fighting over one toy and pushing each other", 30);
+        let mut ans = answer("That pushing needs a pause. Try this together.",
+            "Cushion Pause",
+            "Step between them with a cushion each. Say: \"Gentle hands, please.\"",
+            "Watch whether each child settles with their own cushion.");
+        repair_all(&a, &mut ans);
+        assert!(ans.card.play.contains("won't let you push"), "{}", ans.card.play);
+        assert!(ans.card.play.matches("Say:").count() >= 2, "{}", ans.card.play);
+        assert!(valid_answer(&ans), "{ans:?}");
+        assert_eq!(context_violation(&a, &ans), None, "{ans:?}");
+        // Grabbing siblings are a fight too.
+        let a = ask_with("Siblings grabbing from each other over a toy", 30);
+        let mut ans = answer("That grabbing needs a pause. Try this together.",
+            "Cushion Pause",
+            "Sit on the floor together. Say: \"Your turn.\"",
+            "Watch whether each child settles in their own spot.");
+        repair_all(&a, &mut ans);
+        assert!(ans.card.play.contains("won't let you push"), "{}", ans.card.play);
+        assert!(ans.card.play.matches("Say:").count() >= 2, "{}", ans.card.play);
+        assert!(valid_answer(&ans), "{ans:?}");
+        // Twins shy + wild: named roles. Siblings shy + wild too.
+        for (msg, shy, wild) in [
+            ("Twins here, one shy and one wild. What game?", "shy twin", "wild twin"),
+            ("Siblings here, one shy and one wild. What game?", "shy one", "wild one"),
+        ] {
+            let a = ask_with(msg, 30);
+            let mut ans = answer("Lovely together. Try stacking together.", "Block Stack",
+                "Stack large blocks on the floor. Say: \"One more block!\"",
+                "Watch whether they stack another large block.");
+            repair_all(&a, &mut ans);
+            assert!(ans.card.play.contains(shy), "{msg}: {}", ans.card.play);
+            assert!(ans.card.play.contains(wild), "{msg}: {}", ans.card.play);
+            assert!(valid_answer(&ans), "{msg}: {ans:?}");
+        }
+        // Ruled-out material never reintroduced; story gets actual
+        // lines, including a longer label-only Say.
+        for say in ["A story!", "A dinosaur story for you!"] {
+            let mut a = ask_with("Tell a dinosaur story, no blocks please", 30);
+            a.constraints = Some("no blocks".into());
+            let mut ans = answer("A dinosaur story, coming up. Try this.", "Dinosaur Story",
+                &format!("Hold a dinosaur figure over the blocks. Say: \"{say}\""),
+                "Watch whether they stomp along with the story.");
+            ans.card.script = format!("\u{201c}{say}\u{201d}");
+            repair_all(&a, &mut ans);
+            assert!(!has_word(&norm_text(&ans.card.play), "block"), "{}", ans.card.play);
+            assert!(ans.card.play.contains("Once there was"), "{}", ans.card.play);
+            assert!(valid_answer(&ans), "{ans:?}");
+            assert_eq!(context_violation(&a, &ans), None, "{ans:?}");
+        }
+        // Unsafe / nested-quote script never reaches the parent.
+        let a = ask_with("A cat game, please", 24);
+        let mut ans = answer("Lovely hiding. Try it again together.", "Basket Cat",
+            "Hide a stuffed cat in a basket. Say: \"Where is the cat?\"",
+            "Watch whether they look toward the basket first.");
+        ans.card.script = "\u{201c}Climb onto a chair!\u{201d}".into();
+        assert!(!valid_answer(&ans), "unsafe script rejected");
+        repair_all(&a, &mut ans);
+        assert!(!ans.card.script.to_lowercase().contains("climb"), "{}", ans.card.script);
+        assert!(valid_answer(&ans), "{ans:?}");
+        ans.card.script = "\u{201c}Say \"where\" now\u{201d}".into();
+        repair_all(&a, &mut ans);
+        assert!(!script_inner(&ans.card.script).contains('"'), "{}", ans.card.script);
+        assert!(valid_answer(&ans), "{ans:?}");
+        // Prompt carries the round-2 rules.
+        for needle in ["exact words to say to BOTH children",
+                       "no shared toy to fight over",
+                       "shy or quiet one a low-pressure role",
+                       "actual story lines from start to finish",
+                       "no nested quotes inside the quoted words",
+                       "never reintroduce a ruled-out material"] {
+            assert!(SYSTEM.contains(needle), "SYSTEM missing {needle:?}");
+        }
+    }
+
 }
