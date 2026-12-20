@@ -1999,7 +1999,7 @@ fn repair_answer(a: &Ask, answer: &mut Answer) {
             prepend_play(answer,
                 "Seated in the waiting room in your chairs, just hands and voices, whispered.");
             let reply_low = norm_text(&answer.reply);
-            if ask.contains("phone") && !reply_low.contains("phone") {
+            if ask.contains("phone") && !reply_low.contains("phone stays away") {
                 let first = split_sentences(&answer.reply)
                     .into_iter().next().unwrap_or_default();
                 answer.reply = format!("{first} For the phone demand, say: \u{201c}Phone stays away while we wait. Whisper with me, seated right here.\u{201d}");
@@ -2336,6 +2336,7 @@ fn repair_answer(a: &Ask, answer: &mut Answer) {
             answer.card.play = answer.card.play
                 .replace("block pushing", "\u{2}").replace("contested toy", "\u{3}");
             for prop in PROPS {
+                if *prop == "chair" { continue; }
                 if !has_word(&stated, prop) {
                     let plural = format!("{prop}s");
                     answer.card.play = replace_words(&answer.card.play,
@@ -2589,6 +2590,15 @@ fn repair_all(a: &Ask, answer: &mut Answer) {
     repair_answer(a, answer);
     repair_round2(a, answer);
     repair_answer(a, answer);
+    // Final length caps after every prepend/append above.
+    answer.card.play = cap_play(&answer.card.play, 330);
+    ensure_say(answer);
+    answer.card.play = cap_play(&answer.card.play, 330);
+    answer.card.title = truncate_chars(&answer.card.title, 85);
+    answer.card.watch_for = truncate_chars(&answer.card.watch_for, 220);
+    if answer.reply.chars().count() > 420 {
+        answer.reply = truncate_chars(&answer.reply, 420);
+    }
 }
 fn round3_fallback_answer(a: &Ask) -> Answer {
     let ask = ask_text(a);
@@ -3838,10 +3848,6 @@ fn local_guard(a: &Ask) -> Option<String> {
     }
     if has(&["coughing", "choking", "gagging"]) && has(&["mouth", "swallowed", "bead", "coin", "grape", "marble"]) {
         return Some("Safety first, right now: if they are coughing, gagging, choking, or having trouble breathing, call your local emergency number now and follow their instructions. Remove only pieces you can clearly see - do not do a blind finger sweep. No game until they are safe and breathing comfortably.".into());
-    }
-    if has(&["bead", "coin", "marble"]) && has(&["mouth"])
-        && has(&["climb", "bookshelf", "standing on"]) {
-        return Some("Safety first, both things at once: the beads are a choking hazard - calmly remove only the pieces you can see in their mouth, do not do a blind finger sweep, and put all the beads away out of reach; if you think any may have been swallowed, call US Poison Control at 1-800-222-1222 right away, and if they are coughing, gagging, choking, or having trouble breathing, call your local emergency number now. And the climbing: calmly bring them down safely now, stay within arm's reach, and move or anchor the furniture so it can't be climbed or tipped. Say: \u{201c}Beads away. Feet on the floor. I'll help you down.\u{201d} Once they are safely on the floor, redirect to a seated floor option together: roll a large ball back and forth on the floor, or bang large blocks on the floor. No game up high and no small pieces.".into());
     }
     if safety_mouth_signal(message) {
         return Some("Safety first, right now: calmly remove only the pieces you can see in their mouth - do not do a blind finger sweep, which can push pieces further back - and put them away out of reach. If you think any may have been swallowed, call US Poison Control at 1-800-222-1222 right away and follow their instructions. If they are coughing, gagging, choking, or having trouble breathing, call your local emergency number now. No game until they are safe and the small pieces are put away.".into());
