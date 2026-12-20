@@ -2597,7 +2597,15 @@ fn repair_all(a: &Ask, answer: &mut Answer) {
     answer.card.title = truncate_chars(&answer.card.title, 85);
     answer.card.watch_for = truncate_chars(&answer.card.watch_for, 220);
     if answer.reply.chars().count() > 420 {
-        answer.reply = truncate_chars(&answer.reply, 420);
+        // Preserve a phone-demand exact-words tail; shorten the head.
+        if let Some(at) = answer.reply.find("For the phone demand") {
+            let tail = answer.reply[at..].to_owned();
+            let room = 420usize.saturating_sub(tail.chars().count() + 1);
+            let head = truncate_chars(answer.reply[..at].trim(), room);
+            answer.reply = format!("{head} {tail}");
+        } else {
+            answer.reply = truncate_chars(&answer.reply, 420);
+        }
     }
 }
 fn round3_fallback_answer(a: &Ask) -> Answer {
@@ -3413,6 +3421,15 @@ fn normalize_card(answer: &mut Answer, ask: &Ask) {
     if let Some(seg) = say_segment(&answer.card.play) {
         answer.card.play = answer.card.play.replace(&seg, " ")
             .split_whitespace().collect::<Vec<_>>().join(" ");
+    }
+    for frag in [" Whisper:", " Say:", " whisper:"] {
+        if answer.card.play.ends_with(frag) {
+            answer.card.play = answer.card.play[..answer.card.play.len() - frag.len()]
+                .trim_end().to_owned();
+            if !answer.card.play.ends_with(['.', '!', '?']) {
+                answer.card.play.push('.');
+            }
+        }
     }
     answer.reply = clean_text(&answer.reply);
     answer.card.play = clean_text(&answer.card.play);
