@@ -1,21 +1,26 @@
-// Pure adapter: kit messages + PlayAlong session -> Rust Ask; Answer JSON -> kit chunks.
-// NOTE: createStreamTransport cannot be used here: with format:'text' it ignores
-// `parser` and emits the raw response body as text (kit 0.6.1 stream.js), and the
-// Rust backend returns one JSON document, not SSE. So we implement the kit's
-// ChatTransport contract directly with fetch and yield typed ChatChunks.
-import type { ChatChunk, ChatTransport } from 'react-native-ai-chat-kit';
-import { parseMonths, interestItems, localOnlySignal, adaptation, flexibleGame } from './logic.ts';
+// Pure adapter: chat messages + PlayAlong session -> Rust Ask; Answer JSON
+// validation. UI-runtime specific streaming lives in assistantAdapter.ts;
+// the Rust backend returns one JSON document (reply + game card), not SSE.
+import { parseMonths, interestItems } from './logic.ts';
 
 export type Track = 'memory' | 'communication' | 'problem_solving' | 'social_pretend';
 export interface Session { ageMonths: number; track: Track; rung: number; interest?: string; note?: string }
 export interface GameCardData { title: string; play: string; watch_for: string }
 // Structural subset of the kit's ChatMessage (role + text parts); `content`
 // is kept so plain {role, content} fixtures stay valid in tests.
-export interface Msg { id?: string; role: string; content?: string; parts?: readonly { type: string; text?: string }[] }
+export type MsgPart = { type: string; text?: string; toolName?: string; args?: unknown };
+// assistant-ui ThreadMessage: content is a part array (no `parts` field);
+// plain fixtures may use content:string or parts[]. Handle all three.
+export interface Msg { id?: string; role: string; content?: string | readonly MsgPart[]; parts?: readonly MsgPart[] }
 export const QUICK_REPLIES = ['Did it alone', 'With help', 'Not yet / not into it'];
 
+export function msgParts(m: Msg): readonly MsgPart[] {
+  if (Array.isArray(m.content)) return m.content;
+  return m.parts ?? [];
+}
 export function msgText(m: Msg): string {
-  return m.content ?? (m.parts ?? []).filter(p => p.type === 'text').map(p => p.text ?? '').join('');
+  if (typeof m.content === 'string') return m.content;
+  return msgParts(m).filter(p => p.type === 'text').map(p => p.text ?? '').join('');
 }
 
 export function buildAsk(messages: readonly Msg[], s: Session, turnId: string) {
@@ -35,65 +40,17 @@ export function buildAsk(messages: readonly Msg[], s: Session, turnId: string) {
   };
 }
 
-// Kit 0.6.1 ChatChunk shapes: text is 'text-delta', a tool card is
-// 'tool-call-start' + 'tool-call-end' (args on the start chunk, which is what
-// ToolRendererProps.args reads), quick replies use `replies`, not `quickReplies`.
-export function parseAnswer(raw: string, toolCallId = 'game-card'): ChatChunk[] {
+export interface Answer { reply: string; card: GameCardData }
+export function parseAnswer(raw: string): Answer {
   const a: { reply?: unknown; card?: Partial<GameCardData> } = JSON.parse(raw);
   if (typeof a?.reply !== 'string' || !a.reply.trim() || typeof a.card?.title !== 'string' || !a.card.title.trim() || typeof a.card?.play !== 'string' || !a.card.play.trim() || typeof a.card?.watch_for !== 'string' || !a.card.watch_for.trim()) {
     throw new Error('bad answer shape');
   }
-  const card: GameCardData = { title: a.card.title, play: a.card.play, watch_for: a.card.watch_for };
-  return [
-    { type: 'text-delta', text: a.reply },
-    { type: 'tool-call-start', id: toolCallId, name: 'game_card', args: card },
-    { type: 'tool-call-end', id: toolCallId, result: card },
-    { type: 'quick-replies', replies: [...QUICK_REPLIES] },
-  ];
+  return { reply: a.reply, card: { title: a.card.title, play: a.card.play, watch_for: a.card.watch_for } };
 }
 
 export function guestHeaders(guestId: string): Record<string, string> {
   return { 'Content-Type': 'application/json', 'X-PlayAlong-Mode': 'demo', 'X-PlayAlong-Guest-Id': guestId };
-}
-
-export function createPlayAlongTransport(opts: {
-  apiBase: string;
-  guestId: string;
-  getSession: () => Session;
-  onSession?: (s: Session) => void;
-  fetchFn?: typeof fetch;
-}): ChatTransport {
-  return async function* playAlongTransport({ messages, signal }) {
-    const lastUser = [...messages].reverse().find(m => m.role === 'user'); const turnId = 'turn-' + (lastUser?.id ?? Date.now().toString(36));
-    const session = updateSession(opts.getSession(), lastUser ? msgText(lastUser) : '');
-    opts.onSession?.(session);
-    // Safety/disengaged routing parity: local-only, never sent to the model.
-    if (lastUser && localOnlySignal(msgText(lastUser))) {
-      const g = flexibleGame({ start: 0, intake: { interest: session.interest } }, msgText(lastUser));
-      const card: GameCardData = { title: g.title, play: g.prompt, watch_for: g.watch };
-      yield { type: 'text-delta', text: adaptation(msgText(lastUser), { start: 0, intake: { interest: session.interest } }) } as ChatChunk;
-      yield { type: 'tool-call-start', id: 'game-card-' + turnId, name: 'game_card', args: card } as ChatChunk;
-      yield { type: 'tool-call-end', id: 'game-card-' + turnId, result: card } as ChatChunk;
-      yield { type: 'quick-replies', replies: [...QUICK_REPLIES] } as ChatChunk;
-      return;
-    }
-    const res = await (opts.fetchFn ?? fetch)(opts.apiBase + '/api/chat', {
-      method: 'POST',
-      headers: guestHeaders(opts.guestId),
-      body: JSON.stringify(buildAsk(messages, session, turnId)),
-      signal,
-    });
-    const raw = await res.text();
-    if (!res.ok) {
-      let message: string | undefined;
-      try {
-        const parsed: { error?: unknown } = JSON.parse(raw);
-        if (typeof parsed.error === 'string') message = parsed.error;
-      } catch { /* not JSON */ }
-      throw new Error(message ?? `Request failed (${res.status})${raw ? `: ${raw.slice(0, 300)}` : ''}`);
-    }
-    yield* parseAnswer(raw, 'game-card-' + turnId);
-  };
 }
 
 export function updateSession(s: Session, text: string): Session {
