@@ -1,10 +1,10 @@
 // Pure adapter: chat messages + PlayAlong session -> Rust Ask; Answer JSON
 // validation. UI-runtime specific streaming lives in assistantAdapter.ts;
 // the Rust backend returns one JSON document (reply + game card), not SSE.
-import { parseAgeMonths, interestUpdate, localTurnSignal, sensitiveReplySignal, developmentalConcern, medicalSignal, injectionSignal, privacySignal, mergeConstraints } from './logic.ts';
+import { parseAgeMonths, parseFlex, cleanInterest, interestUpdate, localTurnSignal, sensitiveReplySignal, developmentalConcern, medicalSignal, injectionSignal, privacySignal, mergeConstraints } from './logic.ts';
 
 export type Track = 'memory' | 'communication' | 'problem_solving' | 'social_pretend';
-export interface Session { ageMonths: number; track: Track; rung: number; interest?: string; note?: string; ageKnown?: boolean; constraints?: string }
+export interface Session { ageMonths: number; track: Track; rung: number; interest?: string; note?: string; ageKnown?: boolean; ageAsks?: number; constraints?: string }
 export interface GameCardData { title: string; play: string; watch_for: string; script: string }
 // Structural subset of the kit's ChatMessage (role + text parts); `content`
 // is kept so plain {role, content} fixtures stay valid in tests.
@@ -113,8 +113,10 @@ export function updateSession(s: Session, text: string): Session {
   // quieter/outcome phrases never do, and sensitive local turns never
   // write anything into the saved session interest.
   if (!developmentalConcern(text) && !medicalSignal(text) && !injectionSignal(text) && !privacySignal(text)) {
-    const interest = interestUpdate(text);
-    if (interest) s.interest = interest;
+    const interest = interestUpdate(text) ?? cleanInterest(parseFlex(text).interest);
+    if (interest && interest !== 'a favorite toy'
+      && !/\b(?:story|again|quieter|no materials|not into it|this time)\b/.test(interest))
+      s.interest = interest.slice(0, 120);
   }
   return s;
 }

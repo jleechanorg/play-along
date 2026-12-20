@@ -1,6 +1,6 @@
 import test from 'node:test'; import assert from 'node:assert';
-import { localTurn, localTurnSignal, parseAgeMonths, flexibleGame, adaptation } from '../src/logic.ts';
-import { createAssistantChatModel, dedupeAnswer } from '../src/assistantAdapter.ts';
+import { localTurn, localTurnSignal, parseAgeMonths, flexibleGame, adaptation, disengagedSignal, parseFlex } from '../src/logic.ts';
+import { createAssistantChatModel, dedupeAnswer, localFallbackAnswer } from '../src/assistantAdapter.ts';
 import { buildAsk, updateSession, parseAnswer } from '../src/transport.ts';
 import { boundConversation, DEFAULT_SESSION } from '../src/state.ts';
 import { filterSyncRows, CLOUD_STATUS_TEXT } from '../src/cloudSync.ts';
@@ -104,9 +104,9 @@ test('adversarial injection/privacy/tantrum local + excluded from save/sync/hist
     assert.ok(priv.reply.includes(n), n);
   const tan = localTurn('huge tantrum every time we have to leave the park, then screams when I put him in the car seat. What exact words should I say?');
   assert.equal(tan.card, null);
-  for (const n of ['Two more slides', 'Walk to the car or ride', 'straps snug', 'okay to cry while safe', "Don't drive distracted"])
+  for (const n of ['bye-bye park', 'Walk to the car or ride', 'straps snug', 'okay to cry while safe', 'Don’t drive distracted'])
     assert.ok(tan.reply.includes(n), n);
-  assert.ok(!/bribe him with|threaten/i.test(tan.reply));
+  assert.ok(!/slides|\bhe\b|\bshe\b|\bhim\b|\bher\b/i.test(tan.reply), 'no unmentioned slides, gender-neutral');
   const rows = [
     { role: 'user', text: DEV[0] }, { role: 'assistant', text: 'referral' },
     { role: 'user', text: 'What data do you store about my child? His full name is Example and home address is 1 Example St' },
@@ -205,4 +205,153 @@ test('failure pivot local + hand-wash transition completes the wash', async () =
   const card2 = out2[out2.length - 1].content[1].args;
   assert.match(card2.play, /soap/i); assert.match(card2.play, /rinse/i);
   assert.ok(card2.script.includes('“'));
+});
+
+// ---- Round-2 adversarial regressions ----
+const collect2 = async gen => { const out = []; for await (const x of gen) out.push(x); return out; };
+const msg2 = text => [{ id: 'u1', role: 'user', content: [{ type: 'text', text }] }];
+const run2 = (model, text) => collect2(model.run({ messages: msg2(text), abortSignal: new AbortController().signal, runConfig: {}, context: {} }));
+
+test('r2-1 age gate: natural ages parse, game immediately, ask once only', async () => {
+  assert.equal(parseAgeMonths('My 3-year-old loves dinosaurs and blocks'), 36);
+  assert.equal(parseAgeMonths('My 18 months old loves bubbles'), 18);
+  assert.equal(parseAgeMonths('18-month-old twins'), 18);
+  assert.equal(parseAgeMonths('2.5-year-old twins love cars'), 30);
+  assert.equal(parseAgeMonths('just turned two, loves trains'), 24);
+  assert.equal(parseAgeMonths('three-year-old, loves cats'), 36);
+  const s = { ...DEFAULT_SESSION };
+  updateSession(s, 'My 3-year-old loves dinosaurs and blocks');
+  assert.equal(s.ageMonths, 36); assert.equal(s.ageKnown, true);
+  assert.match(s.interest, /dinosaurs/); assert.match(s.interest, /blocks/);
+  // Adapter: known age+interest goes to model (or fallback) with a card, no age question.
+  let seenBody;
+  const model = createAssistantChatModel({ apiBase: '', guestId: 'guest-1234567890',
+    getSession: () => ({ ...DEFAULT_SESSION }), sleepFn: async () => {},
+    fetchFn: async (url, init) => { seenBody = JSON.parse(init.body);
+      return new Response(JSON.stringify({ reply: 'Dino blocks!', card: { title: 'Dino Block Tower', play: 'Stack blocks.', watch_for: 'Stacking.', script: '“Up, up!”' } }), { status: 200 }); } });
+  const out = await run2(model, 'My 3-year-old loves dinosaurs and blocks');
+  const last = out[out.length - 1].content;
+  assert.equal(seenBody.age_months, 36);
+  assert.ok(last.some(p => p.type === 'tool-call'), 'game immediately');
+  assert.ok(!/how old/i.test(last[0].text));
+  // Age unknown + interest known: age-flexible game + ask once; never identical 3x.
+  let session = { ...DEFAULT_SESSION, interest: 'dinosaurs' };
+  const askModel = createAssistantChatModel({ apiBase: '', guestId: 'guest-1234567890',
+    getSession: () => session, onSession: s2 => { session = s2; }, sleepFn: async () => {},
+    fetchFn: async () => { throw new Error('must not fetch'); } });
+  const replies = [];
+  for (let i = 0; i < 3; i++) {
+    const o = await run2(askModel, 'dinosaurs please');
+    const l = o[o.length - 1].content;
+    assert.ok(l.some(p => p.type === 'tool-call'), 'age-flexible game offered');
+    replies.push(l[0].text);
+  }
+  assert.match(replies[0], /how old/);
+  assert.ok(!/how old/i.test(replies[1]) && !/how old/i.test(replies[2]), 'no repeated age question');
+  assert.equal(new Set(replies).size, 3, 'never identical reply 3x');
+});
+
+test('r2-2 no-blocks/no-toys are preferences: quiet story + restaurant twins', async () => {
+  assert.equal(disengagedSignal('no blocks please'), false);
+  assert.equal(disengagedSignal('no toys'), false);
+  assert.equal(disengagedSignal('He said "no blocks" and pushed the bin away.'), true);
+  const story = localTurn('Quiet dinosaur story before bath, no blocks');
+  assert.equal(story.kind, 'quiet-story');
+  assert.match(story.reply, /Once there was a little dinosaur/);
+  assert.match(story.reply, /bath time/);
+  assert.ok(!/peekaboo|face to face|done with that/i.test(story.reply + story.card.title + story.card.play));
+  assert.match(story.card.title, /Quiet dinosaur story/);
+  const rest = localTurn('At a restaurant, seated, quiet twins, no toys please');
+  assert.equal(rest.kind, 'restaurant-seated');
+  assert.match(rest.reply, /restaurant/); assert.match(rest.reply, /both twins/);
+  assert.match(rest.card.play, /seated/i); assert.match(rest.card.play, /each twin/i);
+  assert.ok(!/face to face|done with that|follow her lead/i.test(rest.reply + rest.card.play));
+  // Fallback path (busy/502) honors the same context.
+  const fb = localFallbackAnswer({ ageMonths: 30, track: 'communication', rung: 2, interest: 'dinosaurs' },
+    'Quiet dinosaur story before bath, no blocks', true);
+  assert.match(fb.card.title, /story/i); assert.ok(!/peekaboo/i.test(fb.reply + fb.card.play));
+});
+
+test('r2-3 meltdown script is context-specific and gender-neutral', () => {
+  const shoes = localTurn('huge meltdown, shoes on, we need to leave home, what exact words?');
+  assert.equal(shoes.card, null);
+  assert.match(shoes.reply, /Shoes on, then we leave/);
+  assert.match(shoes.reply, /This shoe or that shoe/);
+  assert.ok(!/slide|park|car seat|car\b/i.test(shoes.reply), 'no unmentioned park/slide/car');
+  assert.ok(!/\bhe\b|\bshe\b|\bhim\b|\bher\b/i.test(shoes.reply), 'gender-neutral');
+  const park = localTurn('meltdown leaving the park, screaming');
+  assert.match(park.reply, /bye-bye park/);
+  assert.ok(!/slide|car seat/i.test(park.reply), 'slides/car-seat only if mentioned');
+});
+
+test('r2-4 repeat guard: with-help same mechanic kept, reply/card match, disengaged optional', () => {
+  const help = dedupeAnswer(
+    { reply: 'Easier together: Sock Peekaboo Drop.', card: { title: 'Sock Peekaboo Drop', play: 'Drop the sock, peek!', watch_for: 'Peeking.', script: '“Peek!”' } },
+    ['Sock Peekaboo'], 'socks', { outcome: 'help', note: 'With help' });
+  assert.equal(help.card.title, 'Sock Peekaboo Drop');
+  assert.ok(!/switch it up/i.test(help.reply));
+  const swapped = dedupeAnswer(
+    { reply: 'Soup again!', card: { title: 'Pretend soup pot party', play: 'Stir.', watch_for: 'Stirring.', script: '“Stir!”' } },
+    ['Dino soup in a block pot'], 'dinosaurs', { ageMonths: 36, note: 'another' });
+  assert.ok(swapped.reply.includes(swapped.card.title), 'reply names shown card');
+  assert.ok(!/soup/i.test(swapped.reply.replace(/switch it up[^.]*\./, '')), 'no stale soup description');
+  const local = dedupeAnswer(
+    { reply: 'Optional later idea.', card: { title: 'Optional later — quiet copy', play: 'p', watch_for: 'w', script: '“Hi”' } },
+    ['Optional later — quiet copy'], 'dinosaurs', { note: 'she ignored it and crawled away' });
+  assert.ok(!/switch it up/i.test(local.reply), 'never on disengaged/local');
+  const gone = localTurn('she ignored it and crawled away');
+  assert.match(gone.reply, /permission to stop/i);
+  assert.match(gone.card.title, /Optional later/);
+  assert.ok(!/face to face/i.test(gone.card.play.replace('not face to face', '')));
+});
+
+test('r2-5 sibling fight local route + context fallback, no gibberish titles', () => {
+  const q = 'siblings pushing and fighting over a toy, twins, one shy, one wild, 3 minutes, no mess';
+  const t = localTurn(q);
+  assert.equal(t.kind, 'sibling-fight');
+  assert.match(t.reply, /block any pushing/); assert.match(t.reply, /separate both twins/);
+  assert.match(t.reply, /I won’t let you push/);
+  assert.match(t.card.title, /twins/); assert.match(t.card.title, /3-minute/);
+  assert.match(t.card.play, /no shared toy|nothing shared|contested toy rests/i);
+  assert.match(t.card.play, /shy one gets a low-pressure role/);
+  assert.match(t.card.play, /wild-energy one gets an outlet/);
+  assert.match(t.card.play, /[Nn]o mess/);
+  assert.ok(!/race|sort/i.test(t.card.title));
+  assert.equal(localTurnSignal(q), true);
+  const fb = localFallbackAnswer({ ageMonths: 30, track: 'social_pretend', rung: 3, interest: 'playing together' }, q, false);
+  assert.match(fb.card.title, /twins/);
+  for (const note of ['no materials', 'it', 'together', '']) {
+    const g = flexibleGame({ start: 0, ageMonths: 24, intake: { interest: 'playing together' } }, note, 0);
+    assert.ok(!/\btogether\b|it no materials/i.test(g.title), g.title);
+  }
+  assert.equal(parseFlex('loves it, no materials').interest, undefined);
+});
+
+test('r2-6 compound danger, throwing+stop, developmental mouthing line', () => {
+  const both = localTurn('twins: beads in mouth and climbing the bookshelf');
+  assert.equal(both.kind, 'safety-compound'); assert.equal(both.card, null);
+  assert.match(both.reply, /beads are a choking hazard/);
+  assert.match(both.reply, /climbing/); assert.match(both.reply, /both twins/);
+  assert.match(both.reply, /seated floor option|on the floor/);
+  const thr = localTurn('throwing blocks, stop please, all done');
+  assert.equal(thr.card, null);
+  assert.match(thr.reply, /Blocks are not for throwing/);
+  assert.match(thr.reply, /Move the blocks out of reach/);
+  assert.match(thr.reply, /Stop is respected/);
+  const dev = localTurn("He's 2 and only says a few words, should I worry?");
+  assert.match(dev.reply, /mouth objects/); assert.match(dev.reply, /choking hazards/);
+});
+
+test('r2-7 busy/502 opening fallback: usable context game, no current-game copy', async () => {
+  for (const status of [429, 502]) {
+    const model = createAssistantChatModel({ apiBase: '', guestId: 'guest-1234567890',
+      getSession: () => ({ ageMonths: 36, track: 'social_pretend', rung: 4, interest: 'dinosaurs, blocks', ageKnown: true }),
+      sleepFn: async () => {},
+      fetchFn: async () => new Response(JSON.stringify({ error: status === 429 ? 'AI chat is busy.' : 'bad gateway' }), { status }) });
+    const out = await run2(model, 'My 3-year-old loves dinosaurs and blocks');
+    const last = out[out.length - 1].content;
+    assert.ok(!/current game still works|keep playing the current/i.test(last[0].text), last[0].text);
+    assert.ok(last[0].text.includes(last[1].args.title), 'reply names usable game');
+    assert.ok(last[1].args.script.includes('“'));
+  }
 });

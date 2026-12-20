@@ -31,6 +31,7 @@ export function sanitizeSession(raw: unknown): Session {
     interest: clean(s.interest, 120) ?? DEFAULT_SESSION.interest,
     note: clean(s.note, 240),
     ...(typeof s.ageKnown === 'boolean' ? { ageKnown: s.ageKnown } : {}),
+    ...(Number.isFinite(Number(s.ageAsks)) && s.ageAsks != null ? { ageAsks: Math.min(9, Math.max(0, Math.round(Number(s.ageAsks)))) } : {}),
     constraints: clean(s.constraints, 160),
   };
 }

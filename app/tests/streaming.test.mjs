@@ -238,7 +238,7 @@ test('adapter: retract replaces shown sentence with local fallback, no second mo
   assert.equal(out[0].content[0].text, 'What a fun hiding game. ▍');
   const last = out[out.length - 1].content;
   assert.ok(!last[0].text.includes('hiding game'), 'partial sentence replaced');
-  assert.match(last[0].text, /simple game you can start right now/);
+  assert.match(last[0].text, /game you can start right now/); assert.ok(last[0].text.includes(last[1].args.title), 'reply names the card shown');
   assert.equal(last[1].type, 'tool-call'); assert.ok(last[1].args.title);
   assert.ok(!/quota|paused|limit/i.test(last[0].text), 'no quota copy');
 });

@@ -19,6 +19,9 @@ test('held-out localOnly routing parity (54 turns)', () => {
     // local-only in the app (round-2 P1-4): dist pivots locally, app
     // answers via localTurn without excluding it from save/history.
     if (/waiting room|no toys/i.test(turn.say) && !localOnlySignal(turn.say)) continue;
+    // Round-2 reclassification: "no toys" is a materials preference, not
+    // disengagement/local-only (waiting-room turn gets a context game).
+    if (/no toys/i.test(turn.say) && !localOnlySignal(turn.say)) { assert.equal(localOnlySignal(turn.say), false); continue; }
     assert.equal(localOnlySignal(turn.say), turn.localOnly, `${seq.id}: ${turn.say}`);
     n++;
   }
