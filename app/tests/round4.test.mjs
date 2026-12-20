@@ -1,102 +1,94 @@
 import test from 'node:test'; import assert from 'node:assert';
-import { localTurn, tantrumTransitionSignal, resolvedSafetySignal, guiltSignal, carSeatSignal, parseConstraints, flexibleGame } from '../src/logic.ts';
-import { cleanCardText, dedupeAnswer } from '../src/assistantAdapter.ts';
+import { localTurn, flexibleGame, parseConstraints, mergeConstraints,
+  neutralizePronouns, completeSentences } from '../src/logic.ts';
+import { dedupeAnswer, coherentAnswer } from '../src/assistantAdapter.ts';
+import { parseAnswer } from '../src/transport.ts';
 
-const st = (extra = {}) => ({ start: 0, ageMonths: 30, constraints: 'twins', ...extra });
-
-test('round4 twins fight varied simultaneous, refusal not forced, wind-down calm', () => {
-  const fight = localTurn('My twins are fighting over a pillow, both at the same time please, no turn-taking', st());
-  assert.equal(fight.kind, 'sibling-fight');
-  assert.match(fight.card.play, /at the same time/);
-  assert.doesNotMatch(fight.card.play + fight.reply, /swap jobs|take turns|taking turns|your turn first/i);
-  assert.match(fight.card.play, /won’t let you push/);
-  assert.match(fight.card.play, /You are safe/);
-  const refusal = localTurn('One twin refuses and pushed the other twin', st());
-  assert.match(refusal.card.title, /nobody forced/i);
-  assert.match(refusal.card.play, /does not have to join, swap, or take a turn/);
-  assert.match(refusal.card.play, /at the same time/i);
-  const wind = localTurn('Twins fighting over the blanket, we need to wind down', st());
-  assert.match(wind.card.title, /Calm blanket ending/);
-  assert.match(wind.card.play, /each with their own blanket or their own spot/);
-  assert.doesNotMatch(wind.card.play, /swap jobs|take turns|taking turns/i);
-  assert.notEqual(fight.card.title, refusal.card.title);
-  assert.notEqual(fight.card.title, wind.card.title);
-  // Cycle variation: consecutive fight cards are not byte-identical.
-  const again = localTurn('My twins are fighting over a pillow', st({ prevTitles: [fight.card.title] }));
-  assert.notEqual(again.card.title + again.card.play, fight.card.title + fight.card.play);
+test('round4 pronoun grammar and truncated play repair', () => {
+  assert.equal(neutralizePronouns('Pat her shoulders, she waits, then she starts.'),
+    'Pat their shoulders, they wait, then they start.');
+  assert.equal(neutralizePronouns('On her own feet, she lifts her mouth and has a turn.'),
+    'On their own feet, they lift their mouth and have a turn.');
+  assert.equal(neutralizePronouns('They can run herself, give her a wave.'),
+    'They can run themselves, give them a wave.');
+  assert.equal(completeSentences('Put the spoon in front of your child and'),
+    'Put the spoon in front of your child.');
+  assert.equal(completeSentences('Hold your hand hovering, and Say: "Wait!"'),
+    'Hold your hand hovering. Say: "Wait!"');
+  const served = parseAnswer(JSON.stringify({ reply: 'She loves it. Watch her shoulders as she waits.',
+    card: { title: 'Her pat game', play: 'Pat her shoulders in front of your child and Say: "Pat, pat!"',
+      watch_for: 'Notice her smile when she starts', script: '“Pat, pat!”' } }));
+  assert.doesNotMatch(served.reply + served.card.play, /them shoulders|they waits|child and/);
+  assert.match(served.card.play, /their shoulders/);
+  assert.match(served.card.play, /child\.$/);
 });
 
-test('round4 advanced concrete simultaneous, different own-object, no shared blanket', () => {
-  const adv = localTurn('Twins are bored and advanced, only pillows', st());
-  assert.equal(adv.kind, 'advanced-concrete');
-  assert.match(adv.card.play, /each twin gets their own pillow/);
-  assert.match(adv.card.play, /push it forward together/);
-  assert.doesNotMatch(adv.card.play, /boat|cave|road|door/i);
-  const diff = localTurn('Different game for twins, we only have a blanket', st());
-  assert.equal(diff.kind, 'different-own-object');
-  assert.match(diff.card.play, /own spot/);
-  assert.doesNotMatch(diff.card.play, /blanket parcel|share the blanket|one shared/i);
-  assert.doesNotMatch(diff.card.play, /two-part instruction:\./);
+test('round4 outcome tap preserves dinosaurs and blocks, no false continuity', () => {
+  const out = dedupeAnswer(
+    { reply: 'Same waiting game again, lovely. Try the pillow pat below.',
+      card: { title: 'Pillow pat together', play: 'Pat a pillow together, slow then fast.',
+        watch_for: 'Notice patting.', script: '“Pat, pat, freeze!”' } },
+    ['Dinosaur stomp parade'], 'dinosaurs, blocks',
+    { ageMonths: 30, outcome: 'alone', note: 'Did it alone' });
+  assert.match(out.card.title + out.card.play, /dinosaur/i);
+  assert.match(out.card.title + out.card.play, /block/i);
+  assert.doesNotMatch(out.reply, /waiting game/i);
+  const g = flexibleGame({ start: 0, ageMonths: 30, outcome: 'help',
+    intake: { interest: 'dinosaurs, blocks' } }, 'With help', 0);
+  assert.match(g.title + g.prompt, /dinosaur/i);
+  assert.match(g.title + g.prompt, /block/i);
 });
 
-test('round4 car-seat teaching is voice-only, not tantrum/park script', () => {
-  const q = "What can we play in the car seat while I'm driving, and is it teaching anything? What do I say?";
-  assert.equal(tantrumTransitionSignal(q), false);
-  assert.equal(carSeatSignal(q), true);
-  const t = localTurn(q, st({ constraints: undefined }));
-  assert.equal(t.kind, 'car-seat-voice');
-  assert.match(t.reply, /eyes on the road, hands on the wheel/);
-  assert.match(t.reply, /no turning around, reaching back, or screens/);
-  assert.match(t.reply, /listening, words, counting, and memory/);
-  assert.match(t.card.play, /Beep beep, hello back there/);
-  assert.doesNotMatch(t.reply + t.card.play, /bye-bye park|slides|leaving the park/i);
-  // Real park tantrum still routes to the transition script.
-  const tan = localTurn('huge tantrum every time we have to leave the park, then screams when I put him in the car seat. What exact words should I say?', st());
-  assert.equal(tan.kind, 'tantrum-transition');
-  assert.match(tan.reply, /bye-bye park/);
-});
-
-test('round4 resolved beads quieter, guilt contractions reassurance', () => {
-  const q = "She's safe now and beads put away. Something quieter, no toys";
-  assert.equal(resolvedSafetySignal(q), true);
-  const t = localTurn(q, st({ constraints: undefined }));
-  assert.equal(t.kind, 'resolved-quieter');
-  assert.match(t.reply, /she’s safe/);
-  assert.match(t.card.play, /whisper/i);
-  assert.doesNotMatch(t.card.play, /clap|freeze/i);
-  assert.doesNotMatch(t.reply, /choking hazard|not safe play materials/i);
-  const g = "I feel like I'm failing and she isn't into it";
-  assert.equal(guiltSignal(g), true);
-  const gt = localTurn(g, st({ constraints: undefined }));
-  assert.equal(gt.kind, 'guilt-reassurance');
-  assert.match(gt.reply, /not failing/);
-  assert.match(gt.reply, /she isn’t into it/);
-  const g2 = localTurn("I feel like I'm failing and he isn't into it", st({ constraints: undefined }));
-  assert.match(g2.reply, /he isn’t into it/);
-});
-
-test('round4 whisper-hello dedupe across local turns', () => {
-  const melt = localTurn('She is melting down', st({ constraints: undefined, prevTitles: ['Gentle whisper hello'] }));
-  assert.doesNotMatch(melt.card.title, /whisper hello|quiet hello/i);
-  const dis = localTurn("She isn't into it", st({ constraints: undefined, prevTitles: ['Quiet hello together'] }));
-  assert.doesNotMatch(dis.card.title, /whisper hello/i);
-});
-
-test('round4 meta/grammar cleanup and constraints persist', () => {
-  assert.equal(cleanCardText('Same mission game as last time, add one two-step demand.'),
-    'Play it again together, stretch it once: first clap once together, then freeze.');
-  assert.doesNotMatch(cleanCardText('Two-part instruction:. Whisper one soft sound —.'), /instruction:\.|—\./);
-  assert.match(cleanCardText('Notice they moves and them breathing.'), /they move/);
-  assert.match(cleanCardText('Notice they moves and them breathing.'), /their breathing/);
-  for (const bad of ['they walks', 'they leans', 'they answers', 'they rests', 'they hums'])
-    assert.doesNotMatch(cleanCardText(`Notice ${bad}.`), new RegExp(bad));
-  assert.match(parseConstraints('twins both at the same time, no full sentences'),
-    /both at the same time; no turn-taking; no full-sentence demands/);
-  const g = flexibleGame({ start: 0, ageMonths: 30, outcome: 'alone' }, 'dinosaurs', 0);
-  assert.doesNotMatch(g.prompt, /two-step instruction they say back|add exactly one step/i);
+test('round4 cooking constraints durable, voice-only, meltdown no new game', () => {
+  assert.match(parseConstraints('I am cooking, no bending, nothing near the stove'),
+    /cooking/);
+  assert.match(parseConstraints('I am cooking, no bending'), /no bending/);
+  let constraints = mergeConstraints(undefined, 'I am cooking, no bending');
+  constraints = mergeConstraints(constraints, 'what can we play next?');
+  assert.match(constraints, /cooking/);
+  assert.match(constraints, /no bending/);
+  const g = flexibleGame({ start: 0, ageMonths: 24, constraints,
+    intake: { interest: 'dinosaurs' } }, 'what can we play next?', 0);
+  assert.match(g.prompt, /voice only/i);
+  assert.match(g.prompt, /already in their hands/i);
+  assert.match(g.prompt, /away from the heat/i);
+  assert.doesNotMatch(g.title + g.prompt, /kneel|on the floor|slide|hide|beside the stove/i);
+  const repaired = coherentAnswer(
+    { reply: 'Lovely. Try this together.',
+      card: { title: 'Spoon bowls again',
+        play: 'Set up bowls on the floor, kneel down, slide a spoon across, hide it, then steady it beside the stove.',
+        watch_for: 'Notice sliding.', script: '“Spoon in!”' } },
+    'dinosaurs', { ageMonths: 24, constraints, note: 'next game please' });
+  assert.match(repaired.card.play, /voice only/i);
+  assert.doesNotMatch(repaired.card.title + repaired.card.play,
+    /kneel|on the floor|slide|beside the stove|spoon|bowl/i);
+  const melt = localTurn('She is melting down, no new game please',
+    { start: 0, ageMonths: 24, constraints });
+  assert.equal(melt.card, null);
+  assert.match(melt.reply, /No new game/);
+  assert.match(melt.reply, /You feel mad\. I am here\./);
+  assert.doesNotMatch(melt.reply, /sit close|whisper game/i);
+  // Spoon-bowls concept dedupe under a new title.
   const deduped = dedupeAnswer(
-    { reply: 'Lovely. Try this.', card: { title: 'Stomp game', play: 'Same mission game as last time. Say: "Stomp!"', watch_for: 'Notice they stomps.', script: '“Stomp!”' } },
-    [], 'dinosaurs', {});
-  assert.doesNotMatch(deduped.card.play, /Same mission game as last time/);
-  assert.doesNotMatch(deduped.card.watch_for, /they stomps/);
+    { reply: 'Lovely. Try this together.',
+      card: { title: 'Bowls and spoon play', play: 'Sort spoons into bowls together.',
+        watch_for: 'Notice sorting.', script: '“Spoon in!”' } },
+    ['Spoon and bowls sort'], 'dinosaurs', { ageMonths: 24, note: 'another game please' });
+  assert.doesNotMatch(deduped.card.title + deduped.card.play, /spoon/i);
+});
+
+test('round4 water bin and climbing situation routing', () => {
+  const water = localTurn('Can we do a water bin on the kitchen floor?',
+    { start: 0, ageMonths: 24, intake: { interest: 'dinosaurs' } });
+  const waterAll = water.reply + ' ' + water.card.play;
+  for (const needle of [/shallow/i, /arm's reach/i, /floor/i, /empty/i, /slip/i])
+    assert.match(waterAll, needle);
+  assert.doesNotMatch(waterAll, /marble|choking/i);
+  const climb = localTurn(
+    'She keeps climbing the table and there is a lamp right there, what do I do?',
+    { start: 0, ageMonths: 30 });
+  for (const needle of [/feet-first/i, /within reach/i, /table/i, /lamp/i,
+    /cushions/i, /Feet on the floor/])
+    assert.match(climb.reply, needle);
+  assert.doesNotMatch(climb.reply, /skip it|stomping/i);
 });

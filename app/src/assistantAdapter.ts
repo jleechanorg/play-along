@@ -11,7 +11,7 @@
 // SDK, no Uniwind/Tailwind: the primitives are unstyled and we style
 // them with plain RN styles.
 import type { ChatModelAdapter, ChatModelRunResult, ThreadAssistantMessagePart } from '@assistant-ui/react-native';
-import { localTurn, flexibleGame, localTurnSignal, disengagedSignal, cleanInterest } from './logic.ts';
+import { localTurn, flexibleGame, localTurnSignal, disengagedSignal, cleanInterest, interestItems, cookingSignal, noNewGameSignal, completeSentences, neutralizePronouns } from './logic.ts';
 import { buildAsk, guestHeaders, msgParts, msgText, outcomeOf, parseAnswer, previousCards, updateSession, type Answer, type GameCardData, type Msg, type Session } from './transport.ts';
 import { runStreamingTurn, RetractError } from './streaming.ts';
 
@@ -85,12 +85,9 @@ const MECHANIC_GROUPS: Record<string, string[]> = { pond: ['pond','splash','ripp
   car: ['car', 'truck', 'train', 'vroom'],
   bubbles: ['bubble', 'bubbles'],
   nest: ['nest'],
-  stomp: ['stomp', 'stomping', 'freeze'],
-  whisper: ['whisper hello', 'quiet hello', 'whispered hello'],
-  boat: ['boat', 'sail', 'sailing'],
 };
 const mechanicWords = (t: string) => new Set(normTitle(t).filter(w =>
-  ['soup','pot','stir','nest','hide','hiding','sort','count','story','song','peekaboo','copy','choose','mission','dialogue','blocks','bang','stack','stomp','boat','whisper'].includes(w)));
+  ['soup','pot','stir','nest','hide','hiding','sort','count','story','song','peekaboo','copy','choose','mission','dialogue','blocks','bang','stack'].includes(w)));
 export function sameMechanic(a: string, b: string): boolean {
   const A = mechanicWords(a);
   return [...mechanicWords(b)].some(w => A.has(w));
@@ -102,35 +99,29 @@ function mechanicGroups(text: string): Set<string> {
     if (words.some(w => low.includes(w))) out.add(group);
   return out;
 }
+export function cardConcepts(text: string): Set<string> {
+  const low = String(text || '').toLowerCase();
+  const out = new Set<string>();
+  if (/\bspoons?\b/.test(low) && /\bbowls?\b/.test(low)) out.add('spoon-bowls');
+  if (/\bsoup\b/.test(low)) out.add('soup');
+  if (/\bpillow\b/.test(low) && /\bpat/.test(low)) out.add('pillow-pat');
+  if (/\bcushion\b/.test(low) && /\broll/.test(low)) out.add('cushion-roll');
+  if (/\bwhisper\b/.test(low) && /\b(?:echo|copy|sound)\b/.test(low)) out.add('whisper-echo');
+  if (/\bhide\b|\bhiding\b|\bpeekaboo\b/.test(low)) out.add('hide');
+  if (/\bstack/.test(low)) out.add('stack');
+  if (/\bwater\b/.test(low) && /\bpour/.test(low)) out.add('water-pour');
+  return out;
+}
 const MENU_DEMAND = /add (?:one more|a) demand:[^.]*\bor\b[^.]*\./i;
 function cleanMenuDemand(play: string): string {
   return play.replace(MENU_DEMAND,
-    'Then stretch it once, concretely: first clap once together, then freeze — and let them pick the next move.');
-}
-/** Parent-ready copy cleanup for model cards: no meta instructions
- * ("Same mission game as last time", "add one two-step demand",
- * "two-part instruction:."), no they+singular-verb grammar errors, no
- * broken fragments ("Whisper one soft sound —."). */
-export function cleanCardText(text: string): string {
-  let out = String(text || '');
-  out = out.replace(/\bSame (?:mission |\w+ )?game as last time(?: \([^)]*\))?[,]?/gi, 'Play it again together,')
-    .replace(/\badd (?:one |exactly one )?(?:two-step|two step) demand\b[^.]*\./gi, 'stretch it once: first clap once together, then freeze.')
-    .replace(/\badd exactly one step: a two-step instruction they say back[^.]*\./gi, 'Stretch it once: first clap once together, then freeze — and let them pick the next move.')
-    .replace(/\btwo-(?:part|step) instruction:\s*\.?/gi, 'First clap once together, then freeze.')
-    .replace(/\bKeep the same mechanic[^.]*\./gi, 'Play it again together, a little slower.')
-    .replace(/\bthey (moves|walks|leans|answers|rests|hums|reaches|looks|watches|tries|loves|wants|says|goes|claps|taps|stomps|freezes|whispers|points|chooses|counts|pushes|pats|waves|settles|breathes|relaxes|joins|copies|starts|stops)\b/gi,
-      (_m, v: string) => 'they ' + v.replace(/ies$/i, 'y').replace(/(s|x|z|ch|sh)es$/i, '$1').replace(/s$/i, ''))
-    .replace(/\bthem (breathing|settling|relaxing|leaning)\b/gi, 'their $1')
-    .replace(/\s*[—–-]\s*\./g, '.')
-    .replace(/:\s*\./g, '.')
-    .replace(/\s{2,}/g, ' ')
-    .replace(/\s+([.!?])/g, '$1');
-  return out.trim();
+    'Then add exactly one step: a two-step instruction they say back — first one thing, then the next.');
 }
 
 export interface DedupeOpts {
   silent?: boolean; ageMonths?: number; constraints?: string;
   outcome?: 'alone' | 'help' | 'notyet'; note?: string;
+  prevTitles?: readonly string[];
   /** Local on-device answer: its reply text is authoritative and is
    * never overwritten by a card swap (round-3 dedupe P0). */
   local?: boolean;
@@ -157,7 +148,9 @@ function replacementCard(prevTitles: readonly string[], clashTitle: string,
   const hay = `${opts?.constraints ?? ''} ${opts?.note ?? ''}`.toLowerCase();
   const quiet = /\b(?:quieter|quiet|calm|hushed|whisper|baby (?:is )?sleeping|napping)\b/.test(hay);
   const noMaterials = /\b(?:no materials|no toys?|waiting room|hands and voices)\b/.test(hay);
-  const clash = (title: string) => prevTitles.some(t => similarTitle(t, title) || sameMechanic(t, title));
+  const prevConcepts = new Set(prevTitles.flatMap(x => [...cardConcepts(x)]));
+  const clash = (title: string) => prevTitles.some(t => similarTitle(t, title) || sameMechanic(t, title))
+    || [...cardConcepts(title)].some(c => prevConcepts.has(c));
   for (let cycle = 0; cycle <= 11; cycle++) {
     const g = flexibleGame(
       { start: 0, intake: { interest }, ageMonths: opts?.ageMonths, constraints: opts?.constraints, outcome: opts?.outcome },
@@ -165,7 +158,7 @@ function replacementCard(prevTitles: readonly string[], clashTitle: string,
     if (clash(g.title) || similarTitle(g.title, clashTitle) || sameMechanic(g.title, clashTitle)) continue;
     const cardText = `${g.title} ${g.prompt} ${g.script}`.toLowerCase();
     if (quiet && !/whisper|quiet|soft|hushed|shhh/.test(cardText)) continue;
-    if (quiet && /\b(?:bang|banging|drum|stomp|shout|loud|clap|clapping|freeze|two-step .* mission)\b/.test(cardText)) continue;
+    if (quiet && /\b(?:bang|banging|drum|stomp|shout|loud|two-step .* mission)\b/.test(cardText)) continue;
     if (noMaterials && /\b(?:pot|bowl|spoon|cup|blocks?|cloth|basket|toy dinosaur)\b/.test(cardText)) continue;
     if (MENU_DEMAND.test(g.prompt)) continue;
     return { title: g.title, play: g.prompt, watch_for: g.watch, script: g.script };
@@ -183,22 +176,25 @@ export function dedupeAnswer(answer: Answer, prevTitles: readonly string[], inte
   // little easier (Sock Peekaboo -> Sock Peekaboo Drop): never swap it
   // for a mismatched card. Safety/disengaged/local turns are never
   // deduped and never get a "switch it up" prefix.
-  if (opts?.local) return { reply: cleanReply(cleanCardText(answer.reply)), card: { ...answer.card, title: cleanCardText(answer.card.title), play: cleanCardText(answer.card.play), watch_for: cleanCardText(answer.card.watch_for), script: cleanCardText(answer.card.script) } };
+  if (opts?.local) return { reply: cleanReply(answer.reply), card: answer.card };
   if (opts?.outcome === 'help') return answer;
   if (opts?.note && (localTurnSignal(opts.note) || disengagedSignal(opts.note))) return answer;
   if (keepsMechanic(opts)) {
-    const coherent = coherentAnswer(answer, interest, opts);
+    const coherent = coherentAnswer(answer, interest, { ...opts, prevTitles });
     return { reply: cleanReply(coherent.reply), card: coherent.card };
   }
   const card = answer.card;
+  const prevConcepts = new Set(prevTitles.flatMap(x => [...cardConcepts(x)]));
+  const cardConceptClash = [...cardConcepts(`${card.title} ${card.play}`)]
+    .some(c => prevConcepts.has(c));
   const clash = (title: string) => prevTitles.some(t => similarTitle(t, title) || sameMechanic(t, title));
-  if (!clash(card.title)) {
-    const coherent = coherentAnswer(answer, interest, opts);
+  if (!clash(card.title) && !cardConceptClash) {
+    const coherent = coherentAnswer(answer, interest, { ...opts, prevTitles });
     return { reply: cleanReply(coherent.reply), card: coherent.card };
   }
   const replacement = replacementCard(prevTitles, card.title, interest, opts);
   if (!replacement) {
-    const coherent = coherentAnswer(answer, interest, opts);
+    const coherent = coherentAnswer(answer, interest, { ...opts, prevTitles });
     return { reply: cleanReply(coherent.reply), card: coherent.card };
   }
   const quiet = /\b(?:quieter|quiet|calm|hushed|whisper|baby (?:is )?sleeping|napping)\b/i
@@ -211,12 +207,86 @@ export function dedupeAnswer(answer: Answer, prevTitles: readonly string[], inte
   };
 }
 
+/** Drop invented continuity ("same waiting game again") when the
+ * named game is grounded in neither the interest nor previous cards. */
+export function stripFalseContinuity(reply: string, interest?: string,
+  opts?: DedupeOpts): string {
+  const grounded = `${interest ?? ''} ${(opts?.prevTitles ?? []).join(' ')}`
+    .toLowerCase();
+  const kept = String(reply || '').split(/(?<=[.!?])\s+/).filter(sentence => {
+    const m = sentence.toLowerCase()
+      .match(/\bsame\s+([a-z][a-z ]{1,30}?)\s+game\b/);
+    if (!m) return true;
+    const words = m[1].split(/\s+/)
+      .filter(w => !['little', 'quiet', 'fun'].includes(w));
+    return words.some(w => grounded.includes(w.replace(/s$/, '')));
+  });
+  return kept.length ? kept.join(' ') : 'Lovely — here is the next step together.';
+}
+
 /** Final coherence gate for model answers: the reply's next-step
  * sentence must describe the card's mechanic, a quieter ask must get a
  * quiet card, and a menu-of-demands card is cleaned to one demand. */
 export function coherentAnswer(answer: Answer, interest?: string, opts?: DedupeOpts): Answer {
-  if (!answer.card) return answer;
-  let card = { ...answer.card, title: cleanCardText(answer.card.title), play: cleanCardText(cleanMenuDemand(answer.card.play)), watch_for: cleanCardText(answer.card.watch_for), script: cleanCardText(answer.card.script) };
+  const hay0 = `${opts?.constraints ?? ''} ${opts?.note ?? ''}`;
+  // No new game: no card, no game offer, exact calm words only.
+  if (noNewGameSignal(hay0) && !/\b(?:new game|another game|different game|what can we play)\b/i.test(opts?.note ?? '')) {
+    return { reply: 'No new game. Stay where you are and use your voice only: “You feel mad. I am here.” Repeat those same calm words and wait out the wave.',
+      card: null };
+  }
+  if (!answer.card) return { reply: stripFalseContinuity(answer.reply, interest, opts), card: null };
+  let card = { ...answer.card,
+    title: neutralizePronouns(answer.card.title),
+    play: completeSentences(neutralizePronouns(cleanMenuDemand(answer.card.play))),
+    watch_for: completeSentences(neutralizePronouns(answer.card.watch_for)),
+    script: neutralizePronouns(answer.card.script) };
+  const reply0 = completeSentences(neutralizePronouns(
+    stripFalseContinuity(answer.reply, interest, opts)));
+  // Outcome tap: every interest item survives; a pillow swap for
+  // dinosaurs+blocks is replaced with an interest-led continuity card.
+  if (opts?.outcome && interest) {
+    const items = interestItems(interest)
+      .filter(x => !/^(?:a favorite toy|hands and voices)$/.test(x));
+    const cardLow = `${card.title} ${card.play}`.toLowerCase();
+    const present = (x: string) => {
+      const stem = x.replace(/s$/, '');
+      return cardLow.includes(stem)
+        || (stem.length > 5 && cardLow.includes(stem.slice(0, 4)));
+    };
+    const missing = items.filter(x => !present(x));
+    if (items.length && missing.length === items.length) {
+      const g = flexibleGame(
+        { start: 0, intake: { interest }, ageMonths: opts.ageMonths,
+          constraints: opts.constraints, outcome: opts.outcome },
+        opts.note ?? '', (opts.prevTitles?.length ?? 0) + 1);
+      return { reply: cleanReply(`Same ${items.join(' and ')} play, one small next step: ${g.title} is below.`),
+        card: { title: g.title, play: completeSentences(g.prompt),
+          watch_for: g.watch, script: g.script } };
+    } else if (missing.length) {
+      card = { ...card, play: completeSentences(card.play)
+        + ' Keep ' + missing.join(' and ') + ' in it too.' };
+    }
+  }
+  // Cooking / no bending: voice-only or already-in-hand, away from
+  // the heat; floor setup, kneeling, sliding, hiding, fetching, or
+  // beside-the-stove cards are replaced, never shown.
+  if (cookingSignal(hay0)) {
+    const cardLow = `${card.title} ${card.play}`.toLowerCase()
+      .replace(/no kneeling|no bending|nothing to set up|away from the (?:stove|heat)/g, '');
+    const violates = /\b(?:kneel\w*|bend\w*|get down|sit close|on the floor|floor setup|slide|hide|hiding|crawl\w*|fetch|beside the stove|near the stove)\b/.test(cardLow);
+    const voiceOnly = /voice only/.test(cardLow)
+      && /already in (?:their|your) hands/.test(cardLow)
+      && /away from the (?:heat|stove)/.test(`${card.title} ${card.play}`.toLowerCase());
+    if (violates || !voiceOnly) {
+      const g = flexibleGame(
+        { start: 0, intake: { interest }, ageMonths: opts?.ageMonths,
+          constraints: opts?.constraints, outcome: opts?.outcome },
+        opts?.note ?? 'cooking', (opts?.prevTitles?.length ?? 0) + 1);
+      return { reply: cleanReply(`Voice only while you cook, away from the heat: ${g.title} is below.`),
+        card: { title: g.title, play: completeSentences(g.prompt),
+          watch_for: g.watch, script: g.script } };
+    }
+  }
   const hay = `${opts?.constraints ?? ''} ${opts?.note ?? ''}`.toLowerCase();
   const quiet = /\b(?:quieter|quiet|calm|hushed|whisper|baby (?:is )?sleeping|napping)\b/.test(hay);
   const cardText = `${card.title} ${card.play} ${card.script}`.toLowerCase();
@@ -225,41 +295,23 @@ export function coherentAnswer(answer: Answer, interest?: string, opts?: DedupeO
       // Quieter outcome turn: same mechanic, whispered — soften the
       // card in place rather than swapping the game family.
       const soft = (t: string) => t.replace(/\b(bang|banging)\b/gi, 'tap softly')
-        .replace(/\bStomp\b/g, 'Step softly').replace(/\b(stomp|stomping)\b/gi, 'step softly')
+        .replace(/\b(stomp|stomping)\b/gi, 'step softly')
         .replace(/\b(shout|shouting|yell|yelling)\b/gi, 'whisper')
         .replace(/\bloud\b/gi, 'soft').replace(/\broar\b/gi, 'whisper-roar');
       card = { ...card, title: soft(card.title),
         play: 'Whisper softly together. ' + soft(card.play),
-        watch_for: soft(card.watch_for),
-        script: /shhh|whisper/i.test(card.script) ? soft(card.script)
-          : soft(card.script).replace(/^“/, '“Shhh… ') };
-      return { reply: cleanReply(answer.reply.includes(card.title)
-        ? answer.reply
-        : `Keeping it quiet: ${card.title} is below — ${firstSentence(card.play)}.`), card };
+        script: /shhh|whisper/i.test(card.script) ? card.script
+          : card.script.replace(/^“/, '“Shhh… ') };
+      return { reply: cleanReply(reply0), card };
     }
     const replacement = replacementCard([], card.title, interest, opts);
     if (replacement) return {
       reply: cleanReply(`Keeping it quiet: ${replacement.title} is below — ${firstSentence(replacement.play)}.`),
       card: replacement,
     };
-    // No quiet candidate: soften the card in place, never ship loud.
-    const soft = (t: string) => t.replace(/\b(bang|banging)\b/gi, 'tap softly')
-      .replace(/\bStomp\b/g, 'Step softly').replace(/\b(stomp|stomping)\b/gi, 'step softly')
-      .replace(/\b(shout|shouting|yell|yelling|roar|roaring)\b/gi, 'whisper')
-      .replace(/\b(clap|clapping)\b/gi, 'pat knees softly')
-      .replace(/\bfreeze\b/gi, 'rest hands softly')
-      .replace(/\bloud\b/gi, 'soft');
-    card = { ...card, title: soft(card.title),
-      play: 'Whisper softly together. ' + soft(card.play),
-      watch_for: soft(card.watch_for),
-      script: /shhh|whisper/i.test(card.script) ? soft(card.script)
-        : soft(card.script).replace(/^“/, '“Shhh… ') };
-    return { reply: cleanReply(answer.reply.includes(card.title)
-      ? answer.reply
-      : `Keeping it quiet: ${card.title} is below — ${firstSentence(card.play)}.`), card };
   }
-  const sentences = answer.reply.split(/(?<=[.!?])\s+/).filter(Boolean);
-  const nextStep = sentences.length > 1 ? sentences.slice(1).join(' ') : answer.reply;
+  const sentences = reply0.split(/(?<=[.!?])\s+/).filter(Boolean);
+  const nextStep = sentences.length > 1 ? sentences.slice(1).join(' ') : reply0;
   const replyMechanics = mechanicGroups(nextStep);
   const cardMechanics = mechanicGroups(`${card.title} ${card.play}`);
   if (replyMechanics.size && ![...replyMechanics].some(g => cardMechanics.has(g))) {
@@ -269,15 +321,14 @@ export function coherentAnswer(answer: Answer, interest?: string, opts?: DedupeO
       card,
     };
   }
-  return { reply: answer.reply, card };
+  return { reply: reply0, card };
 }
 export function localFallbackAnswer(session: Session, text: string, busy = false,
   prevCountOrOpts: number | { prevTitles?: readonly string[] } = 0): Answer {
   // A context turn (fight/story/restaurant/safety) keeps its local answer
   // even on the busy/502 path.
   const local = text ? localTurn(text, { start: 0, intake: { interest: session.interest },
-    ageMonths: session.ageMonths, constraints: session.constraints,
-    prevTitles: typeof prevCountOrOpts === 'object' ? prevCountOrOpts.prevTitles : undefined }) : null;
+    ageMonths: session.ageMonths, constraints: session.constraints }) : null;
   if (local) return { reply: local.reply, card: local.card };
   const prevCount = typeof prevCountOrOpts === 'number' ? prevCountOrOpts : (prevCountOrOpts.prevTitles?.length ?? 0);
   const g = flexibleGame(
@@ -329,7 +380,6 @@ export function createAssistantChatModel(opts: {
         start: 0, intake: { interest: session.interest },
         ageMonths: session.ageMonths, ageKnown: session.ageKnown,
         constraints: session.constraints, outcome: outcomeOf(text),
-        prevTitles: previousCardTitles(msgs),
       }) : null;
       if (local) {
         isLocalAnswer = true;
