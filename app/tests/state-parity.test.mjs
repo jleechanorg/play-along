@@ -1,5 +1,5 @@
 import test from 'node:test'; import assert from 'node:assert';
-import { loadGuestId, validGuestId, loadSession, saveSession, sanitizeSession, boundConversation, enterChildMode, childTap, exitChildMode, sessionProgress, createResilientStore, parseShareLink, sharePlayLink, shareMessage, shareBaseUrl, LIVE_BASE_URL, resetAll, resetTap, CONVERSATION_KEY, GUEST_KEY, SESSION_KEY, DEFAULT_SESSION } from '../src/state.ts';
+import { loadGuestId, validGuestId, loadSession, saveSession, sanitizeSession, boundConversation, enterChildMode, childTap, exitChildMode, sessionProgress, createResilientStore, parseShareLink, sharePlayLink, shareMessage, shareBaseUrl, LIVE_BASE_URL, resetAll, resetTap, thinkingLabel, CONVERSATION_KEY, GUEST_KEY, SESSION_KEY, DEFAULT_SESSION } from '../src/state.ts';
 import { updateSession } from '../src/transport.ts';
 import { createAssistantChatModel } from '../src/assistantAdapter.ts';
 const mem=()=>{const m=new Map();return{getItem:k=>m.get(k)??null,setItem:(k,v)=>m.set(k,v),removeItem:k=>m.delete(k)}};
@@ -74,4 +74,11 @@ test('start over: two-tap guard, clears session+conversation, keeps guest id',()
   assert.equal(s.getItem(CONVERSATION_KEY),null);
   assert.equal(s.getItem(GUEST_KEY),'guest-1234567890abcd'); // quota identity kept
   assert.equal(loadSession(s).ageMonths,DEFAULT_SESSION.ageMonths); assert.equal(loadSession(s).interest,DEFAULT_SESSION.interest);
+});
+
+test('thinking label stages reassure during reply wait', () => {
+  assert.equal(thinkingLabel(0), 'Thinking…');
+  assert.match(thinkingLabel(1500), /picking one game/);
+  assert.match(thinkingLabel(4000), /almost there/);
+  assert.match(thinkingLabel(9000), /keep playing/);
 });
