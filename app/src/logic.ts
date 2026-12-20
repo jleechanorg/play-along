@@ -55,7 +55,8 @@ export function parseAgeMonths(raw: string): number | null {
 export function parseConstraints(note: string): string {
   const low = String(note || '').toLowerCase();
   const out: string[] = [];
-  if (/\b(?:quieter|quiet|calm|calmer|hushed|wind down|overstimulated|sleepy|tired|baby (?:is )?sleeping|baby (?:is )?napping|sibling (?:is )?(?:sleeping|napping)|whisper)\b/.test(low)) out.push('quieter');
+  if (!/\b(?:roar\w*|loud\w*|crash\w*|big energy|ate the)\b/.test(low)
+    && /\b(?:quieter|quiet|calm|calmer|hushed|wind down|overstimulated|sleepy|tired|baby (?:is )?sleeping|baby (?:is )?napping|sibling (?:is )?(?:sleeping|napping)|whisper)\b/.test(low)) out.push('quieter');
   if (/\b(?:no materials|no toys?|nothing to play with|without (?:a |any )?(?:toys?|materials)|no props?|waiting room|just our hands and voices|hands and voices only)\b/.test(low)) out.push('no materials');
   if (/\bno blocks?\b/.test(low)) out.push('no blocks');
   if (/\bno mess\b/.test(low)) out.push('no mess');
@@ -75,7 +76,7 @@ export function parseConstraints(note: string): string {
 export function mergeConstraints(prev: string | undefined, note: string): string | undefined {
   const low = String(note || '').toLowerCase();
   const set = new Set((prev || '').split(';').map(s => s.trim()).filter(Boolean));
-  if (/\b(?:louder|big energy|wired|hyper|bouncy)\b/.test(low)) set.delete('quieter');
+  if (/\b(?:louder|loud|roar\w*|crash\w*|big energy|wired|hyper|bouncy|ate the|stomping)\b/.test(low)) set.delete('quieter');
   if (/\b(?:we have|only have|using)\b[^.]*\b(?:blocks?|cups?|socks?|pillows?|balls?|books?|spoon|bowl|blanket|cardboard)\b/.test(low)
     && !/\bno materials\b/.test(low)) { set.delete('no materials'); set.delete('no blocks'); }
   for (const c of parseConstraints(note).split(';').map(s => s.trim()).filter(Boolean)) {
@@ -271,15 +272,32 @@ function contextGame(state: LogicState, note: string, flex: Flex, interest: stri
  const mins=flex.minutes?flex.minutes+'-minute ':'';
  const mk=(track:number,title:string,prompt:string,script:string,watch:string,why:string):FlexibleGame=>
   ({track,title,prompt,script,watch,why,r:Math.max(0,Math.min(5,state.start)),variant:Math.abs(cycle)%2,cycle,flex:{...flex,interest}});
- if(siblingFightSignal(note)){
+ const twinsCtx=/\btwins\b/.test(hay);
+ const oneBlanketCtx=twinsCtx&&/\b(?:one|only one|single|just one) blanket\b/.test(hay);
+ const objectPushCtx=/\bpush\w* (?:it|the (?:pillow|blanket|toy)) away\b/.test(hay)
+   && !/\b(?:push\w* (?:her|him|them|each other)|hitting|fighting over)\b/.test(hay);
+ if(siblingFightSignal(note)||oneBlanketCtx||objectPushCtx){
   const shy=/\bshy\b/.test(hay), wild=/\bwild\b/.test(hay), twins=/\btwins\b/.test(hay);
   const who=twins?'both twins':'both children';
   const mess=/no mess/.test(hay)?' No mess: hands and voices only, nothing to clean up.':'';
   const windDown=/\b(?:wind down|winding down|calm down|bedtime|before bed|blanket)\b/.test(hay)&&/\b(?:wind|calm|bedtime|sleep|tired)\b/.test(hay);
   const refusal=/\b(?:refus\w*|doesn'?t want|does not want|won'?t join|will not join|said no|push\w* (?:it|the \w+) away)\b/.test(hay);
+  const objectPush=/\bpush\w* (?:it|the (?:pillow|blanket|toy)) away\b/.test(hay)
+    && !/\b(?:push\w* (?:her|him|them|each other)|hitting|fighting over)\b/.test(hay);
+  const oneBlanket=/\btwins\b/.test(hay)&&/\b(?:one|only one|single|just one) blanket\b/.test(hay);
   const ownPillow=/\bpillows?\b/.test(hay);
+  if(oneBlanket)return mk(2,mins+'One blanket, both edges — sway together',
+   'Spread the one blanket across both laps. Each twin holds their own edge with both hands, feet tucked under the blanket. Sway side to side together'+(windDown?', slower and softer each time':', then lift both edges and let the blanket float down over their legs')+'. Nobody needs a second blanket and nobody has to pull it away from the other.'+mess+demand,
+   '“Your edge, your edge — sway together under our blanket.”',
+   'Each twin holding their own edge, swaying at the same time, settling under the one blanket.',
+   'One shared blanket as the game: both edges, under and sway.');
+  if(objectPush)return mk(2,mins+'One rests, one plays beside',
+   'Pushing the object away is a clear no, not pushing a person — no safety script needed. Leave it where it landed; the twin who said no can rest or watch, and the willing twin pats knees in a pattern beside them — pat, pat, clap — counting the pats together. Both in their own spots at the same time.'+mess+demand,
+   '“You said no. You can rest. Pat, pat, clap with me.”',
+   'The refusing twin relaxing or watching without being coaxed, while the willing twin pats and counts beside them.',
+   'Refusal respected, willing twin gets a real game.');
   if(windDown)return mk(2,mins+'Calm blanket ending for '+who,
-   'Safety first, then wind down together: step in close, gently block any pushing, and settle '+who+' side by side, each with their own blanket or their own spot — nothing shared to pull. Say: “I won’t let you push. Hands down.” Then Say: “You are safe, I will help you.” Both pat their own knees slowly at the same time, slower and softer, until hands rest. Nobody has to take a turn or swap anything.'+mess+demand,
+   'Safety first, then wind down together: step in close, gently block any pushing, and settle '+who+' side by side, each in their own spot'+(/\bblankets\b/.test(hay)?' with their own blanket':/\bblanket\b/.test(hay)?', the one blanket across both laps with each twin holding their own edge':'')+' — nothing shared to pull. Say: “I won’t let you push. Hands down.” Then Say: “You are safe, I will help you.” Both pat their own knees slowly at the same time, slower and softer, until hands rest. Nobody has to take a turn or swap anything.'+mess+demand,
    '“I won’t let you push. Hands down. You are safe, I will help you. Pat, pat, slow… rest.”',
    'Both settling side by side, patting slowing down, or resting hands as the fight winds down.',
    'A calm simultaneous ending: each child their own blanket or spot, no turn-taking.');
@@ -314,7 +332,7 @@ function contextGame(state: LogicState, note: string, flex: Flex, interest: stri
    ? 'Once there was a little '+one+' who walked very slowly, step… step… step. It found a soft, quiet place to sit. “Hello,” it whispered to a friend. They listened to the quiet together.'+end
    : 'Once there was a little '+one+' who tiptoed through the quiet evening, tip… tap… tip. It heard a tiny sound and stopped to listen. A friend whispered, “Hello.” They sat together, slow and calm.'+end;
   return mk(3,'Quiet '+one+' story',
-   'Tell it slowly and softly, pausing between lines so they can listen, point, or whisper a word back. Story lines: '+lines+demand,
+   'Tell it in three parts — beginning, middle, end — slowly and softly, pausing between lines so they can listen, point, or whisper a word back. Story lines: '+lines+demand,
    '“Once there was a little '+one+'… tip, tap, tip. Shhh, listen…”',
    'Listening, settling, pointing, or whispering a sound or word back.',
    'A calm, short story with actual lines to say — nothing to fetch or set up.');
@@ -350,16 +368,18 @@ function contextGame(state: LogicState, note: string, flex: Flex, interest: stri
  if(/\b(?:advanced|bored|too easy|make it harder|harder for|different game|another game|new game|something different)\b/.test(hay)){
   const twins=/\btwins\b/.test(hay);
   const pillows=/\bpillows?\b/.test(hay), blanket=/\bblanket\b/.test(hay), socks=/\bsocks?\b/.test(hay);
+  const countTo=/\b(?:count\w* to (?:20|twenty)|to twenty)\b/.test(hay)?20:/\b(?:advanced|full sentences?)\b/.test(hay)?10:5;
+  const fullLine=/\bfull sentences?\b/.test(hay)?' Say it in a full sentence together: “I can count all the way to '+countTo+'.”':'';
   if(twins){
    const obj=pillows?'their own pillow':socks?'their own rolled sock':null;
    if(obj)return mk(2,mins+'Both push, both count — own '+(pillows?'pillows':'socks'),
-    'A concrete step up, both at the same time: each twin gets '+obj+' on the floor in their own lane. First push it forward together, then count the pushes out loud together — one, two, three — then freeze with hands resting. Each child keeps their own '+(pillows?'pillow':'sock')+' the whole game; nothing shared, no turns, no swapping.'+demand,
-    '“Your own '+(pillows?'pillow':'sock')+' — push together: one, two, three… freeze!”',
+    'A concrete step up, both at the same time: each twin gets '+obj+' on the floor in their own lane. First push it forward together, then count the pushes out loud together all the way to '+countTo+', then freeze with hands resting.'+fullLine+' Each child keeps their own '+(pillows?'pillow':'sock')+' the whole game; nothing shared, no turns, no swapping.'+demand,
+    '“Your own '+(pillows?'pillow':'sock')+' — push together and count with me to '+countTo+'… freeze!”',
     'Both pushing their own '+(pillows?'pillow':'sock')+' at the same time, counting together, freezing together.',
     'Advanced and physical: simultaneous pushing and counting, each child their own object.');
    return mk(2,mins+'Both march and freeze — own spots',
-    'A concrete step up with bodies only: each twin stands in their own spot'+(blanket?' (the blanket rests folded away, so nobody has to share it)':'')+'. First march in place together counting to five, then freeze and pat knees twice — both at the same time, each in their own spot. No shared object, no turns, no swapping.'+demand,
-    '“Your spot, your feet — march together: one, two, three, four, five… freeze! Pat, pat.”',
+    'A concrete step up with bodies only: each twin stands in their own spot'+(blanket?' (the blanket rests folded away, so nobody has to share it)':'')+'. First march in place together counting to '+countTo+', then freeze and pat knees twice — both at the same time, each in their own spot.'+fullLine+' No shared object, no turns, no swapping.'+demand,
+    '“Your spot, your feet — march together and count with me to '+countTo+'… freeze! Pat, pat.”',
     'Both marching and freezing at the same time in their own spots, counting along.',
     'Advanced and physical: simultaneous marching, counting, and freezing, grounded in their own bodies.');
   }
@@ -718,6 +738,11 @@ export function localTurn(message: string, state?: LogicState): LocalTurn | null
       : { title: 'Quiet whisper hello', play: 'No toys needed. Sit close and whisper hello slowly, then copy any soft sound or look they offer back, softer. Say: “Shhh… hello… I see you.”', watch_for: 'Notice a look back, a soft sound, or settling near you.', script: '“Shhh… hello… I see you.”' };
     return { kind: 'resolved-quieter', reply: 'I’m glad ' + (statedPronoun(m)==='he' ? 'he’s' : statedPronoun(m)==='she' ? 'she’s' : 'they’re') + ' safe and those are put away — well done getting them out of reach. Quieter it is, no toys: here is a whispered game below.', card };
   }
+  // Calm settled lap: protect the moment, stay close, no hello restart.
+  if (/\blap\b/i.test(m) && /\b(?:calm|settled|settling|exhausted|tired|cuddled|snuggled|finally calm)\b/i.test(m)) {
+    return { kind: 'calm-lap', reply: 'That settled lap moment is the win' + (/exhausted|tired/i.test(m) ? ' after an exhausting stretch' : '') + ' — protect it and stay close, with no new game and no hello restart. Just breathe slowly together and let them rest against you for as long as they stay.',
+      card: { title: 'Stay-close lap rest', play: 'Stay seated with them settled in your lap. Rest one warm hand on their back, breathe out slowly, and sway a tiny bit side to side. Say: “You are safe right here. We can just rest.” Stop talking if they go quiet; resting together is the whole game.', watch_for: 'Notice their body staying heavy and relaxed in your lap, slower breathing, or a hand resting on you.', script: '“You are safe right here. We can just rest.”' } };
+  }
   // Parent guilt/self-blame (incl. contractions) always gets
   // reassurance first, even when the child isn't into it.
   if (guiltSignal(m)) {
@@ -733,7 +758,13 @@ export function localTurn(message: string, state?: LogicState): LocalTurn | null
     const teaching = /\b(?:teach\w*|learning|skill)\b/i.test(m);
     return { kind: 'car-seat-voice',
       reply: 'Yes — voice-only talk while you drive is fine and safe: eyes on the road, hands on the wheel, no turning around, reaching back, or screens.' + (teaching ? ' It practices listening, words, counting, and memory — real teaching, in exact words below.' : ' Singing, counting, and call-and-response all work by voice alone.') + ' Anything that needs looking or handling waits until you are parked, or a passenger leads it.',
-      card: { title: 'Voice-only car-seat call and response', play: 'Driver keeps eyes on the road and hands on the wheel the whole time — voice only, no turning around or reaching back. Sing or say one short line, pause, and answer whatever sound or word comes back. Say: “Beep beep, hello back there! Can you beep with me? … I hear you!” Then count together: “One, two, three — wheee!”', watch_for: 'Notice a sound or word back, counting along, or laughing at the beep.', script: '“Beep beep, hello back there! Can you beep with me? … I hear you!”' } };
+      card: (() => { const interest = cleanInterest(state?.intake?.interest) || (/dino/i.test(m) ? 'dinosaurs' : null);
+        const noun = interest ? interestItems(interest)[0].replace(/s$/, '') : null;
+        const sound = noun && /dino/.test(noun) ? 'roar' : noun && /train/.test(noun) ? 'choo choo' : noun && /car|truck/.test(noun) ? 'vroom' : noun && /cat/.test(noun) ? 'meow' : null;
+        const age = state?.ageMonths ?? 24; const target = age >= 33 ? 10 : age >= 27 ? 8 : 5;
+        return noun && sound
+          ? { title: 'Voice-only car-seat ' + noun + ' counting', play: 'Driver keeps eyes on the road and hands on the wheel — voice only, no turning around or reaching back. Count ' + noun + ' stomps together to ' + target + ', ' + sound + ' together on each number, then let them choose the next number. Say: “Count the ' + noun + ' stomps with me to ' + target + ': one, two, three, ' + sound + '! What number next?”', watch_for: 'Notice counting along, sounding along, or choosing the next number.', script: '“Count the ' + noun + ' stomps with me to ' + target + ': one, two, three, ' + sound + '!”' }
+          : { title: 'Voice-only car-seat call and response', play: 'Driver keeps eyes on the road and hands on the wheel the whole time — voice only, no turning around or reaching back. Sing or say one short line, pause, and answer whatever sound or word comes back. Say: “Beep beep, hello back there! Can you beep with me? … I hear you!” Then count together: “One, two, three — wheee!”', watch_for: 'Notice a sound or word back, counting along, or laughing at the beep.', script: '“Beep beep, hello back there! Can you beep with me? … I hear you!”' }; })() };
   }
   if (emergencySignal(m) && !mouthDanger)
     return { kind: 'emergency', card: null, reply: 'This sounds urgent — stop play and get help now: call your local emergency number or Poison Control (US: 1-800-222-1222), and follow their instructions. Do not wait on a play coach.' };
