@@ -1,7 +1,7 @@
 // Pure adapter: chat messages + PlayAlong session -> Rust Ask; Answer JSON
 // validation. UI-runtime specific streaming lives in assistantAdapter.ts;
 // the Rust backend returns one JSON document (reply + game card), not SSE.
-import { parseAgeMonths, interestItems, localTurnSignal, mergeConstraints, cleanInterestCandidate } from './logic.ts';
+import { parseAgeMonths, interestUpdate, localTurnSignal, sensitiveReplySignal, developmentalConcern, medicalSignal, injectionSignal, privacySignal, mergeConstraints, cleanInterestCandidate } from './logic.ts';
 
 export type Track = 'memory' | 'communication' | 'problem_solving' | 'social_pretend';
 export interface Session { ageMonths: number; track: Track; rung: number; interest?: string; note?: string; ageKnown?: boolean; constraints?: string }
@@ -50,7 +50,8 @@ export function buildAsk(messages: readonly Msg[], s: Session, turnId: string) {
   const prior = messages.slice(0, -1);
   const kept: Msg[] = [];
   for (let i = 0; i < prior.length; i++) {
-    if (prior[i].role === 'user' && localTurnSignal(msgText(prior[i]))) {
+    if (prior[i].role === 'user' && (localTurnSignal(msgText(prior[i]))
+        || (prior[i + 1]?.role === 'assistant' && sensitiveReplySignal(msgText(prior[i + 1]))))) {
       if (prior[i + 1]?.role === 'assistant') i++;
       continue;
     }
@@ -74,6 +75,15 @@ export function buildAsk(messages: readonly Msg[], s: Session, turnId: string) {
 }
 
 export interface Answer { reply: string; card: GameCardData | null }
+/** "…and say, Say: \"…\"" -> "…Say: \"…\"" (model duplication). */
+export function cleanSayDuplication(play: string): string {
+  return String(play).replace(/\b(?:and\s+)?say[,;:]?\s+(?=Say:)/gi, '')
+    .replace(/\bSay:\s*Say:/g, 'Say:').replace(/\s{2,}/g, ' ').trim();
+}
+/** Capitalize the first letter of a card title, after any emoji. */
+export function capitalizeTitle(title: string): string {
+  return String(title).trim().replace(/([A-Za-z])/, c => c.toUpperCase());
+}
 export function parseAnswer(raw: string): Answer {
   const a: { reply?: unknown; card?: Partial<GameCardData> | null } = JSON.parse(raw);
   if (typeof a?.reply !== 'string' || !a.reply.trim()) throw new Error('bad answer shape');
@@ -83,10 +93,21 @@ export function parseAnswer(raw: string): Answer {
   }
   // Every card carries an exact say-this script; an older server that
   // drops the field gets a quoted fallback instead of a script-less card.
-  const script = typeof a.card.script === 'string' && a.card.script.trim()
-    ? a.card.script.trim()
-    : '“Your turn — what happens next?”';
-  return { reply: a.reply, card: { title: a.card.title, play: a.card.play, watch_for: a.card.watch_for, script } };
+  let play = cleanSayDuplication(a.card.play);
+  let script = typeof a.card.script === 'string' && a.card.script.trim()
+    ? a.card.script.trim() : '';
+  // The exact words live in `script` (rendered as Say this); the same
+  // Say: "..." segment inside play would show twice, so lift it out.
+  const say = play.match(/\s*Say:\s*[“"]([^”"]+)[”"]\s*\.?\s*$/i)
+    || play.match(/\s*Say:\s*[“"]([^”"]+)[”"]/i);
+  if (say) {
+    if (!script) script = `“${say[1].trim()}”`;
+    play = play.replace(say[0], ' ').replace(/\s{2,}/g, ' ').replace(/\s+([.!?])/g, '$1').trim();
+    if (play && !/[.!?]$/.test(play)) play += '.';
+  }
+  if (!script) script = '“Your turn — what happens next?”';
+  if (!play) play = 'Play it together, one turn each, and copy what they offer.';
+  return { reply: a.reply, card: { title: capitalizeTitle(a.card.title), play, watch_for: a.card.watch_for, script } };
 }
 
 export function guestHeaders(guestId: string): Record<string, string> {
@@ -94,23 +115,18 @@ export function guestHeaders(guestId: string): Record<string, string> {
 }
 
 export function updateSession(s: Session, text: string): Session {
+  if (s.interest && !cleanInterestCandidate(s.interest)) s.interest = undefined;
   if (/^did it alone$/i.test(text.trim())) s.rung = Math.min(6, s.rung + 1);
   else if (/^not yet/i.test(text.trim())) s.rung = Math.max(1, s.rung - 1);
   const months = parseAgeMonths(text);
   if (months !== null && months >= 6 && months <= 48) { s.ageMonths = Math.min(36, months); s.ageKnown = true; }
   s.constraints = mergeConstraints(s.constraints, text);
-  // Sanitize any persisted interest: emotional/first-person phrases
-  // ("i'm failing at this", "my lap") are never an interest.
-  if (s.interest && !cleanInterestCandidate(s.interest)) s.interest = undefined;
-  // Only a child-subject loves/likes/into counts; "I feel like I'm
-  // failing" and "leaning into my lap" must not corrupt the interest.
-  const m = text.match(/\b(?:she|he|they|my (?:child|kid|son|daughter|toddler|baby))\s+(?:now\s+|really\s+)?(?:loves?|likes?|is into|are into|obsessed with)\s+([a-z][a-z ,&'-]{2,60})/i);
-  if (m) {
-    const cleaned = cleanInterestCandidate(m[1].split(/\b(?:quieter|no materials|only have|we have)\b/i)[0]);
-    if (cleaned) {
-      const interest = interestItems(cleaned).join(', ').slice(0, 120);
-      if (interest && interest !== 'a favorite toy' && cleanInterestCandidate(interest)) s.interest = interest;
-    }
+  // Only explicit interest statements update the interest; story/again/
+  // quieter/outcome phrases never do, and sensitive local turns never
+  // write anything into the saved session interest.
+  if (!developmentalConcern(text) && !medicalSignal(text) && !injectionSignal(text) && !privacySignal(text)) {
+    const interest = interestUpdate(text);
+    if (interest) s.interest = interest;
   }
   return s;
 }

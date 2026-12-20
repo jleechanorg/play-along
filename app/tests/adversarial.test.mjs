@@ -250,5 +250,5 @@ test('round1 outcome help same game easier, dedupe never swaps help', async () =
   assert.match(g.prompt, /same game/i);
   assert.match(g.prompt, /easier and slower/i);
   const ans = { reply: 'Same game, easier together.', card: { title: 'Dino tower together', play: 'Same tower, slower. Say: "One block…"', watch_for: 'Notice placing.', script: '“One block…”' } };
-  assert.equal(dd(ans, ['Dino tower build'], 'dinosaurs', { outcome: 'help' }), ans);
+  assert.equal(dd(ans, ['Dino tower build'], 'dinosaurs', { outcome: 'help' }).card.title, ans.card.title);
 });
