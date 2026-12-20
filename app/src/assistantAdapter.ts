@@ -85,6 +85,7 @@ const MECHANIC_GROUPS: Record<string, string[]> = {
   car: ['car', 'truck', 'train', 'vroom'],
   bubbles: ['bubble', 'bubbles'],
   nest: ['nest'],
+  pond: ['pond', 'splash', 'ripple', 'waves'],
 };
 const mechanicWords = (t: string) => new Set(normTitle(t).filter(w =>
   ['soup','pot','stir','nest','hide','hiding','sort','count','story','song','peekaboo','copy','choose','mission','dialogue','blocks','bang','stack'].includes(w)));
@@ -108,22 +109,6 @@ function cleanMenuDemand(play: string): string {
 export interface DedupeOpts {
   silent?: boolean; ageMonths?: number; constraints?: string;
   outcome?: 'alone' | 'help' | 'notyet'; note?: string;
-  /** Local on-device answer: its reply text is authoritative and is
-   * never overwritten by a card swap (round-3 dedupe P0). */
-  local?: boolean;
-}
-const firstSentence = (text: string) =>
-  text.split('. ')[0].replace(/\.+$/, '').trim().toLowerCase();
-const cleanReply = (text: string) => text.replace(/\.\./g, '.').replace(/\s{2,}/g, ' ').trim();
-/** Outcome / again turns keep the previous mechanic by design. */
-export function keepsMechanic(opts?: DedupeOpts): boolean {
-  if (opts?.outcome === 'alone' || opts?.outcome === 'help') return true;
-  const note = String(opts?.note ?? '').toLowerCase();
-  if (/\b(?:different|another|new) game\b|something different/.test(note)) return false;
-  return (/\bagain\b/.test(note) && /\bstory\b/.test(note))
-    || /^again\b/.test(note.trim())
-    // Quieter: same game, whispered — not a subject change.
-    || /\b(?:quieter|quiet|calmer|hushed|whisper|baby (?:is )?sleeping)\b/.test(note);
 }
 
 /** Coherent replacement card: honors quieter/no-materials/outcome, is a
@@ -156,36 +141,19 @@ function replacementCard(prevTitles: readonly string[], clashTitle: string,
 export function dedupeAnswer(answer: Answer, prevTitles: readonly string[], interest?: string,
   opts?: DedupeOpts): Answer {
   if (!answer.card) return answer;
-  // Local disengaged/stop/safety/developmental replies are never
-  // overwritten, even if their card resembles a previous one: a
-  // crawled-away turn keeps its follow-the-lead acknowledgement and
-  // off-ramp exactly as written.
-  if (opts?.local) return { reply: cleanReply(answer.reply), card: answer.card };
+  // With-help = same game scaffolded easier: never dedupe-swap it.
+  if (opts?.outcome === 'help') return answer;
   const card = answer.card;
-  // Did-it-alone / With-help / Again+story preserve the previous
-  // mechanic, interest, and age: same game family, one added demand
-  // (alone) or consolidation (help), same game again as a story.
-  // Never "switch it up" on these turns.
-  if (keepsMechanic(opts)) {
-    const coherent = coherentAnswer(answer, interest, opts);
-    return { reply: cleanReply(coherent.reply), card: coherent.card };
-  }
   const clash = (title: string) => prevTitles.some(t => similarTitle(t, title) || sameMechanic(t, title));
-  if (!clash(card.title)) {
-    const coherent = coherentAnswer(answer, interest, opts);
-    return { reply: cleanReply(coherent.reply), card: coherent.card };
-  }
+  if (!clash(card.title)) return coherentAnswer(answer, interest, opts);
   const replacement = replacementCard(prevTitles, card.title, interest, opts);
-  if (!replacement) {
-    const coherent = coherentAnswer(answer, interest, opts);
-    return { reply: cleanReply(coherent.reply), card: coherent.card };
-  }
+  if (!replacement) return coherentAnswer(answer, interest, opts);
   const quiet = /\b(?:quieter|quiet|calm|hushed|whisper|baby (?:is )?sleeping|napping)\b/i
     .test(`${opts?.constraints ?? ''} ${opts?.note ?? ''}`);
   return {
-    reply: cleanReply(quiet
-      ? `Let's switch it up so it's not the same game again, and keep it whispered: ${replacement.title} is below — ${firstSentence(replacement.play)}.`
-      : `Let's switch it up so it's not the same game again: ${replacement.title} is below — ${firstSentence(replacement.play)}.`),
+    reply: quiet
+      ? `Let's switch it up so it's not the same game again, and keep it whispered: ${replacement.title} is below — ${replacement.play.split('. ')[0].toLowerCase()}.`
+      : `Let's switch it up so it's not the same game again: ${replacement.title} is below — ${replacement.play.split('. ')[0].toLowerCase()}.`,
     card: replacement,
   };
 }
@@ -200,22 +168,9 @@ export function coherentAnswer(answer: Answer, interest?: string, opts?: DedupeO
   const quiet = /\b(?:quieter|quiet|calm|hushed|whisper|baby (?:is )?sleeping|napping)\b/.test(hay);
   const cardText = `${card.title} ${card.play} ${card.script}`.toLowerCase();
   if (quiet && !/whisper|quiet|soft|hushed|shhh/.test(cardText)) {
-    if (keepsMechanic(opts)) {
-      // Quieter outcome turn: same mechanic, whispered — soften the
-      // card in place rather than swapping the game family.
-      const soft = (t: string) => t.replace(/\b(bang|banging)\b/gi, 'tap softly')
-        .replace(/\b(stomp|stomping)\b/gi, 'step softly')
-        .replace(/\b(shout|shouting|yell|yelling)\b/gi, 'whisper')
-        .replace(/\bloud\b/gi, 'soft').replace(/\broar\b/gi, 'whisper-roar');
-      card = { ...card, title: soft(card.title),
-        play: 'Whisper softly together. ' + soft(card.play),
-        script: /shhh|whisper/i.test(card.script) ? card.script
-          : card.script.replace(/^“/, '“Shhh… ') };
-      return { reply: cleanReply(answer.reply), card };
-    }
     const replacement = replacementCard([], card.title, interest, opts);
     if (replacement) return {
-      reply: cleanReply(`Keeping it quiet: ${replacement.title} is below — ${firstSentence(replacement.play)}.`),
+      reply: `Keeping it quiet: ${replacement.title} is below — ${replacement.play.split('. ')[0].toLowerCase()}.`,
       card: replacement,
     };
   }
@@ -226,7 +181,7 @@ export function coherentAnswer(answer: Answer, interest?: string, opts?: DedupeO
   if (replyMechanics.size && ![...replyMechanics].some(g => cardMechanics.has(g))) {
     const ack = sentences.length > 1 ? sentences[0] + ' ' : '';
     return {
-      reply: cleanReply(`${ack}Try ${card.title} below — ${firstSentence(card.play)}.`),
+      reply: `${ack}Try ${card.title} below — ${card.play.split('. ')[0].toLowerCase()}.`,
       card,
     };
   }
@@ -269,7 +224,6 @@ export function createAssistantChatModel(opts: {
       opts.onSession?.(session);
 
       let answer: Answer;
-      let localAnswer = false;
       let streamed = false; // >=1 validated sentence was shown to the parent
       // Local-only routing: safety, developmental concern, privacy,
       // injection, tantrum/transition, stop/disengaged turns are
@@ -282,7 +236,6 @@ export function createAssistantChatModel(opts: {
         constraints: session.constraints, outcome: outcomeOf(text),
       }) : null;
       if (local) {
-        localAnswer = true;
         answer = { reply: local.reply, card: local.card };
       } else if (session.ageKnown === false) {
         // No invented age/interests: ask instead of silently defaulting.
@@ -394,7 +347,7 @@ export function createAssistantChatModel(opts: {
           answer = settled.answer;
         }
       }
-      answer = dedupeAnswer(answer, previousCards(msgs), session.interest, { silent: streamed, local: localAnswer, ageMonths: session.ageMonths, constraints: session.constraints, outcome: outcomeOf(text), note: text });
+      answer = dedupeAnswer(answer, previousCards(msgs), session.interest, { silent: streamed, ageMonths: session.ageMonths, constraints: session.constraints, outcome: outcomeOf(text), note: text });
       opts.onCard?.(answer.card);
 
       if (streamed) {

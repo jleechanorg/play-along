@@ -45,6 +45,31 @@ Firestore rules + server-side Firebase ID-token verification.
   hands-free turns (one hand / voice only / cooking: voice, whisper,
   looking only; nothing near the stove means no stove/stir/pot) are
   validated server-side and take the same playable fallback.
+- Adversarial-parent round 1 (2026-12-19): meltdown/big-feelings,
+  bedtime, guilt/self-blame, disengaged/not-yet, sibling pushing,
+  minute-by-minute plans, and driving/car-seat turns are answered
+  locally on the server before quota admission (instant, gender-
+  neutral, no quota burn, no retract); meltdown uses the exact words
+  "You feel mad. I am here." with stay-close/keep-safe/wait. Bedtime
+  is calm/quiet with no wake-up game or blanket over head/face;
+  car-seat games are parked/passenger only, never driver interaction
+  while driving, and teaching questions name the skill practiced.
+  Model answers are validated against parent-blame titles, gendered
+  pronouns, repeated sleepy/goodnight themes (unless bedtime),
+  repeated card titles/themes, invented colors/materials/arches/toy
+  versions, forced demands (lie still, say aloud, repeat back,
+  tap-clap-freeze after refusal), forced turn-taking after a
+  not-ready-to-share statement, sibling/twin answers without a job
+  for each child, and With-help answers that are not the same game
+  scaffolded easier. A rejected model answer gets one repair retry
+  naming only the rejection category, then the playable fallback
+  with refund; watch_for is parent-friendly "Notice...". Safety-mouth
+  guidance is object-aware (grapes: visible pieces only, no blind
+  sweep, cut lengthwise into quarters, emergency guidance for
+  coughing/choking) and never suggests a prop the parent said they
+  do not have. Interest extraction rejects emotional/first-person/
+  lap phrases and sanitizes persisted interest, so parent self-blame
+  never becomes a card title.
 - Concurrency: 12 model turns at once; further turns queue up to 5s
   before a busy 429 (returned before any quota reservation, so never
   charged). The client also retries busy with backoff on the same

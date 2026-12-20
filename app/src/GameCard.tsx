@@ -13,7 +13,7 @@ export function GameCard({ card }: { card: Partial<GameCardData> }) {
       <Text style={[styles.title, dark && styles.textDark]}>{card.title}</Text>
       <Text style={[styles.body, dark && styles.textDark]}>{card.play}</Text>
       {card.script ? <Text style={[styles.script, dark && styles.textDark]}>Say this: {card.script}</Text> : null}
-      <Text style={[styles.watch, dark && styles.textDark]}>Watch for: {card.watch_for}</Text>
+      <Text style={[styles.watch, dark && styles.textDark]}>Notice: {card.watch_for.replace(/^Notice\s+/i, '')}</Text>
     </View>
   );
 }
