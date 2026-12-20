@@ -9,7 +9,7 @@ import {
 import { createAssistantChatModel } from './src/assistantAdapter';
 import { QUICK_REPLIES, type GameCardData, type Session } from './src/transport';
 import { GameCard } from './src/GameCard';
-import { CHILD_TAPS, childTap, enterChildMode, exitChildMode, loadGuestId, loadSession, saveSession, parseShareLink, shareMessage, shareBaseUrl, resetAll, resetTap, type ChildState, createResilientStore, type KV } from './src/state';
+import { CHILD_TAPS, childTap, enterChildMode, exitChildMode, loadGuestId, loadSession, saveSession, parseShareLink, shareMessage, shareBaseUrl, resetAll, resetTap, thinkingLabel, type ChildState, createResilientStore, type KV } from './src/state';
 
 const API_BASE = process.env.EXPO_PUBLIC_API_BASE ?? (Platform.OS === 'web' ? '' : 'https://playalong-nuf24ayg7a-uc.a.run.app');
 const nativeStore = Platform.OS === 'web' ? null : createResilientStore(AsyncStorage);
@@ -122,9 +122,16 @@ function ChatScreen(props: {
   const turns = useAuiState(s => s.thread.messages.filter(m => m.role === 'user').length);
   const isRunning = useAuiState(s => s.thread.isRunning);
   const [picked, setPicked] = useState<string | null>(null);
+  const [thinkingMs, setThinkingMs] = useState(0);
+  useEffect(() => {
+    if (!isRunning) { setThinkingMs(0); return; }
+    const started = Date.now();
+    const id = setInterval(() => setThinkingMs(Date.now() - started), 450);
+    return () => clearInterval(id);
+  }, [isRunning]);
   const listRef = useRef<FlatList<ThreadMessage>>(null);
   useEffect(() => { if (!isRunning) setPicked(null); }, [isRunning, turns]);
-  const banner = isRunning ? 'Thinking…'
+  const banner = isRunning ? thinkingLabel(thinkingMs)
     : turns > 0 ? '✓ Next game ready below — play it, then tap what happened.'
     : props.shareNote;
   return (
