@@ -89,8 +89,10 @@ export const CHILD_TAPS = [
   { label: '📖 Story please', prompt: 'Tell me a story please!' },
   { label: '✋ All done', prompt: 'All done. Stop please.' },
 ] as const;
-export function enterChildMode(interest?: string): ChildState {
-  return { on: true, storyVariant: 0, againVariant: 0, story: storyText({ start: 0, intake: { interest } }) };
+export function enterChildMode(interest?: string, currentGame?: string): ChildState {
+  // Open on the game the parent just got, not a story (parent-test fix);
+  // Story please still rotates stories from there.
+  return { on: true, storyVariant: 0, againVariant: 0, story: currentGame?.trim() || storyText({ start: 0, intake: { interest } }) };
 }
 export function childTap(c: ChildState, prompt: string, interest?: string): ChildState {
   if (!c.on) return c;
