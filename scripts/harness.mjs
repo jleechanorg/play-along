@@ -48,7 +48,10 @@ function boot(storage,search='',opts={}){
    return walk(body).filter(e=>attr in e.dataset);}};
  const localStorage={getItem:k=>storage.has(k)?storage.get(k):null,
   setItem:(k,v)=>storage.set(k,String(v)),removeItem:k=>storage.delete(k)};
- const copied=[],fetches=[];const window={scrollTo(){}};const location={search,origin:'https://playalong-nuf24ayg7a-uc.a.run.app',pathname:'/'};const navigator={clipboard:{writeText:async v=>copied.push(v)}};
+ const copied=[],fetches=[];
+ const location=new URL(search||'/', 'https://playalong-nuf24ayg7a-uc.a.run.app/');
+ const window={scrollTo(){},history:{state:null,replaceState(_state,_title,url){location.href=url;}}};
+ const navigator={clipboard:{writeText:async v=>copied.push(v)}};
  const sandbox={document,window,location,navigator,localStorage,console,setTimeout,clearTimeout,
   requestAnimationFrame:fn=>fn(),confirm:()=>false, // automation dismisses dialogs
   URLSearchParams,fetch:(url,fopts={})=>{fetches.push({url,headers:fopts.headers||{},body:fopts.body?JSON.parse(fopts.body):null});
@@ -61,7 +64,7 @@ function boot(storage,search='',opts={}){
     quota:{used:10-rem,limit:10,remaining:rem,scope:'browser',service_remaining:119}})});},
   crypto,AbortSignal,URL,Blob};
  vm.createContext(sandbox);vm.runInContext(script,sandbox);
- return {byId,body,gameArea,aiHistory,gameCard,childTaps,quick,copied,fetches,window,outcomes:()=>walk(gameCard).filter(e=>'result' in e.dataset),
+ return {byId,body,gameArea,aiHistory,gameCard,childTaps,quick,copied,fetches,window,location,outcomes:()=>walk(gameCard).filter(e=>'result' in e.dataset),
   submit(text){byId['note'].value=text;
    byId['note-form'].onsubmit({preventDefault(){}});}};
 }
@@ -162,6 +165,37 @@ assert.equal(friend.copied.length,1,'Share button copies link');
 assert.match(friend.copied[0],/play=1&age=36&interest=/,'copied link carries play/age/interest');
 assert.match(friend.byId['share-status'].textContent,/no install or account/,'share status explains no install/account');
 console.log('share link second-browser OK:',friend.copied[0]);
+// Original share URL is a setup hint, not authority to overwrite a guest.
+const recurringShare='?play=1&age=36&interest='+encodeURIComponent('dinosaurs,blocks,pretend soup');
+const ownerGuest=new Map();
+boot(ownerGuest); // A prior untouched visit should not block the link.
+const sharedGuest=boot(ownerGuest,recurringShare);
+assert.equal(JSON.parse(ownerGuest.get(KEY)).intake.months,36);
+sharedGuest.outcomes().find(b=>b.dataset.result==='alone').click();
+await new Promise(r=>setTimeout(r,20));
+const originalHistory=JSON.parse(ownerGuest.get(KEY)).history;
+assert.equal(originalHistory.length,1,'fixture recorded one guest turn');
+boot(ownerGuest);
+assert.deepEqual(JSON.parse(ownerGuest.get(KEY)).history,originalHistory,'ordinary reload retains guest progress');
+boot(ownerGuest,recurringShare);
+assert.deepEqual(JSON.parse(ownerGuest.get(KEY)).history,originalHistory,'reopening original share URL retains the guest turn');
+const separateGuest=new Map();
+const separateUi=boot(separateGuest,recurringShare);
+assert.equal(separateUi.byId['game-card'].hidden,false,'another browser can play immediately');
+assert.deepEqual(JSON.parse(separateGuest.get(KEY)).history,[],'share URL does not transfer any guest outcomes');
+assert.deepEqual(JSON.parse(ownerGuest.get(KEY)).history,originalHistory,'another browser cannot mutate the first guest');
+assert.equal(separateUi.location.searchParams.has('play'),false,'persisted share seeds are removed from the current URL');
+const resetFromOriginal=boot(ownerGuest,recurringShare+'&source=fixture#round');
+resetFromOriginal.byId['reset'].click();
+resetFromOriginal.byId['reset'].click();
+assert.equal(resetFromOriginal.location.search,'?source=fixture','explicit reset clears only the play link parameters');
+assert.equal(resetFromOriginal.location.hash,'#round','reset leaves unrelated navigation intact');
+boot(ownerGuest,resetFromOriginal.location.search);
+assert.equal(JSON.parse(ownerGuest.get(KEY)).intake.stage,'age','reloading after a deliberate reset cannot reseed the share round');
+const protectedGuest=new Map([[KEY,'{broken']]);
+boot(protectedGuest,recurringShare);
+assert.equal(protectedGuest.get(KEY),'{broken','share URL must not overwrite unreadable guest progress');
+console.log('share reopen preserves saved guest progress without transferring it OK');
 // Slice8/19: real quota tracked before first turn, but line hidden from main flow
 await new Promise(r=>setTimeout(r,20));
 assert.equal(friend.byId['quota-status'].hidden,true,'slice19 quota line hidden when remaining>0');

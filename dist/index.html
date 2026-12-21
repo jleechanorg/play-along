@@ -574,9 +574,9 @@ function validGuestCopy(state){
   if(state.conversation!=null&&(!Array.isArray(state.conversation)||state.conversation.length>MAX_CHAT_ROWS))return false;
   return true;
 }
-let guestRecovery=false,guestReadFailed=false;
+let guestRecovery=false,guestReadFailed=false,bootstrapGuestRaw=null;
 try{
-  const raw=localStorage.getItem(key);
+  const raw=localStorage.getItem(key);bootstrapGuestRaw=raw;
   if(raw!==null){
     guestRecovery=true;
     const saved=JSON.parse(raw);
@@ -698,7 +698,7 @@ D('reset').onclick=()=>{
   clearTimeout(resetArmTimer);resetArmTimer=setTimeout(()=>{resetArmed=false;D('reset').textContent='Reset demo';},5000);
   return;
  }
- resetArmed=false;clearTimeout(resetArmTimer);D('reset').textContent='Reset demo';
+ resetArmed=false;clearTimeout(resetArmTimer);D('reset').textContent='Reset demo';consumeShareLink();
  resetCoachScope();exitChildMode();lastOutcome=null;quotaRemaining=null;hideToast();D('quota-banner').hidden=true;
  try{for(const k of [copyKey,copyKey+':pending',key,key+':pending'])localStorage.removeItem(k);}catch{}
  guestRecovery=false;guestReadFailed=false;refreshGuestRecovery();
@@ -1177,14 +1177,39 @@ function sharePlayLink(){
  const base=(typeof location!=='undefined'&&location.origin&&location.origin!=='null')?location.origin+location.pathname:'https://playalong-nuf24ayg7a-uc.a.run.app/';
  return base+'?play=1&age='+months+'&interest='+encodeURIComponent(interest);
 }
+function consumeShareLink(){
+ try{
+  const u=new URL(location.href);
+  if(u.searchParams.get('play')!=='1')return;
+  for(const k of ['play','age','interest'])u.searchParams.delete(k);
+  window.history?.replaceState(window.history.state,'',u);
+ }catch{}
+}
+function untouchedIntake(){
+ const blank=fresh();
+ return !composerDraft&&s.start===blank.start&&s.track===blank.track&&s.nextId===blank.nextId
+  &&s.history.length===0&&!s.conversation?.length&&s.intake?.stage==='age'
+  &&Array.isArray(s.intake.turns)&&s.intake.turns.length===0
+  &&Object.keys(s.intake).every(k=>k==='stage'||k==='turns')
+  &&Object.keys(s).every(k=>Object.hasOwn(blank,k)||['draftNote','awaitingSetup','conversation'].includes(k));
+}
 function applyShareLink(){
  try{
   const q=new URLSearchParams(typeof location!=='undefined'?location.search||'':'');
-  if(q.get('play')!=='1')return false;
+  // A pristine browser can join without losing a saved or recoverable round.
+  if(q.get('play')!=='1'||guestRecovery||(bootstrapGuestRaw!==null&&!untouchedIntake()))return false;
+  try{if(localStorage.getItem(key)!==bootstrapGuestRaw){
+   guestRecovery=true;guestReadFailed=true;
+   D('cloud-status').textContent='Progress changed in another tab. Reload to recover the saved round.';
+   return false;
+  }}catch{
+   guestRecovery=true;guestReadFailed=true;
+   D('cloud-status').textContent='Browser storage could not be read. Reload before saving or importing this browser copy.';
+   return false;
+  }
   const age=Math.min(36,Math.max(6,Math.round(Number(q.get('age'))||24)));
   const interest=String(q.get('interest')||'a favorite toy').replace(/[<>"']/g,'').trim().slice(0,120)||'a favorite toy';
   s=intakeReply(intakeReply(fresh(),age+' months'),interest);
-  guestRecovery=false;guestReadFailed=false;
   return true;
  }catch{return false;}
 }
@@ -1195,9 +1220,9 @@ D('share-play').onclick=async()=>{
 };
 D('toast-close').onclick=()=>hideToast();
 D('toast').onclick=e=>{if(e.target!==D('toast-close'))hideToast();};
-applyShareLink();
-
+const sharedRoundStarted=applyShareLink();
 render();
+if(sharedRoundStarted){try{if(localStorage.getItem(key)===JSON.stringify(s))consumeShareLink();}catch{}}
 if(typeof window!=='undefined')window.playTrails={
   switchCopy(scopedKey,value){resetCoachScope();copyKey=scopedKey||key;s=value||fresh();composerDraft=typeof s.draftNote==='string'?s.draftNote.slice(0,240):'';s={...s,draftNote:'',awaitingSetup:false,conversation:conversation(s)};D('note').value='';refreshGuestRecovery();render();},
   browserCopy(){if(guestRecovery)return null;try{return JSON.parse(localStorage.getItem(key))||fresh();}catch{return fresh();}},
