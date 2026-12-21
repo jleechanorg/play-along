@@ -1,5 +1,7 @@
 # AGENTS.md — PlayAlong
 
+Keep `AGENTS.md` <= 200 lines and < 24,000 bytes (extract overflow detail into repo-local `.claude/skills/<name>/SKILL.md`), and keep `CLAUDE.md` and `GEMINI.md` directly symlinked to `AGENTS.md`. Edit `AGENTS.md` only; never replace either symlink with a copy.
+
 ## Git Workflow — Direct to `main` ONLY (NO Pull Requests)
 - **NEVER open pull requests (draft or ready) in this repository.**
 - After local tests pass, commit and push verified slices directly to `main` (`git push origin main`).
