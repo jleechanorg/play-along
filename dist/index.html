@@ -616,7 +616,7 @@ function option(select,v,label){const o=document.createElement('option');o.value
 bands.forEach((a,i)=>option(D('age'),i,a+' months'));catalog.forEach((a,i)=>option(D('track'),i,a[0]));
 catalog.forEach((trail)=>{const p=document.createElement('p');const b=document.createElement('strong');b.textContent=trail[0]+': ';p.append(b,trail.slice(1).map(x=>x.split(';')[0]).join(' · '));D('library').append(p);});
 function syncSend(){const empty=!D('note').value.trim();D('add-note').disabled=empty;D('add-note').setAttribute('aria-disabled',String(empty));}
-function render(){
+function render({persist=true}={}){
   const i=s.intake??{stage:'age',turns:[]},playing=i.stage==='play';
   const c=next(s),trail=catalog[c.track??s.track],parts=s.override?[c.title,c.prompt,c.prompt]:trail[c.r+1].split(';');
   D('intake').hidden=playing;
@@ -684,8 +684,10 @@ function render(){
   D('journal').replaceChildren();for(const a of s.history.slice(-10).reverse()){
     const li=document.createElement('li');li.textContent=catalog[a.track][0]+' · '+labels[a.result]+(a.note?' — '+a.note:'');D('journal').append(li);
   }
-  if(copyKey!==key||!guestRecovery){try{localStorage.setItem(copyKey,JSON.stringify(s));}catch{}}
-  if(typeof window!=='undefined')window.playCloudChange?.(s);
+  if(persist){
+    if(copyKey!==key||!guestRecovery){try{localStorage.setItem(copyKey,JSON.stringify(s));}catch{}}
+    if(typeof window!=='undefined')window.playCloudChange?.(s);
+  }
 }
 D('track').onchange=e=>{s={...s,track:Number(e.target.value),override:null,probe:null};render();};
 D('age').onchange=e=>{const b=Number(e.target.value),months=[8,11,15,21,27,33][b];s={...s,start:Math.max(0,b-2),override:null,probe:null,intake:{...(s.intake??{stage:'play',turns:[]}),months}};render();};
@@ -996,7 +998,7 @@ function showQuota(quota){if(!Number.isSafeInteger(quota?.remaining)||!Number.is
  if(quota.remaining<=0||(Number.isSafeInteger(quota?.service_remaining)&&quota.service_remaining<=0)){const msg='Live replies are paused for today. Games and local replies still work.';const b=D('quota-banner');b.textContent='⏸ '+msg;b.hidden=false;}
  else{D('quota-banner').hidden=true;}
  D('note').disabled=false;syncSend();return true;}
-async function loadCapabilities(attempt=0){try{const r=await fetch('/api/capabilities',{headers:{'X-PlayAlong-Guest-Id':guestQuotaId()},signal:AbortSignal.timeout(3000)});const c=r.ok?await r.json():null;if(c?.service==='playalong-rust'){showQuota(c.quota);if((c.live_ai===true||c.live_ai_guest===true)&&!liveAi){liveAi=true;render();}return true;}}catch{}if(attempt<1){await new Promise(resolve=>setTimeout(resolve,800));return loadCapabilities(attempt+1);}D('quota-status').hidden=true;D('quota-status').textContent='';return false;}
+async function loadCapabilities(attempt=0){try{const r=await fetch('/api/capabilities',{headers:{'X-PlayAlong-Guest-Id':guestQuotaId()},signal:AbortSignal.timeout(3000)});const c=r.ok?await r.json():null;if(c?.service==='playalong-rust'){showQuota(c.quota);if((c.live_ai===true||c.live_ai_guest===true)&&!liveAi){liveAi=true;render({persist:false});}return true;}}catch{}if(attempt<1){await new Promise(resolve=>setTimeout(resolve,800));return loadCapabilities(attempt+1);}D('quota-status').hidden=true;D('quota-status').textContent='';return false;}
 function coachTurn(message,fallback,context=s,isOutcome=false,localOnly=false,advance=false){
  const localByRule=localOnly||localOnlySignal(message)||siblingFightSignal(message)||throwingStopSignal(message)||tantrumTransitionSignal(message)||storyRequestSignal(message)||freezeCushionSignal(message)||guaranteeSignal(message)||/^not yet\b/i.test(message.trim())||/different game|what next|quieter|tell me a story|story please|restaurant/i.test(message);
  const quotaPaused=quotaRemaining!==null&&quotaRemaining<=0;

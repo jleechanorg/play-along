@@ -3,6 +3,7 @@
 import {readFileSync} from 'node:fs';
 import vm from 'node:vm';
 import assert from 'node:assert';
+import {readRecord,applyRecord} from '../dist/persistence.mjs';
 
 const html=readFileSync(new URL('../dist/index.html',import.meta.url),'utf8');
 const script=[...html.matchAll(/<script>([\s\S]*?)<\/script>/g)][0][1];
@@ -55,6 +56,7 @@ function boot(storage,search='',opts={}){
  const sandbox={document,window,location,navigator,localStorage,console,setTimeout,clearTimeout,
   requestAnimationFrame:fn=>fn(),confirm:()=>false, // automation dismisses dialogs
   URLSearchParams,fetch:(url,fopts={})=>{fetches.push({url,headers:fopts.headers||{},body:fopts.body?JSON.parse(fopts.body):null});
+   if(url==='/api/capabilities'&&opts.capabilities)return opts.capabilities;
    if(url==='/api/chat'){
      if(opts.failChat==='throw')return Promise.reject(new Error('network down'));
      if(opts.failChat==='503')return Promise.resolve({ok:false,status:503,json:async()=>({quota:{used:9,limit:10,remaining:1,scope:'browser'}})});
@@ -64,10 +66,56 @@ function boot(storage,search='',opts={}){
     quota:{used:10-rem,limit:10,remaining:rem,scope:'browser',service_remaining:119}})});},
   crypto,AbortSignal,URL,Blob};
  vm.createContext(sandbox);vm.runInContext(script,sandbox);
- return {byId,body,gameArea,aiHistory,gameCard,childTaps,quick,copied,fetches,window,location,outcomes:()=>walk(gameCard).filter(e=>'result' in e.dataset),
+ return {sandbox,byId,body,gameArea,aiHistory,gameCard,childTaps,quick,copied,fetches,window,location,outcomes:()=>walk(gameCard).filter(e=>'result' in e.dataset),
   submit(text){byId['note'].value=text;
    byId['note-form'].onsubmit({preventDefault(){}});}};
 }
+
+// Delayed capabilities renders after auth hydrated a deleted cloud record.
+const delayedCaps=Promise.withResolvers();
+const startupStorage=new Map();
+const startup=boot(startupStorage,'',{capabilities:delayedCaps.promise});
+const tombstone={revision:7,payload:'',deleted:true};
+let record={...tombstone}, authChanged, writes=0, transactions=0;
+const auth={currentUser:null};
+const snapshot=()=>({exists:()=>true,data:()=>({...record})});
+Object.assign(startup.sandbox,{
+ initializeApp:()=>({}),getAuth:()=>auth,getFirestore:()=>({}),
+ doc:(_db,collection,uid)=>{assert.equal(collection,'demoKid');return uid;},
+ onAuthStateChanged:(_auth,callback)=>{authChanged=callback;},
+ getDocFromServer:async uid=>{assert.equal(uid,'fictional-user');return snapshot();},
+ runTransaction:async (_db,callback)=>{
+  transactions++;
+  return callback({get:async()=>snapshot(),set:(uid,value)=>{
+   assert.equal(uid,'fictional-user');writes++;record={...value};
+  }});
+ },readRecord,applyRecord,
+});
+const cloudSource=readFileSync(new URL('../dist/cloud.mjs',import.meta.url),'utf8')
+ .replace(/^import .*;$/gm,'');
+vm.runInContext('(()=>{'+cloudSource+'\n})()',startup.sandbox,{filename:'dist/cloud.mjs'});
+auth.currentUser={uid:'fictional-user'};
+authChanged(auth.currentUser);
+await new Promise(setImmediate);
+assert.match(startup.byId['cloud-status'].textContent,/Saved progress was deleted/);
+assert.equal(startup.byId['game-area'].inert,false,'hydration finished before capabilities');
+assert.equal(transactions,0,'auth restore did not need a transaction');
+const localBefore=new Map(startupStorage);
+delayedCaps.resolve({ok:true,json:async()=>({
+ service:'playalong-rust',live_ai_guest:true,quota:{remaining:9,scope:'browser'},
+})});
+await new Promise(setImmediate);
+assert.deepEqual({transactions,writes,record},{transactions:0,writes:0,record:tombstone},
+ 'late capabilities must not transact or replace the cloud deletion tombstone');
+assert.deepEqual(startupStorage,localBefore,'capability repaint must not write browser progress or queue work');
+startup.submit('One year');
+await new Promise(setImmediate);
+assert.equal(transactions,1,'an actual caregiver input still backs up progress');
+assert.equal(writes,1);
+assert.equal(record.revision,tombstone.revision+1);
+assert.equal(record.deleted,false);
+assert.equal(JSON.parse(record.payload).intake.months,12);
+console.log('late capability repaint preserves cloud deletion; caregiver edit persists once OK');
 
 const storage=new Map([[KEY,JSON.stringify({start:2,track:3,nextId:2,history:[],
  intake:{stage:'play',months:36,interest:'dinosaurs, blocks, and making pretend soup',turns:[]},
