@@ -6876,6 +6876,22 @@ fn loop_action_prose(play: &str) -> Option<&str> {
 }
 
 fn same_loop_reference(a: &Ask, serve: &str, cue: &str, response: &str) -> bool {
+    // repair_answer mirrors the caregiver's stated pronouns. The visible
+    // watch/cue must already match exactly; normalize just the stated
+    // possessive for the relation check, never the cue or object itself.
+    let pronoun = stated_pronoun(a);
+    let possessive = match pronoun {
+        Some("she") => cue.strip_prefix("her "),
+        Some("he") => cue.strip_prefix("his "),
+        _ => None,
+    };
+    let canonical_cue = possessive.map(|rest| format!("their {rest}"));
+    let cue = canonical_cue.as_deref().unwrap_or(cue);
+    let response = match (pronoun, response) {
+        (Some("she"), "help her reach that same toy")
+        | (Some("he"), "help him reach that same toy") => "help them reach that same toy",
+        _ => response,
+    };
     let pattern = serve_and_return_plan(a);
     if serve == loop_phrase(pattern.serve) && cue == pattern.cue && response == pattern.response {
         return true;
@@ -8940,6 +8956,7 @@ mod tests {
         let http=reqwest::Client::builder().retry(reqwest::retry::never()).build().unwrap();
         let (reply,served)=call_model(&http,&url,"fixture-key",&example()).await.unwrap();
         assert_eq!(reply.card.title,"Basket Cat");
+        assert_eq!(reply.card.watch_for, "Notice her look toward the stuffed cat.");
         assert_eq!(served,MODEL);
         assert_eq!(calls.load(Ordering::SeqCst),1);
         assert!(call_model(&http,&url,"fixture-key",&example()).await.is_err());
@@ -10595,8 +10612,8 @@ mod tests {
             Some("twins_roles_missing"));
         let roles = answer("Lovely twins. Try this together.",
             "Choose and Stomp",
-            "The shy twin can watch or choose the song while the wild twin stomps and marches on the floor. Say: \"Stomp, stomp, freeze!\"",
-            "Watch whether the shy twin chooses and the wild twin freezes.");
+            "Show a simple stomp and freeze pattern while the shy twin watches or chooses the song and the wild twin stomps on the floor in their own spot; pause for their gesture predicting the pattern; then complete that pattern together. Say: \"Stomp, stomp, freeze!\"",
+            "Notice their gesture predicting the pattern.");
         assert_eq!(answer_failure(&ask, &roles), None, "{roles:?}");
 
         // Story with no blocks: actual lines, no figure/blocks required.
@@ -10696,6 +10713,45 @@ assert_eq!(bodies.lock().unwrap().len(), 1);
         assert_eq!(quota_status(&*config.quotas.lock().await, GUEST_OWNER)["used"], 1);
         api_task.abort();
         provider_task.abort();
+    }
+
+    #[test]
+    fn repaired_serve_and_return_pronouns_preserve_visible_relation() {
+        for (history, possessive, object_pronoun) in [
+            ("She hid the cat.", "her", "her"),
+            ("He hid the cat.", "his", "him"),
+        ] {
+            let mut ask = example();
+            ask.history[0].text = history.into();
+            let mut answer = Answer {
+                reply: "Try a different hiding spot.".into(),
+                card: Card {
+                    title: "Basket Cat".into(),
+                    play: "Hide a stuffed cat; pause for their look toward the stuffed cat; then reveal the stuffed cat. Say: \"Where is the cat?\"".into(),
+                    script: String::new(),
+                    watch_for: "Notice their look toward the stuffed cat.".into(),
+                },
+            };
+            repair_all(&ask, &mut answer);
+            assert_eq!(answer.card.watch_for, format!("Notice {possessive} look toward the stuffed cat."));
+            assert!(answer.card.play.contains(&format!("pause for {possessive} look toward the stuffed cat")));
+            assert_eq!(answer_failure(&ask, &answer), None, "{answer:?}");
+            let wrong_watch = answer.card.watch_for.replace("stuffed cat", "truck");
+            let good_watch = std::mem::replace(&mut answer.card.watch_for, wrong_watch);
+            assert_eq!(serve_and_return_violation(&ask, &answer.card), Some("missing_serve_and_return_cue"));
+            answer.card.watch_for = good_watch;
+            answer.card.play = answer.card.play.replace("then reveal the stuffed cat", "then reveal the truck");
+            assert_eq!(serve_and_return_violation(&ask, &answer.card), Some("missing_serve_and_return_cue"));
+
+            ask.track = Track::ProblemSolving;
+            ask.message = "A serve-and-return game, please".into();
+            assert!(same_loop_reference(&ask, "show how to move the large soft toy",
+                &format!("{possessive} reach toward the large soft toy"),
+                &format!("help {object_pronoun} reach that same toy")));
+            assert!(!same_loop_reference(&ask, "show how to move the large soft toy",
+                &format!("{possessive} reach toward the large soft toy"),
+                &format!("help {object_pronoun} reach the truck")));
+        }
     }
 
     #[tokio::test]
