@@ -1,5 +1,5 @@
 import test from 'node:test'; import assert from 'node:assert';
-import { buildAsk, parseAnswer, QUICK_REPLIES } from '../src/transport.ts';
+import { buildAsk, parseAnswer, QUICK_REPLIES, outcomeOf } from '../src/transport.ts';
 test('buildAsk maps session+history, clamps age/rung', () => {
   const a = buildAsk([{role:'user',content:'hi'},{role:'assistant',content:'hello'},{role:'user',content:'more'}],
     {ageMonths:99,track:'memory',rung:9,interest:'cats'}, 'turn-1234567890');
@@ -20,3 +20,18 @@ test('parseAnswer returns reply + card object', () => {
     {reply:'Try this',card:{title:'T',play:'P',watch_for:'W',script:'“Your turn — what happens next?”'}});
 });
 test('parseAnswer rejects bad shape', () => assert.throws(() => parseAnswer('{"reply":"x","card":{"title":"T"}}')));
+
+test('only four explicit per-message outcome intents authorize the wire enum', () => {
+  assert.equal(QUICK_REPLIES.length,4);
+  for (const [i,reply] of QUICK_REPLIES.entries()) {
+    const typed={id:'typed',role:'user',content:reply.label};
+    const tapped={...typed,id:'tap',metadata:{custom:{playAlongOutcome:reply.id}}};
+    assert.equal(outcomeOf(typed),undefined);
+    assert.equal(outcomeOf({...tapped,content:'a free note'}),undefined);
+    assert.equal(outcomeOf({...tapped,id:undefined}),undefined);
+    assert.equal(outcomeOf(tapped),['alone','help','notyet','notyet'][i]);
+    const s={ageMonths:30,track:'memory',rung:4};
+    assert.equal(buildAsk([tapped],s,'turn-id').outcome,['alone','help','notyet','notyet'][i]);
+    assert.equal(buildAsk([tapped,typed],s,'turn-id').outcome,undefined);
+  }
+});

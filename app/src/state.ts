@@ -2,7 +2,7 @@
 // Storage is injected (web localStorage in App; in-memory on native until a
 // native store is added) so this module stays testable with no RN imports.
 import { storyText, localTurnSignal, sensitiveReplySignal } from './logic.ts';
-import type { Session, Track } from './transport.ts';
+import { OUTCOME_RECEIPT_LIMIT, validOutcomeReceiptId, type Session, type Track } from './transport.ts';
 
 export interface KV { getItem(k: string): string | null; setItem(k: string, v: string): void; removeItem(k: string): void }
 export const GUEST_KEY = 'playalong:guest-id';
@@ -24,6 +24,9 @@ export function loadGuestId(store: KV, makeId: () => string): string {
 
 export function sanitizeSession(raw: unknown): Session {
   const s = (raw && typeof raw === 'object' ? raw : {}) as Partial<Session>;
+  const outcomeReceiptIds = Array.isArray(s.outcomeReceiptIds)
+    ? [...new Set(s.outcomeReceiptIds.slice(-OUTCOME_RECEIPT_LIMIT).filter(validOutcomeReceiptId))]
+    : [];
   return {
     ageMonths: Math.min(36, Math.max(6, Number.isFinite(Number(s.ageMonths)) && s.ageMonths!=null ? Math.round(Number(s.ageMonths)) : DEFAULT_SESSION.ageMonths)),
     track: TRACKS.includes(s.track as Track) ? s.track as Track : DEFAULT_SESSION.track,
@@ -34,6 +37,7 @@ export function sanitizeSession(raw: unknown): Session {
     ...(typeof s.ageKnown === 'boolean' ? { ageKnown: s.ageKnown } : {}),
     ...(Number.isFinite(Number(s.ageAsks)) && s.ageAsks != null ? { ageAsks: Math.min(9, Math.max(0, Math.round(Number(s.ageAsks)))) } : {}),
     constraints: clean(s.constraints, 160),
+    ...(outcomeReceiptIds.length ? { outcomeReceiptIds } : {}),
   };
 }
 export function loadSession(store: KV): Session {

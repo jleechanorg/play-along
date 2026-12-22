@@ -224,7 +224,8 @@ test('round3 adapter sequence: outcome turns keep soup family, fallback rate 0/5
   });
   const messages = [];
   for (const turn of turns) {
-    messages.push({ id: `u${i}`, role: 'user', content: [{ type: 'text', text: turn }] });
+    const metadata = i === 1 || i === 2 ? { custom: { playAlongOutcome: i === 1 ? 'alone' : 'help' } } : undefined;
+    messages.push({ id: `u${i}`, role: 'user', content: [{ type: 'text', text: turn }], metadata });
     let final = null;
     for await (const chunk of model.run({ messages, abortSignal: new AbortController().signal })) final = chunk;
     const text = final.content.filter(p => p.type === 'text').map(p => p.text).join('');

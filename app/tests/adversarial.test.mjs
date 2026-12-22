@@ -88,7 +88,8 @@ test('adversarial dedupe: soup-pot repeat swapped, previous cards sent', () => {
   const ask = buildAsk([
     { role: 'user', content: [{ type: 'text', text: 'soup please' }] },
     { role: 'assistant', content: [{ type: 'text', text: 'Try' }, { type: 'tool-call', toolName: 'game_card', args: { title: 'Dino soup in a block pot' } }] },
-    { role: 'user', content: [{ type: 'text', text: 'Did it alone' }] },
+    { id: 'tap-alone', role: 'user', content: [{ type: 'text', text: 'Did it alone' }],
+      metadata: { custom: { playAlongOutcome: 'alone' } } },
   ], { ageMonths: 36, track: 'social_pretend', rung: 5, interest: 'dinosaurs', constraints: 'quieter; no materials; 2 minutes' }, 'turn-1234567890');
   assert.deepEqual(ask.previous_cards, ['Dino soup in a block pot']);
   assert.equal(ask.constraints, 'quieter; no materials; 2 minutes');

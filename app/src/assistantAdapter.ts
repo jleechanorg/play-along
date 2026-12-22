@@ -12,7 +12,7 @@
 // them with plain RN styles.
 import type { ChatModelAdapter, ChatModelRunResult, ThreadAssistantMessagePart } from '@assistant-ui/react-native';
 import { localTurn, flexibleGame, localTurnSignal, disengagedSignal, cleanInterest, explicitMechanicMaterialSignal, guaranteeSignal, freezeCushionSignal, developmentalConcern, fixPronounGrammar, repairTruncatedPlay, playIsTruncated, contextAck, mirrorPronouns, statedPronoun } from './logic.ts';
-import { buildAsk, guestHeaders, msgParts, msgText, outcomeOf, parseAnswer, previousCards, updateSession, type Answer, type GameCardData, type Msg, type Session } from './transport.ts';
+import { buildAsk, guestHeaders, msgParts, msgText, outcomeOf, parseAnswer, previousCards, updateSession, type Answer, type GameCardData, OUTCOME_RECEIPT_LIMIT, type Msg, type Outcome, type Session } from './transport.ts';
 import { runStreamingTurn, RetractError } from './streaming.ts';
 
 const sleep = (ms: number) => new Promise<void>(r => setTimeout(r, ms));
@@ -314,17 +314,18 @@ export function coherentAnswer(answer: Answer, interest?: string, opts?: DedupeO
   return { reply: answer.reply, card };
 }
 export function localFallbackAnswer(session: Session, text: string, busy = false,
-  prevCountOrOpts: number | { prevTitles?: readonly string[] } = 0): Answer {
+  prevCountOrOpts: number | { prevTitles?: readonly string[]; outcome?: Outcome } = 0): Answer {
+  const outcome = typeof prevCountOrOpts === 'object' ? prevCountOrOpts.outcome : undefined;
   // A context turn (fight/story/restaurant/safety) keeps its local answer
   // even on the busy/502 path.
   const local = text ? localTurn(text, { start: 0, intake: { interest: session.interest },
     flex: { interest: session.interest, materials: session.materials },
-    ageMonths: session.ageMonths, constraints: session.constraints, outcome: outcomeOf(text),
+    ageMonths: session.ageMonths, constraints: session.constraints, outcome,
     prevTitles: typeof prevCountOrOpts === 'object' ? prevCountOrOpts.prevTitles : undefined }) : null;
   if (local) return { reply: local.reply, card: local.card };
   const prevCount = typeof prevCountOrOpts === 'number' ? prevCountOrOpts : (prevCountOrOpts.prevTitles?.length ?? 0);
   const g = flexibleGame(
-    { start: 0, intake: { interest: session.interest }, ageMonths: session.ageMonths, constraints: session.constraints, outcome: outcomeOf(text) },
+    { start: 0, intake: { interest: session.interest }, ageMonths: session.ageMonths, constraints: session.constraints, outcome },
     text, prevCount);
   return {
     // Never "the current game still works" — on an opening turn there is
@@ -348,11 +349,14 @@ export function createAssistantChatModel(opts: {
 }): ChatModelAdapter {
   const wait = opts.sleepFn ?? sleep;
   const doFetch = opts.fetchFn ?? fetch;
+  // Re-running a response must not count its original button tap again.
+  const recordedOutcomes = new Set<string>();
   return {
     async *run({ messages, abortSignal }): AsyncGenerator<ChatModelRunResult, void> {
       const msgs = messages as readonly Msg[];
       const lastUser = [...msgs].reverse().find(m => m.role === 'user');
       const text = lastUser ? msgText(lastUser) : '';
+      const outcome = outcomeOf(lastUser);
       // Backend requires turn_id 16-64 chars [A-Za-z0-9_-]; assistant-ui
       // message ids can be short, so sanitize + pad deterministically.
       const rawId = String(lastUser?.id ?? Date.now().toString(36)).replace(/[^A-Za-z0-9_-]/g, '-');
@@ -360,8 +364,17 @@ export function createAssistantChatModel(opts: {
       // A concern is answered locally, but even parsing its age, pronouns,
       // or "not yet" prefix into the session would persist sensitive context.
       const session = { ...opts.getSession() };
+      const receiptId = outcome ? lastUser?.id : undefined;
+      if (receiptId && (recordedOutcomes.has(receiptId) || session.outcomeReceiptIds?.includes(receiptId))) {
+        yield { content: [{ type: 'text', text: 'That outcome is already recorded. Try the next game or tell me what happened.' }] };
+        return;
+      }
       if (!developmentalConcern(text)) {
-        updateSession(session, text);
+        updateSession(session, text, outcome);
+        if (receiptId) {
+          recordedOutcomes.add(receiptId);
+          session.outcomeReceiptIds = [...(session.outcomeReceiptIds ?? []), receiptId].slice(-OUTCOME_RECEIPT_LIMIT);
+        }
         opts.onSession?.(session);
       }
 
@@ -377,7 +390,7 @@ export function createAssistantChatModel(opts: {
         start: 0, intake: { interest: session.interest },
         flex: { interest: session.interest, materials: session.materials },
         ageMonths: session.ageMonths, ageKnown: session.ageKnown,
-        constraints: session.constraints, outcome: outcomeOf(text),
+        constraints: session.constraints, outcome,
         prevTitles: previousCardTitles(msgs),
       }) : null;
       if (local) {
@@ -504,12 +517,12 @@ export function createAssistantChatModel(opts: {
           // Never surface raw errors or quota copy to a parent.
           const msg = settled.error instanceof Error ? settled.error.message : '';
           answer = localFallbackAnswer(session, text, /busy|paused|capacity|limit|429|502/i.test(msg),
-            { prevTitles: previousCards(msgs) });
+            { prevTitles: previousCards(msgs), outcome });
         } else {
           answer = settled.answer;
         }
       }
-      if (!isLocalAnswer) answer = dedupeAnswer(answer, previousCards(msgs), session.interest, { silent: streamed, ageMonths: session.ageMonths, constraints: session.constraints, outcome: outcomeOf(text), note: text });
+      if (!isLocalAnswer) answer = dedupeAnswer(answer, previousCards(msgs), session.interest, { silent: streamed, ageMonths: session.ageMonths, constraints: session.constraints, outcome, note: text });
       opts.onCard?.(answer.card);
 
       if (streamed) {

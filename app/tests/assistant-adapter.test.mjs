@@ -1,5 +1,6 @@
 import test from 'node:test'; import assert from 'node:assert';
 import { revealChunks, similarTitle, dedupeAnswer, createAssistantChatModel } from '../src/assistantAdapter.ts';
+import { decodePayload, encodePayload } from '../src/cloudRecord.ts';
 import { boundConversation } from '../src/state.ts';
 import { filterSyncRows } from '../src/cloudSync.ts';
 const session = () => ({ageMonths:36,track:'social_pretend',rung:4,interest:'dinosaurs, blocks'});
@@ -89,7 +90,54 @@ test('developmental concerns never update saved session or enter follow-up histo
     assert.doesNotMatch(JSON.stringify(body),/not walking|18 months|saying any words|pediatrician/i);
   }
   assert.equal(saves.length,1,'ordinary play still saves');
-  messages.push(msg('user','Not yet / not into it','explicit-outcome'));
+  messages.push({...msg('user','Tried, not yet','explicit-outcome'),metadata:{custom:{playAlongOutcome:'tried'}}});
   await run();
   assert.equal(current.rung,3,'explicit outcome still updates difficulty');
+});
+
+test('only a bound outcome button message changes practice, never ordinary text or replay', async () => {
+  let current = {...session(), ageMonths:30};
+  const saves = [], requests = [];
+  const createModel = () => createAssistantChatModel({apiBase:'',guestId:'guest-1234567890',getSession:()=>current,
+    onSession:next=>{current=next;saves.push(next.rung);},sleepFn:async()=>{},
+    fetchFn:async(url, init)=>{requests.push({url,body:JSON.parse(init.body)});return new Response(JSON.stringify({reply:'Try a quiet game.',card:{title:'Quiet Dino Nest',play:'Build a nest.',watch_for:'Placing a block.'}}),{status:200});}});
+  let model = createModel();
+  const run=(messages)=>collect(model.run({messages,abortSignal:new AbortController().signal,runConfig:{},context:{}}));
+  await run([msg('user','Not yet, she watched me','ordinary-prefixed')]);
+  assert.equal(current.rung,4);
+  for(const [i,label] of ['Not yet / not into it','Tried, not yet','Did it alone'].entries()){
+    const from=requests.length;
+    await run([msg('user',label,'typed-label-'+i)]);
+    assert.equal(current.rung,4,'typed label did not count');
+    assert.ok(requests.slice(from).every(x=>!('outcome' in x.body)));
+  }
+  const tap = {...msg('user','Tried, not yet','explicit-tried'),metadata:{custom:{playAlongOutcome:'tried'}}};
+  await run([tap]);
+  assert.equal(current.rung,3);
+  const savedAt=saves.length;
+  await run([tap]);
+  assert.equal(current.rung,3,'replaying same outcome cannot change difficulty twice');
+  assert.equal(saves.length,savedAt,'replay does not persist another outcome');
+  for (const [id,label,result,rung] of [['explicit-alone','Did it alone','alone',4],['explicit-help','With help','help',4],['explicit-unknown','Not interested / unsure','unknown',3]]) {
+    const action = {...msg('user',label,id),metadata:{custom:{playAlongOutcome:result}}};
+    const firstFrom = requests.length;
+    await run([tap,action]);
+    assert.equal(current.rung,rung);
+    if (result !== 'unknown') {
+      assert.deepEqual(requests.slice(firstFrom).map(x=>x.url),['/api/chat/stream','/api/chat']);
+      assert.ok(requests.slice(firstFrom).every(x=>x.body.outcome===result&&!JSON.stringify(x.body).includes('outcomeReceiptIds')));
+    }
+    const before = {calls:requests.length,saves:saves.length};
+    const copy = decodePayload({revision:1,payload:encodePayload(current,[]),deleted:false});
+    current = copy.session;
+    model = createModel();
+    await run([tap,action]);
+    assert.equal(current.rung,rung,'restored adapter cannot rescore the same message');
+    assert.deepEqual({calls:requests.length,saves:saves.length},before,'durable replay neither writes nor requests');
+  }
+  const from=requests.length;
+  await run([tap,msg('assistant','Try a quiet game.','tap-reply'),msg('user','Build a nest','next-note')]);
+  assert.equal(current.rung,3);
+  assert.ok(requests.slice(from).length>0);
+  assert.ok(requests.slice(from).every(x=>!('outcome' in x.body)&&!JSON.stringify(x.body).includes('playAlongOutcome')));
 });

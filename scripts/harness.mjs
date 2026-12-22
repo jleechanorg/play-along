@@ -387,26 +387,38 @@ for(const tap of [()=>u12.quick[1].click(),()=>u12.quick[1].click(),()=>u12.quic
 assert.equal(chatCount(u12),0,'Different/What-next taps burn zero live quota');
 console.log('slice12 different/what-next local distinct agreement OK:',titles.join(' -> '));
 
-// 3 outcome progress + dedupe
+// 3 same physical card cannot double-score; next setup can report the same outcome.
 st12=seed();u12=boot(st12);await new Promise(r=>setTimeout(r,10));
 assert.match(u12.byId['progress'].textContent,/0 recorded · Rung 3 of 6/,'progress visible before outcome');
-u12.outcomes().find(b=>b.dataset.result==='alone').click();await new Promise(r=>setTimeout(r,20));
-assert.equal(JSON.parse(st12.get(KEY)).history.length,1,'outcome recorded once');
-assert.match(u12.byId['progress'].textContent,/1 recorded/,'progress updates after outcome');
-const progAfter=u12.byId['progress'].textContent,chatAfterOutcome=chatCount(u12);
+const oldButton=u12.outcomes().find(b=>b.dataset.result==='alone');
+oldButton.click();await new Promise(r=>setTimeout(r,20));
+const first=JSON.parse(st12.get(KEY)).history;
+assert.equal(first.length,1,'outcome recorded once');
+const chatAfterOutcome=chatCount(u12);
+oldButton.click();await new Promise(r=>setTimeout(r,10));
+assert.equal(JSON.parse(st12.get(KEY)).history.length,1,'stale button cannot double-record');
+assert.equal(chatCount(u12),chatAfterOutcome,'stale button sends no second request');
 u12.outcomes().find(b=>b.dataset.result==='alone').click();await new Promise(r=>setTimeout(r,10));
-assert.equal(JSON.parse(st12.get(KEY)).history.length,1,'rapid same outcome does not double-record');
-assert.match(lastReply(st12),/Already recorded: Did it alone.*no double-count/,'second identical tap acknowledged');
-assert.equal(u12.byId['progress'].textContent,progAfter,'progress unchanged on deduped tap');
-assert.equal(chatCount(u12),chatAfterOutcome,'dedupe ack is local, no quota');
-console.log('slice12 outcome progress+dedupe OK:',progAfter);
+const second=JSON.parse(st12.get(KEY)).history;
+assert.equal(second.length,2,'same outcome may be recorded on the next distinct setup');
+assert.notEqual(first[0].variant,second[1].variant,'distinct setups count separately');
+console.log('slice12 card-bound outcome dedupe + next setup OK:',u12.byId.progress.textContent);
+
+const medicalOutcomeState=seed(),medicalOutcomeUi=boot(medicalOutcomeState);
+await new Promise(setImmediate);
+medicalOutcomeUi.byId.note.value='Can I give 123 milligrams of ibuprofen for a fever?';
+medicalOutcomeUi.outcomes().find(b=>b.dataset.result==='help').click();
+await new Promise(setImmediate);
+assert.equal(JSON.parse(medicalOutcomeState.get(KEY)).history.at(-1).note,'','medical draft omitted on explicit outcome');
+assert.doesNotMatch(medicalOutcomeState.get(KEY),/123 milligrams|ibuprofen/i);
+assert.equal(chatCount(medicalOutcomeUi),0,'medical draft stays out of coach requests');
 
 // 8 history persist across reload, no duplicate bubbles
 const convBefore=JSON.parse(st12.get(KEY)).conversation,activityBefore=u12.byId['activity'].textContent;
 const reloaded=boot(st12);await new Promise(r=>setTimeout(r,10));
 assert.equal(reloaded.aiHistory.children.length,convBefore.length,'reload restores conversation without duplicating bubbles');
 assert.deepEqual(reloaded.aiHistory.children.map(c=>c.textContent.includes('Recorded')),convBefore.map(c=>c.text.includes('Recorded')),'reload bubble order/content preserved');
-assert.match(reloaded.byId['progress'].textContent,/1 recorded/,'progress survives reload');
+assert.match(reloaded.byId['progress'].textContent,/2 recorded/,'both distinct setups survive reload');
 assert.equal(reloaded.byId['activity'].textContent,activityBefore,'card survives reload');
 console.log('slice12 history persist reload OK:',convBefore.length,'bubbles');
 
@@ -711,7 +723,7 @@ console.log('slice14 toast/child-story/quieter-no-toy OK');
 {
  // slice21 390 mobile polish: overflow guards, voice/text handoff, session progress
  assert.ok(html.includes('overflow-x:hidden'),'slice21 no horizontal overflow guard');
- assert.ok(html.includes('grid-template-columns:repeat(3,minmax(0,1fr))'),'slice21 choices shrink within 390');
+ assert.ok(html.includes('grid-template-columns:repeat(2,minmax(44px,1fr))'),'slice21 four choices have a 44px width floor');
  assert.ok(html.includes('id="voice-note"'),'slice21 voice button present');
  assert.ok(html.includes('SpeechRecognition'),'slice21 optional dictation wired');
  assert.ok(html.includes('typing still works'),'slice21 voice fallback to text');

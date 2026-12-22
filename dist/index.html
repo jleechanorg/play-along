@@ -62,7 +62,7 @@ main{padding-bottom:calc(var(--composer-height) + 32px + env(safe-area-inset-bot
 #toast{top:calc(10px + env(safe-area-inset-top));bottom:auto;pointer-events:none;max-height:38vh;overflow:auto}
 #toast-close{pointer-events:auto}
 .child-mode #toast,.child-mode #share-status,.child-mode #quota-banner,.child-mode #coach-typing{display:none!important}
-/* Slice15 simplify: primary card + Say this + 3 outcomes + composer; rest under More */
+/* Slice15 simplify: primary card + Say this + 3 outcomes (now four) + composer; rest under More */
 .choices{grid-template-columns:repeat(3,1fr)}
 .more-actions{margin-top:10px;background:transparent;border:0;padding:0}
 .more-actions>summary{list-style:none;display:inline-flex;align-items:center;min-height:40px;padding:8px 14px;border:1px solid var(--line);border-radius:999px;background:#fff;color:#4b356c;font-size:.9rem}
@@ -78,12 +78,12 @@ html{scroll-padding-bottom:calc(var(--composer-height) + 28px + env(safe-area-in
 #quota-status,.choices,#outcome-prompt{scroll-margin-bottom:calc(var(--composer-height) + 24px)}
 .choices{margin-bottom:18px}
 .composer button:disabled{opacity:.45;cursor:not-allowed}
-/* Slice20 mock1: one decision row (3 outcomes) + free-form composer; secondary in settings */
+/* Slice20 mock1: one decision row area (four outcomes) + free-form composer; secondary in settings */
 .choices{margin-bottom:6px}
 #settings .more-actions{margin-top:12px}
 /* Slice21 390 mobile polish: zero overflow, voice/text handoff, session progress */
 *,*::before,*::after{box-sizing:border-box}html,body{max-width:100%;overflow-x:hidden}img,svg,video{max-width:100%;height:auto}main,.chat,#game-area,.reply,.box.game{min-width:0;max-width:100%}
-.choices{display:grid;grid-template-columns:repeat(3,minmax(0,1fr))}.choices button{min-width:0;overflow-wrap:anywhere}
+.choices{display:grid;grid-template-columns:repeat(2,minmax(44px,1fr))}.choices button{min-width:0;overflow-wrap:anywhere}
 .composer-row{display:flex;min-width:0}.composer textarea{min-width:0;flex:1 1 auto}.composer button{flex:none}
 #voice-note{min-width:52px;padding:10px 8px;background:#ece7f5;color:#35244e}#voice-note[aria-pressed="true"]{background:#b3261e;color:#fff}
 #session-progress{font-weight:650;color:#4b356c;margin-top:4px}
@@ -708,7 +708,7 @@ D('reset').onclick=()=>{
   return;
  }
  resetArmed=false;clearTimeout(resetArmTimer);D('reset').textContent='Reset demo';consumeShareLink();
- resetCoachScope();exitChildMode();lastOutcome=null;quotaRemaining=null;hideToast();D('quota-banner').hidden=true;
+ resetCoachScope();exitChildMode();quotaRemaining=null;hideToast();D('quota-banner').hidden=true;
  try{for(const k of [copyKey,copyKey+':pending',key,key+':pending'])localStorage.removeItem(k);}catch{}
  guestRecovery=false;guestReadFailed=false;refreshGuestRecovery();
  s=fresh();composerDraft='';D('note').value='';D('settings').open=false;
@@ -969,22 +969,13 @@ function drawOutcomeButtons(choice){
  }
  for(const b of document.querySelectorAll('[data-result]')){b.setAttribute('aria-pressed','false');b.classList.remove('primary');}for(const b of document.querySelectorAll('[data-result]'))b.disabled=s.nextId>=Number.MAX_SAFE_INTEGER;
 }
-let lastOutcome=null;
 function recordTurn(result,note=''){
- const now=Date.now();
- if(lastOutcome&&lastOutcome.result===result&&now-lastOutcome.at<2500&&s.history.length===lastOutcome.historyLength){
-   const game=currentGame(s);
-   const ack='Already recorded: '+labels[result]+' for that game — no double-count, progress unchanged ('+s.history.length+' recorded, rung '+(next(s).r+1)+' of 6). Next game inline below: '+game.title+'.';
-   persistConversation([...(s.conversation??[]),{role:'assistant',text:ack,gameTitle:game.title}]);
-   render();showToast('Already recorded — no double-count.');return;
- }
  if(outcomeFrameBusy)return;
- const sensitive=developmentalConcern(note)||emergencySignal(note)||dangerousMaterial(note)||physicalDangerSignal(note);const before=s;let updated=add(before,result,sensitive?'':note,before.nextId);
+ const sensitive=developmentalConcern(note)||emergencySignal(note)||medicalSignal(note)||dangerousMaterial(note)||physicalDangerSignal(note);const before=s;let updated=add(before,result,sensitive?'':note,before.nextId);
  if(updated===before)return;
  outcomeFrameBusy=true;
  composerDraft='';s={...updated,awaitingSetup:false};
  if(disengagedSignal(note)){const pivot=flexibleGame({...s,flex:{mode:'no-toy',interest:s.intake?.interest}},'',0);s={...s,track:pivot.track,override:pivot,flex:pivot.flex};}
- lastOutcome={result,at:now,historyLength:s.history.length};
  const game=currentGame(s),utterance=labels[result]+(note&&!sensitive?'. Parent observed: '+note:'');
  const reply={alone:'Nice. They found their own way.',help:'Your help gave them a way in. Give them a little more time before the next hint.',tried:'Trying is part of play. You can model it once, then wait.',unknown:'No need to push it. See what catches their attention next.'}[result];
  const rungBefore=next(before).r,rungAfter=next(s).r,easier=rungAfter<rungBefore?' We stepped to an easier rung on purpose — that is progress, not lost progress: an easier win rebuilds momentum.':'';

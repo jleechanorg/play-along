@@ -279,9 +279,9 @@ function ChatScreen(props: {
         )}
       </ThreadPrimitive.MessagesFlatList>
       <View style={styles.decisionRow}>
-        {turns > 0 && props.hasCard ? QUICK_REPLIES.map(label => (
+        {turns > 0 && props.hasCard ? QUICK_REPLIES.map(({ id, label }) => (
           <ThreadPrimitive.Suggestion
-            key={label} prompt={label} send disabled={isRunning}
+            key={id} prompt={label} custom={{ playAlongOutcome: id }} send disabled={isRunning}
             accessibilityLabel={label}
             onPressIn={() => setPicked(label)}
             style={[styles.decision, picked === label && styles.decisionPicked, isRunning && styles.decisionDisabled]}
@@ -373,7 +373,7 @@ const styles = StyleSheet.create({
   msgText: { fontSize: 16, lineHeight: 23 },
   userText: { color: '#fff' },
   decisionRow: { minHeight: 56, flexDirection: 'row', gap: 8, paddingHorizontal: 16, paddingVertical: 6, maxWidth: 720, width: '100%', alignSelf: 'center' },
-  decision: { flex: 1, minWidth: 0, borderWidth: 1, borderColor: '#c9bfff', borderRadius: 14, paddingHorizontal: 6, paddingVertical: 10, alignItems: 'center', justifyContent: 'center', backgroundColor: '#f7f4ff' },
+  decision: { flex: 1, minWidth: 44, minHeight: 44, borderWidth: 1, borderColor: '#c9bfff', borderRadius: 14, paddingHorizontal: 6, paddingVertical: 10, alignItems: 'center', justifyContent: 'center', backgroundColor: '#f7f4ff' },
   decisionPicked: { backgroundColor: '#6d4bd8', borderColor: '#6d4bd8' },
   decisionDisabled: { opacity: 0.55 },
   decisionText: { fontSize: 14, fontWeight: '600', textAlign: 'center' },

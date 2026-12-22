@@ -4,15 +4,25 @@
 import { parseAgeMonths, interestUpdate, localTurnSignal, sensitiveReplySignal, developmentalConcern, medicalSignal, injectionSignal, privacySignal, mergeConstraints, cleanInterestCandidate, parseFlex, fixPronounGrammar, repairTruncatedPlay, playIsTruncated } from './logic.ts';
 
 export type Track = 'memory' | 'communication' | 'problem_solving' | 'social_pretend';
-export interface Session { ageMonths: number; track: Track; rung: number; interest?: string; materials?: string; note?: string; ageKnown?: boolean; ageAsks?: number; constraints?: string }
+export interface Session { ageMonths: number; track: Track; rung: number; interest?: string; materials?: string; note?: string; ageKnown?: boolean; ageAsks?: number; constraints?: string; outcomeReceiptIds?: string[] }
 export interface GameCardData { title: string; play: string; watch_for: string; script: string }
 // Structural subset of the kit's ChatMessage (role + text parts); `content`
 // is kept so plain {role, content} fixtures stay valid in tests.
 export type MsgPart = { type: string; text?: string; toolName?: string; args?: unknown };
 // assistant-ui ThreadMessage: content is a part array (no `parts` field);
 // plain fixtures may use content:string or parts[]. Handle all three.
-export interface Msg { id?: string; role: string; content?: string | readonly MsgPart[]; parts?: readonly MsgPart[] }
-export const QUICK_REPLIES = ['Did it alone', 'With help', 'Not yet / not into it'];
+export interface Msg { id?: string; role: string; content?: string | readonly MsgPart[]; parts?: readonly MsgPart[]; metadata?: { custom?: Record<string, unknown> } }
+export const QUICK_REPLIES = [
+  { id: 'alone', label: 'Did it alone' },
+  { id: 'help', label: 'With help' },
+  { id: 'tried', label: 'Tried, not yet' },
+  { id: 'unknown', label: 'Not interested / unsure' },
+] as const;
+export type Outcome = 'alone' | 'help' | 'notyet';
+export const OUTCOME_RECEIPT_LIMIT = 40;
+export function validOutcomeReceiptId(id: unknown): id is string {
+  return typeof id === 'string' && /^[A-Za-z0-9_-]{1,64}$/.test(id);
+}
 
 export function msgParts(m: Msg): readonly MsgPart[] {
   if (Array.isArray(m.content)) return m.content;
@@ -33,11 +43,13 @@ export function previousCards(messages: readonly Msg[]): string[] {
   }
   return out.slice(-6);
 }
-export function outcomeOf(text: string): 'alone' | 'help' | 'notyet' | undefined {
-  if (/^did it alone$/i.test(text.trim())) return 'alone';
-  if (/^with help$/i.test(text.trim())) return 'help';
-  if (/^not yet/i.test(text.trim())) return 'notyet';
-  return undefined;
+export function outcomeOf(message: Msg | undefined): Outcome | undefined {
+  if (message?.role !== 'user' || !validOutcomeReceiptId(message.id)) return undefined;
+  const action = QUICK_REPLIES.find(reply => reply.id === message.metadata?.custom?.playAlongOutcome);
+  if (!action || action.label !== msgText(message)) return undefined;
+  // Both explicit de-escalation buttons choose an easier rung, as on web.
+  // Keep their visible labels distinct without changing the backend enum.
+  return action.id === 'tried' || action.id === 'unknown' ? 'notyet' : action.id;
 }
 
 export function buildAsk(messages: readonly Msg[], s: Session, turnId: string) {
@@ -61,7 +73,7 @@ export function buildAsk(messages: readonly Msg[], s: Session, turnId: string) {
     const text = msgText(m).replace(/[\u0000-\u001f\u007f]/g, ' ').slice(0, Math.min(280, budget));
     if (text.trim()) { history.unshift({ role: m.role === 'assistant' ? 'assistant' : 'user', text }); budget -= text.length; }
   }
-  const outcome = outcomeOf(msgText(last));
+  const outcome = outcomeOf(last);
   return {
     turn_id: turnId, message: msgText(last).slice(0, 1200),
     age_months: Math.min(36, Math.max(6, s.ageMonths)), track: s.track,
@@ -116,10 +128,10 @@ export function guestHeaders(guestId: string): Record<string, string> {
   return { 'Content-Type': 'application/json', 'X-PlayAlong-Mode': 'demo', 'X-PlayAlong-Guest-Id': guestId };
 }
 
-export function updateSession(s: Session, text: string): Session {
+export function updateSession(s: Session, text: string, outcome?: Outcome): Session {
   if (s.interest && !cleanInterestCandidate(s.interest)) s.interest = undefined;
-  if (/^did it alone$/i.test(text.trim())) s.rung = Math.min(6, s.rung + 1);
-  else if (/^not yet/i.test(text.trim())) s.rung = Math.max(1, s.rung - 1);
+  if (outcome === 'alone') s.rung = Math.min(6, s.rung + 1);
+  else if (outcome === 'notyet') s.rung = Math.max(1, s.rung - 1);
   const months = parseAgeMonths(text);
   if (months !== null && months >= 6 && months <= 48) { s.ageMonths = Math.min(36, months); s.ageKnown = true; }
   s.constraints = mergeConstraints(s.constraints, text);
