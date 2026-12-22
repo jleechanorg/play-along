@@ -11,7 +11,7 @@
 // SDK, no Uniwind/Tailwind: the primitives are unstyled and we style
 // them with plain RN styles.
 import type { ChatModelAdapter, ChatModelRunResult, ThreadAssistantMessagePart } from '@assistant-ui/react-native';
-import { localTurn, flexibleGame, localTurnSignal, disengagedSignal, cleanInterest, explicitMechanicMaterialSignal, guaranteeSignal, freezeCushionSignal, fixPronounGrammar, repairTruncatedPlay, playIsTruncated, contextAck, mirrorPronouns, statedPronoun } from './logic.ts';
+import { localTurn, flexibleGame, localTurnSignal, disengagedSignal, cleanInterest, explicitMechanicMaterialSignal, guaranteeSignal, freezeCushionSignal, developmentalConcern, fixPronounGrammar, repairTruncatedPlay, playIsTruncated, contextAck, mirrorPronouns, statedPronoun } from './logic.ts';
 import { buildAsk, guestHeaders, msgParts, msgText, outcomeOf, parseAnswer, previousCards, updateSession, type Answer, type GameCardData, type Msg, type Session } from './transport.ts';
 import { runStreamingTurn, RetractError } from './streaming.ts';
 
@@ -357,8 +357,13 @@ export function createAssistantChatModel(opts: {
       // message ids can be short, so sanitize + pad deterministically.
       const rawId = String(lastUser?.id ?? Date.now().toString(36)).replace(/[^A-Za-z0-9_-]/g, '-');
       const turnId = ('turn-' + rawId).padEnd(20, '0').slice(0, 64);
-      const session = updateSession({ ...opts.getSession() }, text);
-      opts.onSession?.(session);
+      // A concern is answered locally, but even parsing its age, pronouns,
+      // or "not yet" prefix into the session would persist sensitive context.
+      const session = { ...opts.getSession() };
+      if (!developmentalConcern(text)) {
+        updateSession(session, text);
+        opts.onSession?.(session);
+      }
 
       let answer: Answer;
       let isLocalAnswer = false;

@@ -1,5 +1,7 @@
 import test from 'node:test'; import assert from 'node:assert';
 import { revealChunks, similarTitle, dedupeAnswer, createAssistantChatModel } from '../src/assistantAdapter.ts';
+import { boundConversation } from '../src/state.ts';
+import { filterSyncRows } from '../src/cloudSync.ts';
 const session = () => ({ageMonths:36,track:'social_pretend',rung:4,interest:'dinosaurs, blocks'});
 const msg = (role,text,id) => ({id:id||role+'-1',role,content:[{type:'text',text}],parts:[{type:'text',text}]});
 async function collect(gen){const out=[];for await(const x of gen)out.push(x);return out;}
@@ -47,4 +49,47 @@ test('adapter busy 429 gives friendly local game, no quota copy', async () => {
   assert.match(last[0].text,/Lots of families are playing/);
   assert.ok(!/quota|paused|limit/i.test(last[0].text));
   assert.ok(last[1].args.script.includes('“'));
+});
+
+test('developmental concerns never update saved session or enter follow-up history', async () => {
+  const original = {...session(), ageMonths:24, ageKnown:true};
+  let current = {...original};
+  const saves = [], requests = [];
+  const model = createAssistantChatModel({
+    apiBase:'', guestId:'guest-1234567890', getSession:() => current,
+    onSession:next => {current = next; saves.push({...next});}, sleepFn:async () => {},
+    fetchFn:async (url,init) => {
+      requests.push({url,body:JSON.parse(init.body)});
+      return new Response(JSON.stringify({reply:'Try a quiet game.',card:{title:'Quiet Dino Nest',play:'Build a nest.',watch_for:'Placing a block.'}}),{status:200});
+    },
+  });
+  const messages = [];
+  const run = () => collect(model.run({messages,abortSignal:new AbortController().signal,runConfig:{},context:{}}));
+  for (const [i,text] of ["Not yet saying any words, and I'm worried.", "I'm worried she is not walking at 18 months."].entries()) {
+    const user = msg('user',text,'concern-'+i);
+    messages.push(user);
+    const updates = await run();
+    const last = updates.at(-1).content;
+    assert.match(last[0].text,/pediatrician/i);
+    assert.match(last[0].text,/doesn't diagnose|can't tell/i);
+    assert.ok(!last.some(p => p.type === 'tool-call'));
+    messages.push(msg('assistant',last[0].text,'local-'+i));
+  }
+  assert.deepEqual({current,saves,requests},{current:original,saves:[],requests:[]},'private local turns never update age, rung, constraints or persist session');
+  const rows = messages.map(m => ({role:m.role,text:m.parts[0].text}));
+  assert.deepEqual(boundConversation(rows),[],'both actual concern turns are excluded from device conversation');
+  assert.deepEqual(filterSyncRows(rows),[],'both actual concern turns are excluded from cloud conversation');
+  messages.push(msg('user','Build a nest with blocks','ordinary'));
+  await run();
+  assert.deepEqual(requests.map(x=>x.url),['/api/chat/stream','/api/chat']);
+  for (const {body} of requests) {
+    assert.equal(body.age_months,24);
+    assert.equal(body.rung,4);
+    assert.equal(body.constraints,undefined);
+    assert.doesNotMatch(JSON.stringify(body),/not walking|18 months|saying any words|pediatrician/i);
+  }
+  assert.equal(saves.length,1,'ordinary play still saves');
+  messages.push(msg('user','Not yet / not into it','explicit-outcome'));
+  await run();
+  assert.equal(current.rung,3,'explicit outcome still updates difficulty');
 });
