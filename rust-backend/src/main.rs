@@ -4865,6 +4865,19 @@ fn capacity_explicit_inventory(a: &Ask) -> Option<Vec<String>> {
                     saw_time = true;
                     continue;
                 }
+                // Digits can describe an explicitly named material
+                // quantity, just as one/two/three do. Never skip a
+                // numeral to authorize a later unrelated theme.
+                if token.bytes().all(|b| b.is_ascii_digit()) {
+                    let next_material = tokens.clone().find(|word|
+                        !matches!(*word, "large" | "soft" | "clean" | "wooden" | "empty"));
+                    if token.parse::<u64>().is_ok_and(|count| count > 0)
+                        && next_material.is_some_and(|name|
+                            NAMES.iter().any(|known| has_word(name, known))) {
+                        continue;
+                    }
+                    break;
+                }
                 if matches!(token, "a" | "an" | "the" | "only" | "just" | "one" | "two"
                     | "three" | "and" | "some" | "large" | "soft" | "clean"
                     | "wooden" | "empty") { continue; }
@@ -4937,8 +4950,45 @@ fn seated_material_loop(a: &Ask, materials: &[String]) -> Option<Answer> {
         words.into(), &format!("Notice {cue}.")))
 }
 
+// A capacity card without positive stock uses the same no-prop
+// decision for ordinary and explicit requests. The noncapacity
+// explicit phrasing grammar remains unchanged.
+fn seated_no_prop_allowed(a: &Ask) -> bool {
+    if a.note.as_deref().is_some_and(|s| !s.trim().is_empty())
+        || !matches!(norm_text(a.constraints.as_deref().unwrap_or("")).trim(),
+            "" | "no materials" | "no toys" | "no props") {
+        return false;
+    }
+    matches!(seated_explicit_request_mode(a),
+        Some(LoopFallbackMode::Open | LoopFallbackMode::NoProps))
+}
+
+// Caregiver context and actual inventory may occupy separate clauses,
+// but an explicit request (including a detached modifier) must retain
+// its established finite grammar, even if other stock is available.
+fn seated_explicit_request_mode(a: &Ask) -> Option<LoopFallbackMode> {
+    let message = current_text(a);
+    let mut combined = LoopFallbackMode::Open;
+    let mut seen_request = false;
+    for clause in message.split(['.', '!', '?', ';']).map(str::trim) {
+        let mode = if explicit_loop_request(clause) {
+            seen_request = true;
+            explicit_loop_inline_mode(clause)?
+        } else if seen_request && ["with ", "without ", "using ",
+            "no toys", "no props", "no materials"].iter().any(|p| clause.starts_with(*p)) {
+            explicit_loop_inline_mode(&format!("serve-and-return game {clause}"))?
+        } else { continue };
+        combined = match (combined, mode) {
+            (LoopFallbackMode::Open, next) | (next, LoopFallbackMode::Open) => next,
+            (first, second) if first == second => first,
+            _ => return None,
+        };
+    }
+    Some(combined)
+}
+
 fn seated_no_prop_loop(a: &Ask) -> Answer {
-    let mut answer = serve_and_return_fallback(a);
+    let mut answer = serve_and_return_answer(a, serve_and_return_plan_for_props(a, true));
     let seated = if effective_quiet(a, &ask_text(a)) {
         "Stay seated; no bending or fetching. Keep every sound soft."
     } else {
@@ -4979,12 +5029,12 @@ fn round1_fallback_inner(a: &Ask) -> Answer {
         // or fetch. Retain named materials as an already-visible focus.
         if capacity_loop && a.age_months <= 18 {
             if let Some(answer) = seated_material_loop(a, &materials) { return answer; }
-            if loop_bound_fallback_allowed(a) { return seated_no_prop_loop(a); }
+            if seated_no_prop_allowed(a) { return seated_no_prop_loop(a); }
         }
         if let Some(interest) = interest_fallback(a) { return interest; }
         // No named material or playable interest variant: use the same
         // typed, age/track-sensitive no-prop loop as ordinary fallback.
-        if capacity_loop && materials.is_empty() && loop_bound_fallback_allowed(a) {
+        if capacity_loop && materials.is_empty() && seated_no_prop_allowed(a) {
             return seated_no_prop_loop(a);
         }
     }
@@ -6949,6 +6999,43 @@ fn cue_loop_requested(a: &Ask) -> bool {
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum LoopFallbackMode { Open, SoftToy, NoProps }
 
+// Keep the finite explicit request grammar shared by both capacity
+// and noncapacity paths. A modifier cannot silently vanish.
+fn explicit_loop_inline_mode(message: &str) -> Option<LoopFallbackMode> {
+    let message = message.trim().trim_end_matches(['.', '!', '?']);
+    let mut inline = LoopFallbackMode::Open;
+    // A free-text modifier is not an empty constraint. Parse only
+    // recognized clauses and fail closed on any other added content.
+    let mut base = message;
+    for (suffix, mode) in [
+        (" with no materials", LoopFallbackMode::NoProps),
+        (" with no toys", LoopFallbackMode::NoProps),
+        (" with no props", LoopFallbackMode::NoProps),
+        (" without materials", LoopFallbackMode::NoProps),
+        (" without toys", LoopFallbackMode::NoProps),
+        (" no materials", LoopFallbackMode::NoProps),
+        (" no toys", LoopFallbackMode::NoProps),
+        (" no props", LoopFallbackMode::NoProps),
+        (" with only a soft toy", LoopFallbackMode::SoftToy),
+        (" only a soft toy", LoopFallbackMode::SoftToy),
+    ] {
+        if let Some(prefix) = base.strip_suffix(suffix) {
+            base = prefix.trim().trim_end_matches([',', ';']);
+            inline = mode;
+            break;
+        }
+    }
+    let base = base.replace("serve-and-return", "serve_return")
+        .replace("serve and return", "serve_return").replace("serve & return", "serve_return");
+    if base.split(|c: char| c.is_whitespace() || c == ',' || c == ';')
+        .filter(|word| !word.is_empty()).any(|word| !matches!(word,
+            "a" | "the" | "please" | "give" | "us" | "me" | "can" | "could" | "you"
+            | "suggest" | "show" | "game" | "activity" | "serve_return")) {
+        return None;
+    }
+    Some(inline)
+}
+
 fn loop_fallback_mode(a: &Ask) -> Option<LoopFallbackMode> {
     if !cue_loop_requested(a) || a.note.as_deref().is_some_and(|s| !s.trim().is_empty()) {
         return None;
@@ -6962,38 +7049,9 @@ fn loop_fallback_mode(a: &Ask) -> Option<LoopFallbackMode> {
     };
     let message = norm_text(&a.message);
     let message = message.trim().trim_end_matches(['.', '!', '?']);
-    let mut inline = LoopFallbackMode::Open;
-    if explicit_loop_request(message) {
-        // A free-text modifier is not an empty constraint. Parse only
-        // recognized clauses and fail closed on any other added content.
-        let mut base = message;
-        for (suffix, mode) in [
-            (" with no materials", LoopFallbackMode::NoProps),
-            (" with no toys", LoopFallbackMode::NoProps),
-            (" with no props", LoopFallbackMode::NoProps),
-            (" without materials", LoopFallbackMode::NoProps),
-            (" without toys", LoopFallbackMode::NoProps),
-            (" no materials", LoopFallbackMode::NoProps),
-            (" no toys", LoopFallbackMode::NoProps),
-            (" no props", LoopFallbackMode::NoProps),
-            (" with only a soft toy", LoopFallbackMode::SoftToy),
-            (" only a soft toy", LoopFallbackMode::SoftToy),
-        ] {
-            if let Some(prefix) = base.strip_suffix(suffix) {
-                base = prefix.trim().trim_end_matches([',', ';']);
-                inline = mode;
-                break;
-            }
-        }
-        let base = base.replace("serve-and-return", "serve_return")
-            .replace("serve and return", "serve_return").replace("serve & return", "serve_return");
-        if base.split(|c: char| c.is_whitespace() || c == ',' || c == ';')
-            .filter(|word| !word.is_empty()).any(|word| !matches!(word,
-                "a" | "the" | "please" | "give" | "us" | "me" | "can" | "could" | "you"
-                | "suggest" | "show" | "game" | "activity" | "serve_return")) {
-            return None;
-        }
-    }
+    let inline = if explicit_loop_request(message) {
+        explicit_loop_inline_mode(message)?
+    } else { LoopFallbackMode::Open };
     // Ordinary free text is not an inventory; do not invent props.
     let mode = match (dedicated, inline) {
         (LoopFallbackMode::Open, mode) | (mode, LoopFallbackMode::Open) => mode,
@@ -7016,11 +7074,15 @@ fn loop_bound_fallback_allowed(a: &Ask) -> bool {
 }
 
 fn serve_and_return_plan(a: &Ask) -> PlayLoop {
+    serve_and_return_plan_for_props(a, loop_no_props(a))
+}
+
+fn serve_and_return_plan_for_props(a: &Ask, no_props: bool) -> PlayLoop {
     let (title, serve, cue, response, script) = match (&a.track, a.age_months) {
-        (Track::Memory, 6..=18) if loop_no_props(a) => ("Hands-only peekaboo",
+        (Track::Memory, 6..=18) if no_props => ("Hands-only peekaboo",
             "Hide your own face behind your hands", "their look toward your hands",
             "show your face from behind your hands", "Where am I?"),
-        (Track::ProblemSolving, _) if loop_no_props(a) => ("Show a hand move",
+        (Track::ProblemSolving, _) if no_props => ("Show a hand move",
             "Show one simple hand move", "their gesture in reply",
             "copy that gesture back", "Want to try?"),
         (Track::Memory, 6..=18) => ("Soft toy reveal", "Hide the large soft toy",
@@ -7131,7 +7193,10 @@ fn serve_and_return_violation(a: &Ask, card: &Card) -> Option<&'static str> {
 }
 
 fn serve_and_return_fallback(a: &Ask) -> Answer {
-    let plan = serve_and_return_plan(a);
+    serve_and_return_answer(a, serve_and_return_plan(a))
+}
+
+fn serve_and_return_answer(a: &Ask, plan: PlayLoop) -> Answer {
     let mut answer = Answer {
         reply: "Try one small turn together. Wait for their cue before you respond.".into(),
         card: Card {
@@ -7392,18 +7457,30 @@ async fn admit(app: &Config, headers: &HeaderMap, a: &Ask)
 /// the same way rather than conflicting.
 fn fallback_reply_and_card(a: &Ask) -> (String, Option<Card>) {
     if capacity_parent_request(a) && cue_loop_requested(a) {
+        // Check the explicit request itself before selecting any
+        // seated variant: available stock cannot excuse an unrecognized
+        // modifier, and soft-toy wording must have positively named stock.
+        let explicit_mode = seated_explicit_request_mode(a);
+        let soft_toy_unconfirmed = explicit_mode == Some(LoopFallbackMode::SoftToy) && {
+            let materials = capacity_named_materials(a);
+            materials.is_empty() || !materials.iter().all(|m| has_word(m, "toy"))
+        };
+        if explicit_mode.is_none() || soft_toy_unconfirmed {
+            return ("You can stay seated. Tell me what material is already in view and which limit you'd like to keep.".into(), None);
+        }
         if capacity_explicit_inventory(a).as_ref().is_some_and(Vec::is_empty) {
             return ("You can stay seated. What material is already in view? I couldn't match the one you mentioned to a safe game.".into(), None);
         }
         // Do not let an unrecognized constraint or note fall through to
         // the older context fallback, which can infer props from themes.
-        if capacity_named_materials(a).is_empty() && !loop_bound_fallback_allowed(a)
-            && interest_fallback(a).is_none() {
+        if capacity_named_materials(a).is_empty() && !seated_no_prop_allowed(a)
+            && (explicit_loop_request(&current_text(a)) || interest_fallback(a).is_none()) {
             return ("You can stay seated. Would a hands-and-voices game fit, or is something already in view?".into(), None);
         }
     }
-    let mut answer = if cue_loop_requested(a)
-        && (!capacity_parent_request(a) || explicit_loop_request(&norm_text(&a.message))) {
+    // The seated/material-bound route owns every capacity new card,
+    // regardless of how the caregiver phrases the request.
+    let mut answer = if cue_loop_requested(a) && !capacity_parent_request(a) {
         if !loop_bound_fallback_allowed(a) {
             return ("I couldn't give a game that both follows your limits and responds to the same cue. Tell me what you'd like to keep or change.".into(), None);
         }
@@ -12456,6 +12533,123 @@ let repair = repair_text(&bodies, 1);
             assert!(play.contains("no bending or fetching") && play.contains("pause for")
                 && !play.contains(forbidden), "{interest}: {payload}");
         }
+    }
+
+    #[test]
+    fn seated_explicit_serve_and_return_uses_same_grounded_route() {
+        // Explicit wording must not bypass the caregiver's no-fetch
+        // context, infer a toy from interest, or use the Open toy plan.
+        for (age, track, expected_cue) in [
+            (12, Track::Memory, "their look toward your hands"),
+            (36, Track::ProblemSolving, "their gesture in reply"),
+        ] {
+            for request in ["What can we play sitting down?",
+                "Please give us a serve-and-return game."] {
+                let mut a = ask(&format!("I am exhausted. She likes cars. {request}"), age);
+                a.track = match &track {
+                    Track::Memory => Track::Memory, _ => Track::ProblemSolving,
+                };
+                a.interest = Some("cars".into());
+                // The same grounded, no-prop raw and visible routes
+                // are used for both wordings; no assumed toy.
+                assert!(capacity_parent_request(&a) && cue_loop_requested(&a));
+                assert!(capacity_named_materials(&a).is_empty());
+                let raw = round1_fallback(&a);
+                assert!(valid_answer(&raw), "{request}: {raw:?}");
+                let payload = capacity_fallback_payload(&a);
+                let play = payload["card"]["play"].as_str().unwrap();
+                let watch = payload["card"]["watch_for"].as_str().unwrap();
+                // The caregiver described "she"; both play and watch
+                // use the same mirrored cue.
+                let cue = expected_cue.replace("their ", "her ");
+                assert!(play.contains("Pretend a little car") && play.contains("no bending or fetching")
+                    && play.contains(&format!("pause for {cue}; then ")), "{request}: {payload}");
+                assert_eq!(watch, format!("Notice {cue}."));
+                assert!(!play.contains("large soft toy") && !play.contains("roll the car"), "{payload}");
+            }
+        }
+        // Conversely, a current statement of availability is retained
+        // for both ordinary and explicit wording, without invented props.
+        for request in ["What can we play sitting down?",
+            "Please give us a serve-and-return game."] {
+            let mut a = ask(&format!("I am exhausted. We have a car. {request}"), 36);
+            a.interest = Some("cars".into());
+            assert_eq!(capacity_named_materials(&a), vec!["car".to_owned()]);
+            let raw = round1_fallback(&a);
+            assert!(valid_answer(&raw), "{request}: {raw:?}");
+            let payload = capacity_fallback_payload(&a);
+            let play = payload["card"]["play"].as_str().unwrap();
+            let title = payload["card"]["title"].as_str().unwrap().to_lowercase();
+            let cue = payload["card"]["watch_for"].as_str().unwrap()
+                .strip_prefix("Notice ").unwrap().trim_end_matches('.');
+            assert!(title.contains("car") && !play.contains("Pretend a little car")
+                && play.contains("no bending or fetching")
+                && play.contains(&format!("pause for {cue}, then ")), "{request}: {payload}");
+        }
+        for request in [
+            "Please give us a serve-and-return game with only a paper tube.",
+            "Please give us a serve-and-return game with a paper tube.",
+        ] {
+            let mut unknown = ask(&format!("I am exhausted. {request}"), 36);
+            // An available, no-prop themed variant is not a license
+            // to ignore the explicit, unsupported material modifier.
+            unknown.interest = Some("dinosaurs".into());
+            assert!(capacity_fallback_payload(&unknown)["card"].is_null(), "{request}");
+            // Unrelated confirmed stock cannot override explicit
+            // unsupported modifiers, either.
+            unknown.message = format!("I am exhausted. We have a car. {request}");
+            unknown.interest = Some("cars".into());
+            assert!(capacity_fallback_payload(&unknown)["card"].is_null(), "{request}");
+        }
+        let detached = ask("I am exhausted. We have a car. Please give us a serve-and-return game; with a paper tube.", 36);
+        assert!(capacity_fallback_payload(&detached)["card"].is_null());
+        let no_props = ask("I am exhausted. I only have two minutes. Please give us a serve-and-return game with no props.", 36);
+        let payload = capacity_fallback_payload(&no_props);
+        let play = payload["card"]["play"].as_str().unwrap();
+        assert!(play.contains("no bending or fetching") && play.contains("two minutes")
+            && play.contains("pause for"), "{payload}");
+        let mut soft_toy = ask("I am exhausted. Please give us a serve-and-return game with only a soft toy.", 12);
+        soft_toy.track = Track::Memory;
+        let payload = capacity_fallback_payload(&soft_toy);
+        let play = payload["card"]["play"].as_str().unwrap();
+        assert!(play.contains("toy already in view") && play.contains("no bending or fetching")
+            && play.contains("pause for"), "{payload}");
+        let mut no_stock = ask("I am exhausted. We have a car. Please give us a serve-and-return game with no props.", 36);
+        no_stock.track = Track::ProblemSolving;
+        assert!(capacity_named_materials(&no_stock).is_empty());
+        let payload = capacity_fallback_payload(&no_stock);
+        let play = payload["card"]["play"].as_str().unwrap();
+        assert!(play.contains("Show one simple hand move") && play.contains("pause for")
+            && !play.contains("large soft toy") && !play.contains("roll the car"), "{payload}");
+        let mut unknown_constraint = ask("I am exhausted. Please give us a serve-and-return game.", 36);
+        unknown_constraint.constraints = Some("unrecognized constraint".into());
+        assert!(capacity_fallback_payload(&unknown_constraint)["card"].is_null());
+    }
+
+    #[test]
+    fn seated_capacity_material_quantity_matches_written_quantity() {
+        let mut numeric = ask("I am exhausted. We only have 2 cushions. What can we play sitting down?", 36);
+        let mut written = ask(&numeric.message.replace("2 cushions", "two cushions"), 36);
+        numeric.track = Track::ProblemSolving;
+        written.track = Track::ProblemSolving;
+        for a in [&numeric, &written] {
+            assert_eq!(capacity_explicit_inventory(a), Some(vec!["cushions".to_owned()]));
+            let raw = round1_fallback(a);
+            assert!(valid_answer(&raw), "{raw:?}");
+            let payload = capacity_fallback_payload(a);
+            let play = payload["card"]["play"].as_str().unwrap();
+            assert!(play.contains("cushions already in view") && play.contains("no bending or fetching")
+                && play.contains("pause for their look or point toward one detail, then name that exact choice"), "{payload}");
+            assert_eq!(payload["card"]["watch_for"], "Notice their look or point toward one detail.");
+        }
+        assert_eq!(capacity_fallback_payload(&numeric)["card"], capacity_fallback_payload(&written)["card"]);
+        numeric.message = "I am exhausted. We only have 2 soft cushions.".into();
+        assert_eq!(capacity_explicit_inventory(&numeric), Some(vec!["cushions".to_owned()]));
+        numeric.message = "I am exhausted. We only have 2 paper tubes, and she likes cars.".into();
+        assert_eq!(capacity_explicit_inventory(&numeric), Some(vec![]));
+        assert!(capacity_fallback_payload(&numeric)["card"].is_null());
+        numeric.message = "I am exhausted. We only have 0 cushions.".into();
+        assert_eq!(capacity_explicit_inventory(&numeric), Some(vec![]));
     }
 
     #[test]
