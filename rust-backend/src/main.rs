@@ -2659,7 +2659,8 @@ fn interest_fallback(a: &Ask) -> Option<Answer> {
     } else if hands_full {
         "Hands full: voice only, nothing to fetch or hold; they do the moving. "
     } else if exhausted || no_bend_context(&ask)
-        || any_phrase(&ask, &["sitting down", "sit down", "seated"]) {
+        || any_phrase(&ask, &["sitting down", "sit down", "seated",
+            "can't fetch", "cannot fetch", "cant fetch", "no fetching"]) {
         "You sit where you are, no bending or fetching; they do the moving. "
     } else {
         "Sit close together. "
@@ -2911,7 +2912,11 @@ fn interest_fallback(a: &Ask) -> Option<Answer> {
     let capacity_loop = capacity_parent_request(a) && cue_loop_requested(a);
     let inventory = if capacity_loop { capacity_explicit_inventory(a) } else { None };
     if inventory.as_ref().is_some_and(Vec::is_empty) { return None; }
-    let materials = inventory.unwrap_or_else(|| ask_materials(&ask));
+    // Interest words (including "likes cars") are not proof that
+    // a physical prop is in reach. The seated route uses only the
+    // bounded positive inventory; keep other routes' selection intact.
+    let materials = if capacity_loop { capacity_named_materials(a) }
+        else { ask_materials(&ask) };
     if !materials.is_empty() {
         let uses = variants.iter().any(|variant| {
             materials.iter().any(|m| has_word(
@@ -2929,9 +2934,9 @@ fn interest_fallback(a: &Ask) -> Option<Answer> {
     for (i, variant) in variants.iter().enumerate() {
         // A seated adult cannot fetch missing materials. Select the
         // exact declared prop set, not any variant in the same family.
-        if capacity_loop && ((!materials.is_empty()
-            && (variant.materials.is_empty() || !variant.materials.iter()
-                .all(|needed| materials.iter().any(|have| has_word(have, needed)))))
+        if capacity_loop && ((!materials.is_empty() && variant.materials.is_empty())
+            || !variant.materials.iter()
+                .all(|needed| materials.iter().any(|have| has_word(have, needed)))
             || variant.materials.iter().any(|needed| effective_ruled_out(a, needed))) {
             continue;
         }
@@ -4794,7 +4799,8 @@ fn capacity_parent_request(a: &Ask) -> bool {
     let ask = ask_text(a);
     any_phrase(&ask, &["exhausted", "no energy",
             "wiped out", "running on empty", "sleep deprived",
-            "sitting down", "sit down", "frustrated", "frustration",
+            "sitting down", "sit down", "can't fetch", "cannot fetch",
+            "cant fetch", "no fetching", "frustrated", "frustration",
             "nothing works", "fed up", "overwhelmed", "at my limit"])
         || (any_phrase(&ask, &["baby sleeping", "sibling napping",
                 "quieter please", "quiet please"])
@@ -4811,22 +4817,60 @@ fn capacity_explicit_inventory(a: &Ask) -> Option<Vec<String>> {
         "book", "scarf", "towel", "cardboard", "washcloth", "ball", "spoon",
         "bowl", "napkin", "boot", "cape", "pot", "car", "truck", "train", "bubble", "toy"];
     for text in [current_text(a), norm_text(a.constraints.as_deref().unwrap_or(""))] {
-        let clause = ["only have ", "we have ", "just have ", "with only ",
-            "have got ", "got some ", "using only "].iter().find_map(|cue|
-                text.split_once(*cue).map(|(_, tail)| tail))
-            .or_else(|| text.strip_prefix("only "));
-        if let Some(clause) = clause {
+        // Examine independent clauses in this scope. A time-only "only
+        // have" must not shadow an actual inventory elsewhere in the
+        // same message. Prefer restrictive material clauses, then the
+        // most recent declaration, before consulting older constraints.
+        let mut clauses = Vec::new();
+        for (cue, restrictive) in [
+            ("only have ", true), ("just have ", true), ("with only ", true),
+            ("using only ", true), ("we have ", false), ("have got ", false),
+            ("got some ", false), ("i have a ", false), ("i have an ", false),
+            ("i have some ", false), ("i have the ", false),
+            ("we've got ", false), ("i've got ", false),
+        ] {
+            for (start, _) in text.match_indices(cue) {
+                if text[..start].chars().next_back().is_some_and(char::is_alphanumeric) {
+                    continue;
+                }
+                clauses.push((restrictive, start, &text[start + cue.len()..]));
+            }
+        }
+        for (start, _) in text.match_indices("only ") {
+            let tail = &text[start + "only ".len()..];
+            if !tail.starts_with("have ")
+                && text[..start].rsplit(['.', ';', '?', '!']).next()
+                    .is_some_and(|prefix| prefix.trim().is_empty()) {
+                clauses.push((true, start, tail));
+            }
+        }
+        clauses.sort_by_key(|(restrictive, start, _)| (*restrictive, *start));
+        for (_, _, clause) in clauses.into_iter().rev() {
             let mut available: Vec<String> = Vec::new();
             // End at a sentence boundary or first unknown term; never
             // accidentally treat a later theme ("she loves cars") as stock.
             let clause = clause.split(['.', ';', '?', '!']).next().unwrap_or("");
-            for token in clause.split(|c: char| !c.is_alphanumeric()) {
-                if token.is_empty() { continue; }
+            let mut tokens = clause.split(|c: char| !c.is_alphanumeric())
+                .filter(|token| !token.is_empty()).peekable();
+            let time_unit = |word: &str| matches!(word,
+                "minute" | "minutes" | "min" | "mins" | "second" | "seconds" | "time");
+            let mut saw_time = false;
+            while let Some(token) = tokens.next() {
+                // A numeric duration is the same as a written one.
+                // Consume only time units here, not a later material or theme.
+                if (token.bytes().all(|b| b.is_ascii_digit())
+                    || matches!(token, "one" | "two" | "three"))
+                    && tokens.peek().is_some_and(|unit| time_unit(unit)) {
+                    tokens.next();
+                    saw_time = true;
+                    continue;
+                }
                 if matches!(token, "a" | "an" | "the" | "only" | "just" | "one" | "two"
                     | "three" | "and" | "some" | "large" | "soft" | "clean"
                     | "wooden" | "empty") { continue; }
-                if available.is_empty() && matches!(token, "minute" | "minutes" | "second" | "seconds" | "time") {
-                    return None;
+                if time_unit(token) {
+                    saw_time = true;
+                    continue;
                 }
                 if !NAMES.iter().any(|name| has_word(token, name)) { break; }
                 if !effective_ruled_out(a, token.trim_end_matches('s'))
@@ -4834,14 +4878,16 @@ fn capacity_explicit_inventory(a: &Ask) -> Option<Vec<String>> {
                     available.push(token.to_owned());
                 }
             }
+            if saw_time && available.is_empty() { continue; }
             return Some(available);
         }
     }
     None
 }
 
-// For a capacity card, explicit available material names take precedence
-// over history; when absent, retain the existing stated-material inventory.
+// On the seated path, themes and conversational history are not
+// inventory. Only positive, bounded current/constraint clauses can
+// authorize a physical material.
 fn capacity_named_materials(a: &Ask) -> Vec<String> {
     let ask = ask_text(a);
     if any_phrase(&ask, &["no materials", "no toys", "no toy", "no props",
@@ -4854,13 +4900,7 @@ fn capacity_named_materials(a: &Ask) -> Vec<String> {
     if let Some(explicit) = capacity_explicit_inventory(a) {
         return explicit;
     }
-    // Keep the older material vocabulary for nonexclusive guidance.
-    let explicit = ask_materials(&ask);
-    if explicit.is_empty() {
-        stated_materials(a).into_iter().map(str::to_owned).collect()
-    } else {
-        explicit.into_iter().filter(|m| !effective_ruled_out(a, m.trim_end_matches('s'))).collect()
-    }
+    Vec::new()
 }
 
 // An age/track-sensitive seated loop can use a single named material
@@ -7349,9 +7389,16 @@ async fn admit(app: &Config, headers: &HeaderMap, a: &Ask)
 /// was reserved, so the turn_id stays reusable and a retry is answered
 /// the same way rather than conflicting.
 fn fallback_reply_and_card(a: &Ask) -> (String, Option<Card>) {
-    if capacity_parent_request(a) && cue_loop_requested(a)
-        && capacity_explicit_inventory(a).as_ref().is_some_and(Vec::is_empty) {
-        return ("You can stay seated. What material is already in view? I couldn't match the one you mentioned to a safe game.".into(), None);
+    if capacity_parent_request(a) && cue_loop_requested(a) {
+        if capacity_explicit_inventory(a).as_ref().is_some_and(Vec::is_empty) {
+            return ("You can stay seated. What material is already in view? I couldn't match the one you mentioned to a safe game.".into(), None);
+        }
+        // Do not let an unrecognized constraint or note fall through to
+        // the older context fallback, which can infer props from themes.
+        if capacity_named_materials(a).is_empty() && !loop_bound_fallback_allowed(a)
+            && interest_fallback(a).is_none() {
+            return ("You can stay seated. Would a hands-and-voices game fit, or is something already in view?".into(), None);
+        }
     }
     let mut answer = if cue_loop_requested(a)
         && (!capacity_parent_request(a) || explicit_loop_request(&norm_text(&a.message))) {
@@ -12266,13 +12313,18 @@ let repair = repair_text(&bodies, 1);
     fn seated_capacity_interest_variants_respond_to_visible_child_cue() {
         // Exercise each rotation through the actual fallback and
         // capacity JSON projection, including deduped variant titles.
-        for (interest, count) in [
-            ("dinosaurs, blocks", 6), ("dinosaurs", 4), ("blocks", 3),
-            ("cars", 3), ("music", 3), ("bubbles", 3), ("ball", 3),
-            ("pot and spoon", 3), ("cats", 3), ("books", 3),
-            ("rainbows", 3),
+        for (interest, count, available) in [
+            ("dinosaurs, blocks", 6, "blocks"), ("dinosaurs", 4, ""), ("blocks", 3, "blocks"),
+            ("cars", 3, "a car"), ("music", 3, ""), ("bubbles", 3, "bubbles"), ("ball", 3, "a ball"),
+            ("pot and spoon", 3, "a pot, a spoon and cups"), ("cats", 3, ""), ("books", 3, ""),
+            ("rainbows", 3, ""),
         ] {
-            let mut a = ask("I am exhausted. What can we play sitting down?", 36);
+            let message = if available.is_empty() {
+                "I am exhausted. What can we play sitting down?".to_owned()
+            } else {
+                format!("I am exhausted. We have {available}. What can we play sitting down?")
+            };
+            let mut a = ask(&message, 36);
             a.interest = Some(interest.into());
             let mut seen = std::collections::HashSet::new();
             for _ in 0..count {
@@ -12327,7 +12379,7 @@ let repair = repair_text(&bodies, 1);
         let payload = capacity_fallback_payload(&unknown);
         assert!(payload["card"].is_null(), "unknown inventory must not offer unrelated props: {payload}");
         // An infant gets a look/sound cue, not a stomp, build or fetch.
-        let mut infant = ask("I am exhausted. What can we play sitting down?", 12);
+        let mut infant = ask("I am exhausted. We have blocks. What can we play sitting down?", 12);
         infant.interest = Some("dinosaurs and blocks".into());
         infant.track = Track::Memory;
         let payload = capacity_fallback_payload(&infant);
@@ -12352,12 +12404,102 @@ let repair = repair_text(&bodies, 1);
     }
 
     #[test]
+    fn seated_capacity_interest_does_not_confirm_physical_materials() {
+        let mut a = ask("I am exhausted. She likes cars. What can we play sitting down?", 36);
+        a.interest = Some("cars".into());
+        // Neither the current theme nor an older interest turn is inventory.
+        a.history.push(HistoryTurn { role: HistoryRole::User, text: "She likes cars.".into() });
+        assert!(capacity_named_materials(&a).is_empty());
+        let payload = capacity_fallback_payload(&a);
+        let play = payload["card"]["play"].as_str().unwrap();
+        assert!(play.contains("Pretend a little car") && play.contains("no bending or fetching"), "{payload}");
+        assert!(play.contains("pause for") && !play.contains("roll the car")
+            && !play.contains("push the car") && !play.contains("drive the car"), "{payload}");
+
+        let mut direct = ask("I can't fetch anything. She likes cars. What can we play?", 36);
+        direct.interest = Some("cars".into());
+        let payload = capacity_fallback_payload(&direct);
+        let play = payload["card"]["play"].as_str().unwrap();
+        assert!(play.contains("Pretend a little car") && play.contains("no bending or fetching"), "{payload}");
+
+        // An actual positive availability statement allows the physical
+        // car variants, not merely an interest or previous-card title.
+        a.message = "I am exhausted. We have a toy car. What can we play sitting down?".into();
+        assert!(capacity_named_materials(&a).iter().any(|m| has_word(m, "car")));
+        let payload = capacity_fallback_payload(&a);
+        let play = payload["card"]["play"].as_str().unwrap();
+        let title = payload["card"]["title"].as_str().unwrap().to_lowercase();
+        assert!(title.contains("car") && !play.contains("Pretend a little car"), "{payload}");
+        assert!(play.contains("pause for"), "{payload}");
+
+        // Other authored physical prop families have the same fence.
+        // Blocks in an interest field or a history turn do not mean the
+        // caregiver can reach them now.
+        for (interest, forbidden) in [
+            ("dinosaurs and blocks", "build a block tower"), ("blocks", "stack blocks"),
+            ("bubbles", "blow one bubble"), ("ball", "roll one large"),
+            ("pot and spoon", "tap their own pot"),
+        ] {
+            let mut a = ask("I am exhausted. What can we play sitting down?", 36);
+            a.interest = Some(interest.into());
+            a.history.push(HistoryTurn { role: HistoryRole::User, text: format!("They like {interest}.") });
+            assert!(capacity_named_materials(&a).is_empty(), "{interest}");
+            assert!(interest_fallback(&a).is_none(), "{interest}: physical variant without inventory");
+            let payload = capacity_fallback_payload(&a);
+            let play = payload["card"]["play"].as_str().unwrap();
+            assert!(play.contains("no bending or fetching") && play.contains("pause for")
+                && !play.contains(forbidden), "{interest}: {payload}");
+        }
+    }
+
+    #[test]
+    fn seated_capacity_numeric_duration_is_not_material_inventory() {
+        let mut numeric = ask("I am exhausted. I only have 2 minutes. What can we play sitting down?", 36);
+        let mut written = ask(&numeric.message.replace("2 minutes", "two minutes"), 36);
+        for a in [&numeric, &written] {
+            assert_eq!(capacity_explicit_inventory(a), None);
+            assert!(capacity_named_materials(a).is_empty());
+            let payload = capacity_fallback_payload(a);
+            let play = payload["card"]["play"].as_str().unwrap();
+            assert!(play.contains("two minutes") && play.contains("stopping cue") && play.contains("pause for"), "{payload}");
+        }
+        assert_eq!(capacity_fallback_payload(&numeric)["card"], capacity_fallback_payload(&written)["card"]);
+
+        numeric.message = "I am exhausted. I only have 2 minutes and a car. What can we play sitting down?".into();
+        written.message = numeric.message.replace("2 minutes", "two minutes");
+        for a in [&numeric, &written] {
+            assert_eq!(capacity_explicit_inventory(a), Some(vec!["car".into()]));
+        }
+        // A separate time-only clause can't overwrite a confirmed
+        // inventory, in either order, or authorize a subsequent theme.
+        for message in [
+            "I am exhausted. We have a car. I only have 2 minutes. What can we play sitting down?",
+            "I am exhausted. I only have 2 minutes. We have a car. What can we play sitting down?",
+            "I am exhausted. We have a car and I only have two minutes. What can we play sitting down?",
+        ] {
+            let a = ask(message, 36);
+            assert_eq!(capacity_explicit_inventory(&a), Some(vec!["car".into()]), "{message}");
+        }
+        let a = ask("I am exhausted. We have a car. I only have 2 minutes. We only have socks now.", 36);
+        assert_eq!(capacity_explicit_inventory(&a), Some(vec!["socks".into()]));
+        let mut a = ask("I am exhausted. I only have 2 minutes.", 36);
+        a.constraints = Some("only a car".into());
+        assert_eq!(capacity_explicit_inventory(&a), Some(vec!["car".into()]));
+        numeric.message = "I am exhausted. I only have 2 minutes, and she likes cars. What can we play sitting down?".into();
+        assert_eq!(capacity_explicit_inventory(&numeric), None);
+        assert!(capacity_named_materials(&numeric).is_empty());
+        numeric.message = "I am exhausted. I only have 2 paper tubes. What can we play sitting down?".into();
+        assert_eq!(capacity_explicit_inventory(&numeric), Some(vec![]));
+        assert!(capacity_fallback_payload(&numeric)["card"].is_null());
+    }
+
+    #[test]
     fn capacity_fallback_interest_safety_suppression_families() {
         // (1) Interest-led capacity fallback: dinosaurs+blocks,
         // exhausted parent, generic previous cards. Never count /
         // two-step / whisper, parent sits, child rebuilds/stomps,
         // exact script, exhaustion acknowledged, deduped titles.
-        let mut a = ask("My 3 year old loves dinosaurs and blocks and I am exhausted. What can we play sitting down?", 36);
+        let mut a = ask("My 3 year old loves dinosaurs and blocks and I am exhausted. We have blocks. What can we play sitting down?", 36);
         a.interest = Some("dinosaurs, blocks".into());
         a.previous_cards = vec!["Count together".into(),
             "Two-step choice".into(), "Whisper echo".into()];
@@ -12390,7 +12532,7 @@ let repair = repair_text(&bodies, 1);
         let mut titles = std::collections::HashSet::new();
         let mut prev: Vec<String> = Vec::new();
         for _ in 0..4 {
-            let mut turn = ask("My 3 year old loves dinosaurs and blocks and I am exhausted. What can we play sitting down?", 36);
+            let mut turn = ask("My 3 year old loves dinosaurs and blocks and I am exhausted. We have blocks. What can we play sitting down?", 36);
             turn.interest = Some("dinosaurs, blocks".into());
             turn.previous_cards = prev.clone();
             let ans = round1_fallback(&turn);
@@ -12411,7 +12553,7 @@ let repair = repair_text(&bodies, 1);
             || win_fb.reply.contains("worked")
             || win_fb.reply.contains("win"), "{}", win_fb.reply);
         assert!(win_fb.card.title.to_lowercase().contains("dino"));
-        let mut frust = ask("I am so frustrated, nothing works, what next with dinosaurs and blocks?", 36);
+        let mut frust = ask("I am so frustrated, nothing works. We have blocks. What next with dinosaurs and blocks?", 36);
         frust.interest = Some("dinosaurs, blocks".into());
         let frust_fb = round1_fallback(&frust);
         assert!(frust_fb.reply.to_lowercase().contains("frustrat")
@@ -12419,7 +12561,7 @@ let repair = repair_text(&bodies, 1);
             || frust_fb.reply.to_lowercase().contains("shrink"),
             "{}", frust_fb.reply);
         // Quiet dino turn stays quiet.
-        let mut quiet = ask("Quieter please, baby sleeping, dinosaurs and blocks", 36);
+        let mut quiet = ask("Quieter please, baby sleeping. We have blocks. Dinosaurs and blocks", 36);
         quiet.interest = Some("dinosaurs, blocks".into());
         let quiet_fb = round1_fallback(&quiet);
         assert!(norm_text(&format!("{} {}", quiet_fb.card.title,
