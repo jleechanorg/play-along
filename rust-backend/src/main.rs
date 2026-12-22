@@ -4949,7 +4949,9 @@ fn seated_no_prop_loop(a: &Ask) -> Answer {
         prepend_play(&mut answer, &format!("Pretend a little {noun} is playing too."));
     }
     let ack = context_ack(&current_text(a));
-    answer.reply = format!("{ack}You can stay seated. {}", answer.reply);
+    // Keep the acknowledgment plus the seated cue in at most two
+    // sentences, leaving space for the optional two-minute prefix.
+    answer.reply = format!("{ack}You can stay seated for one small turn together: wait for their cue, then respond.");
     answer
 }
 
@@ -12410,6 +12412,8 @@ let repair = repair_text(&bodies, 1);
         // Neither the current theme nor an older interest turn is inventory.
         a.history.push(HistoryTurn { role: HistoryRole::User, text: "She likes cars.".into() });
         assert!(capacity_named_materials(&a).is_empty());
+        let raw = round1_fallback(&a);
+        assert!(valid_answer(&raw), "{raw:?}");
         let payload = capacity_fallback_payload(&a);
         let play = payload["card"]["play"].as_str().unwrap();
         assert!(play.contains("Pretend a little car") && play.contains("no bending or fetching"), "{payload}");
@@ -12418,6 +12422,8 @@ let repair = repair_text(&bodies, 1);
 
         let mut direct = ask("I can't fetch anything. She likes cars. What can we play?", 36);
         direct.interest = Some("cars".into());
+        let raw = round1_fallback(&direct);
+        assert!(valid_answer(&raw), "{raw:?}");
         let payload = capacity_fallback_payload(&direct);
         let play = payload["card"]["play"].as_str().unwrap();
         assert!(play.contains("Pretend a little car") && play.contains("no bending or fetching"), "{payload}");
@@ -12459,6 +12465,8 @@ let repair = repair_text(&bodies, 1);
         for a in [&numeric, &written] {
             assert_eq!(capacity_explicit_inventory(a), None);
             assert!(capacity_named_materials(a).is_empty());
+            let raw = round1_fallback(a);
+            assert!(valid_answer(&raw), "{raw:?}");
             let payload = capacity_fallback_payload(a);
             let play = payload["card"]["play"].as_str().unwrap();
             assert!(play.contains("two minutes") && play.contains("stopping cue") && play.contains("pause for"), "{payload}");
@@ -12496,9 +12504,10 @@ let repair = repair_text(&bodies, 1);
     #[test]
     fn capacity_fallback_interest_safety_suppression_families() {
         // (1) Interest-led capacity fallback: dinosaurs+blocks,
-        // exhausted parent, generic previous cards. Never count /
-        // two-step / whisper, parent sits, child rebuilds/stomps,
-        // exact script, exhaustion acknowledged, deduped titles.
+        // exhausted parent, confirmed blocks, generic previous cards.
+        // Keep the dinosaur theme in any of the authored child-led
+        // variants, parent seated, exact cue/response and script,
+        // exhaustion acknowledged, deduped titles.
         let mut a = ask("My 3 year old loves dinosaurs and blocks and I am exhausted. We have blocks. What can we play sitting down?", 36);
         a.interest = Some("dinosaurs, blocks".into());
         a.previous_cards = vec!["Count together".into(),
@@ -12511,13 +12520,29 @@ let repair = repair_text(&bodies, 1);
         assert!(title.to_lowercase().contains("dino"), "{title}");
         assert!(play.to_lowercase().contains("block"), "{play}");
         assert!(play.contains("You sit"), "parent sits: {play}");
-        assert!(play.to_lowercase().contains("stomp")
-            || play.to_lowercase().contains("tiptoe"), "{play}");
+        // Adding the explicit inventory also changes the deterministic
+        // rotation seed. Hide/peek/roar are legitimate variants, not
+        // substitutions for the dinosaur and confirmed block materials.
+        let (cue, response, words) = match title.as_str() {
+            "Dino stomp block tower" => ("their next block placed", "count that block aloud",
+                "Build it tall... stomp, stomp, crash! Build it again?"),
+            "Dino hides behind the blocks" => ("their peek around the wall", "answer that peek with a tiny roar",
+                "Where is the dinosaur? Peek... roar! There it is!"),
+            "Dino peek and roar blocks" => ("their dinosaur peek", "roar when that dinosaur appears",
+                "One, two, three... peek! Roar! Hide again?"),
+            "Quiet dino tiptoe block tower" => ("their soft tap on the tower", "whisper a crash when they tap it over",
+                "Shhh... tiptoe, tiptoe... soft crash. Build it again?"),
+            "Dino footprints round the blocks" => ("their next stomp", "count that footprint aloud",
+                "Stomp, stomp, round the blocks... freeze! Again?"),
+            "Dino roar count the blocks" => ("their next block placed", "roar and count that block aloud",
+                "One block, roar! Two blocks, roar! Crash!"),
+            _ => panic!("unrecognized dinosaur/block variant: {title}"),
+        };
+        assert!(play.contains(&format!("pause for {cue}, then {response}")), "{play}");
+        assert_eq!(payload["card"]["watch_for"], format!("Notice {cue}."));
         let script = payload["card"]["script"].as_str().unwrap();
-        assert!(script.contains("Build it") || script.contains("Stomp")
-            || script.contains("roar") || script.contains("tiptoe"),
-            "exact script: {script}");
-        assert!(round1_fallback(&a).card.play.contains("Say: \""),
+        assert_eq!(script_inner(script), words);
+        assert_eq!(say_quoted(&round1_fallback(&a).card.play).unwrap().0, words,
             "exact Say words in play before normalize");
         assert!(reply.to_lowercase().contains("wiped out")
             || reply.to_lowercase().contains("no energy")
