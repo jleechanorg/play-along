@@ -4770,6 +4770,20 @@ fn round1_fallback(a: &Ask) -> Answer {
     }
     answer
 }
+// Existing specialized exhausted/seated/quiet caregiver fallback decision.
+fn capacity_parent_request(a: &Ask) -> bool {
+    let ask = ask_text(a);
+    any_phrase(&ask, &["exhausted", "no energy",
+            "wiped out", "running on empty", "sleep deprived",
+            "sitting down", "sit down", "frustrated", "frustration",
+            "nothing works", "fed up", "overwhelmed", "at my limit"])
+        || (any_phrase(&ask, &["baby sleeping", "sibling napping",
+                "quieter please", "quiet please"])
+            && !has_word(&ask, "story"))
+        || (a.outcome.as_deref() == Some("alone")
+            && a.previous_cards.is_empty())
+}
+
 fn round1_fallback_inner(a: &Ask) -> Answer {
     // Parent-capacity asks (exhausted / sitting down / frustrated /
     // quiet-with-baby-asleep / success with no previous card) keep
@@ -4786,19 +4800,7 @@ fn round1_fallback_inner(a: &Ask) -> Answer {
         || dry_hard_hazard(&ask0).is_some() {
         if let Some(safety) = safety_situation_answer(a) { return safety; }
     }
-    if loop_bound_fallback_allowed(a) {
-        return serve_and_return_fallback(a);
-    }
-    let capacity_parent = any_phrase(&ask0, &["exhausted", "no energy",
-            "wiped out", "running on empty", "sleep deprived",
-            "sitting down", "sit down", "frustrated", "frustration",
-            "nothing works", "fed up", "overwhelmed", "at my limit"])
-        || (any_phrase(&ask0, &["baby sleeping", "sibling napping",
-                "quieter please", "quiet please"])
-            && !has_word(&ask0, "story"))
-        || (a.outcome.as_deref() == Some("alone")
-            && a.previous_cards.is_empty());
-    if capacity_parent {
+    if capacity_parent_request(a) {
         if let Some(safety) = safety_situation_answer(a) { return safety; }
         if let Some(interest) = interest_fallback(a) { return interest; }
     }
@@ -6748,20 +6750,16 @@ fn explicit_loop_request(message: &str) -> bool {
     any_phrase(message, &["serve and return", "serve-and-return", "serve & return"])
 }
 
+// The new-card decision is the residual provider-card route after the
+// existing local reply/card handlers and the established special-turn
+// decisions. New wording, interests and benign constraints do not change it.
 fn cue_loop_requested(a: &Ask) -> bool {
-    let message = norm_text(&a.message);
-    let message = message.trim().trim_end_matches(['.', '!', '?']);
     let context = ask_text(a);
-    if a.outcome.is_some() || disengaged_signal(a, &context)
-        || explicit_story_signal(&context) || hands_free_signal(&context) {
-        return false;
-    }
-    // Explicit requests remain accountable even with benign constraints.
-    explicit_loop_request(message)
-        || (a.constraints.as_deref().is_none_or(|s| s.trim().is_empty())
-            && a.note.as_deref().is_none_or(|s| s.trim().is_empty())
-            && matches!(message, "what next" | "what can we play" | "what should we play"
-                | "a game, please" | "a game please" | "suggest a game"))
+    a.outcome.is_none()
+        && !hard_turn(a)
+        && !explicit_story_signal(&context)
+        && local_guard(a).is_none()
+        && local_answer(a).is_none()
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -6812,11 +6810,15 @@ fn loop_fallback_mode(a: &Ask) -> Option<LoopFallbackMode> {
             return None;
         }
     }
+    // Ordinary free text is not an inventory; do not invent props.
     let mode = match (dedicated, inline) {
         (LoopFallbackMode::Open, mode) | (mode, LoopFallbackMode::Open) => mode,
         (first, second) if first == second => first,
         _ => return None,
     };
+    let mode = if mode == LoopFallbackMode::Open && !explicit_loop_request(message) {
+        LoopFallbackMode::NoProps
+    } else { mode };
     (mode != LoopFallbackMode::SoftToy
         || (matches!(&a.track, Track::Memory) && a.age_months <= 18)).then_some(mode)
 }
@@ -6910,14 +6912,7 @@ fn same_loop_reference(a: &Ask, serve: &str, cue: &str, response: &str) -> bool 
 }
 
 fn serve_and_return_violation(a: &Ask, card: &Card) -> Option<&'static str> {
-    let ask = ask_text(a);
-    if a.outcome.is_some() || disengaged_signal(a, &ask) || explicit_story_signal(&ask)
-        || hands_free_signal(&ask) {
-        return None;
-    }
-    let raw = norm_text(&card.play);
-    let declared = (raw.contains("pause for ") || raw.contains("wait for ")) && raw.contains("then ");
-    if !cue_loop_requested(a) && !declared {
+    if !cue_loop_requested(a) {
         return None;
     }
     let bound = loop_action_prose(&card.play).is_some_and(|play| {
@@ -7196,10 +7191,15 @@ async fn admit(app: &Config, headers: &HeaderMap, a: &Ask)
 /// was reserved, so the turn_id stays reusable and a retry is answered
 /// the same way rather than conflicting.
 fn fallback_reply_and_card(a: &Ask) -> (String, Option<Card>) {
-    if cue_loop_requested(a) && !loop_bound_fallback_allowed(a) {
-        return ("I couldn't give a game that both follows your limits and responds to the same cue. Tell me what you'd like to keep or change.".into(), None);
-    }
-    let mut answer = round1_fallback(a);
+    let mut answer = if cue_loop_requested(a)
+        && (!capacity_parent_request(a) || explicit_loop_request(&norm_text(&a.message))) {
+        if !loop_bound_fallback_allowed(a) {
+            return ("I couldn't give a game that both follows your limits and responds to the same cue. Tell me what you'd like to keep or change.".into(), None);
+        }
+        serve_and_return_fallback(a)
+    } else {
+        round1_fallback(a)
+    };
     normalize_card(&mut answer, a);
     (answer.reply, Some(answer.card))
 }
@@ -8930,7 +8930,7 @@ mod tests {
             async move {
                 assert_eq!(body["model"],MODEL);
                 if clone.fetch_add(1,Ordering::SeqCst)==0 {
-                    (StatusCode::OK,Json(json!({"model":MODEL,"choices":[{"finish_reason":"stop","message":{"content":json!({"reply":"Try a different hiding spot.","card":{"title":"Basket Cat","play":"Hide a stuffed cat in a basket while they watch. Say: \"Where is the cat?\"","watch_for":"Look for an independent find."}}).to_string()}}]})))
+                    (StatusCode::OK,Json(json!({"model":MODEL,"choices":[{"finish_reason":"stop","message":{"content":json!({"reply":"Try a different hiding spot.","card":{"title":"Basket Cat","play":"Hide a stuffed cat; pause for their look toward the stuffed cat; then reveal the stuffed cat. Say: \"Where is the cat?\"","watch_for":"Notice their look toward the stuffed cat."}}).to_string()}}]})))
                 } else { (StatusCode::TOO_MANY_REQUESTS,Json(json!({"error":"fixture-only"}))) }
             }
         }));
@@ -8948,17 +8948,19 @@ mod tests {
     }
     #[tokio::test]
     async fn route_preserves_specific_model_watch_for_across_ages_and_tracks() {
-        let lead = "Place one soft toy on a mat and move it slowly. Say: \"Your turn!\"";
-        let authored = format!("{}{}", lead, " ".repeat(330 - lead.len()));
-        let model_play = authored.clone();
-        let provider = Router::new().route("/", post(move || {
-            let play = model_play.clone();
-            async move {
-                let content = json!({"reply":"Try a playful variation.","card":{
-                    "title":"Soft toy","play":play,"watch_for":"Watch whether they reach for the soft toy again."
-                }});
-                Json(json!({"model":MODEL,"choices":[{"finish_reason":"stop","message":{"content":content.to_string()}}]}))
-            }
+        let provider = Router::new().route("/", post(move |Json(body): Json<Value>| async move {
+            let input: Value = serde_json::from_str(body["messages"][1]["content"].as_str().unwrap()).unwrap();
+            let (lead, watch) = if input["track"] == "memory" {
+                ("Hide a soft toy; pause for their look toward the soft toy; then reveal the soft toy.", "Notice their look toward the soft toy.")
+            } else {
+                ("Make a gentle sound; pause for their soft sound in reply; then copy that sound back.", "Notice their soft sound in reply.")
+            };
+            let play = format!("{lead} Say: \"Your turn!\"");
+            let play = format!("{}{}", play, " ".repeat(330 - play.len()));
+            let content = json!({"reply":"Try a playful variation.","card":{
+                "title":"Turn together","play":play,"watch_for":watch
+            }});
+            Json(json!({"model":MODEL,"choices":[{"finish_reason":"stop","message":{"content":content.to_string()}}]}))
         }));
         let external = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let model_endpoint = format!("http://{}", external.local_addr().unwrap());
@@ -8983,9 +8985,14 @@ mod tests {
             let body: Value = res.json().await.unwrap();
             // The model-authored, game-specific watch_for reaches the
             // parent verbatim at every age/track: no server boilerplate.
+            let (play, watch) = if track == "memory" {
+                ("Hide a soft toy; pause for their look toward the soft toy; then reveal the soft toy.", "Notice their look toward the soft toy.")
+            } else {
+                ("Make a gentle sound; pause for their soft sound in reply; then copy that sound back.", "Notice their soft sound in reply.")
+            };
             assert_eq!(body, json!({"reply":"Try a playful variation.","card":{
-                "title":"Soft toy","play":"Place one soft toy on a mat and move it slowly.","script":"\u{201c}Your turn!\u{201d}",
-                "watch_for":"Notice they reach for the soft toy again."},"model":MODEL,
+                "title":"Turn together","play":play,"script":"\u{201c}Your turn!\u{201d}",
+                "watch_for":watch},"model":MODEL,
                 "quota":{"used":i + 1,"limit":GUEST_LIMIT,
                     "remaining":GUEST_LIMIT - (i + 1),"scope":"browser",
                     "service_remaining":SERVICE_LIMIT - (i + 1)}}));
@@ -9039,7 +9046,13 @@ mod tests {
         a.message = "Can we play with a soft toy?".into();
         assert_eq!(answer_failure(&a, &wrong_object), Some("missing_serve_and_return_cue"),
             "an ordinary card claiming a cue loop still binds, even outside plain-request scope");
-        assert_eq!(answer_failure(&a, &no_wait), None, "other legacy ordinary cards are unchanged");
+        assert_eq!(answer_failure(&a, &no_wait), Some("missing_serve_and_return_cue"), "ordinary paraphrases must bind");
+        a.message = "Could you suggest a quick game?".into();
+        assert_eq!(answer_failure(&a, &no_wait), Some("missing_serve_and_return_cue"));
+        a.constraints = Some("only a soft toy".into());
+        assert_eq!(answer_failure(&a, &no_wait), Some("missing_serve_and_return_cue"), "benign constraint does not bypass");
+        assert_eq!(answer_failure(&a, &good), None);
+        a.constraints = None;
         a.message = "Please give us a serve-and-return game.".into();
         assert_eq!(answer_failure(&a, &good), None);
         assert_eq!(answer_failure(&a, &wrong_object), Some("missing_serve_and_return_cue"));
@@ -9099,11 +9112,12 @@ mod tests {
                 let rule = user["serve_and_return_rule"].as_str().unwrap();
                 assert!(rule.contains("same cue") && rule.contains("safety, stop, transitions"));
             }
-            let mut fallback = round1_fallback(&a);
+            let fallback = serve_and_return_fallback(&a);
             assert_eq!(answer_failure(&a, &fallback), None, "{:?}", fallback.card);
-            normalize_card(&mut fallback, &a);
-            assert_eq!(fallback.card.play, plan.play(), "normalized public play keeps the same relation");
-            assert_eq!(fallback.card.watch_for, format!("Notice {}.", plan.cue));
+            let (_, public_card) = fallback_reply_and_card(&a);
+            let public_card = public_card.expect("ordinary fallback remains playable");
+            assert_eq!(public_card.play, plan.play(), "normalized public play keeps the same relation");
+            assert_eq!(public_card.watch_for, format!("Notice {}.", plan.cue));
             let capacity = capacity_fallback_payload(&a);
             assert_eq!(capacity["card"]["play"], json!(plan.play()));
             assert_eq!(capacity["card"]["watch_for"], json!(format!("Notice {}.", plan.cue)));
@@ -9492,8 +9506,8 @@ mod tests {
     #[tokio::test]
     async fn stream_loopback_sentence_before_answer_with_card_and_quota() {
         let content = answer_content("What a fun hiding game. Let\u{2019}s play it again.",
-            "Basket Cat", "Hide a stuffed cat in a basket while they watch. Say: \"Where is the cat?\"",
-            "Watch whether they look toward the basket first.");
+            "Basket Cat", "Hide a stuffed cat; pause for their look toward the stuffed cat; then reveal the stuffed cat. Say: \"Where is the cat?\"",
+            "Notice their look toward the stuffed cat.");
         let (url, config, api_task, provider_task) =
             stream_fixture(sse_provider_body(&content, MODEL)).await;
         let (status, ctype, body) = post_stream(&url, "stream-happy-0001").await;
@@ -9508,7 +9522,7 @@ mod tests {
         assert!(body.contains("\"seq\":0") && body.contains("\"seq\":1"), "{body}");
         assert!(body.contains("What a fun hiding game."));
         assert!(body.contains("Basket Cat"));
-        assert!(body.contains("Notice they look toward the basket first."),
+        assert!(body.contains("Notice their look toward the stuffed cat."),
             "model watch_for preserved verbatim: {body}");
         assert!(!body.contains("Pause. Follow their cue"),
             "no server boilerplate cue: {body}");
@@ -9524,8 +9538,8 @@ mod tests {
         // single post-validation flush of the whole reply.
         let content = format!("{{\"card\":{{\"title\":{},\"play\":{},\"watch_for\":{}}},\"reply\":{}}}",
             serde_json::to_string("Basket Cat").unwrap(),
-            serde_json::to_string("Hide a stuffed cat in a basket while they watch. Say: \"Where is the cat?\"").unwrap(),
-            serde_json::to_string("Watch whether they look toward the basket first.").unwrap(),
+            serde_json::to_string("Hide a stuffed cat; pause for their look toward the stuffed cat; then reveal the stuffed cat. Say: \"Where is the cat?\"").unwrap(),
+            serde_json::to_string("Notice their look toward the stuffed cat.").unwrap(),
             serde_json::to_string("What a fun hiding game. Let\u{2019}s play it again.").unwrap());
         let (url, config, api_task, provider_task) =
             stream_fixture(sse_provider_body(&content, MODEL)).await;
@@ -9593,7 +9607,7 @@ mod tests {
     #[tokio::test]
     async fn stream_loopback_wrong_model_serves_fallback_and_refunds() {
         let content = answer_content("What a fun hiding game. Let\u{2019}s play it again.",
-            "Basket Cat", "Hide a stuffed cat in a basket. Say: \"Where is the cat?\"", "Look.");
+            "Basket Cat", "Hide a stuffed cat; pause for their look toward the stuffed cat; then reveal the stuffed cat. Say: \"Where is the cat?\"", "Look.");
         let (url, config, api_task, provider_task) =
             stream_fixture(sse_provider_body(&content, "some/other-model")).await;
         let (status, _, body) = post_stream(&url, "stream-model-0001").await;
@@ -9672,7 +9686,7 @@ mod tests {
         let no_say = Answer {
             reply: "Lovely hiding. Try it again together.".into(),
             card: Card { title: "Basket Cat".into(),
-                play: "Hide a stuffed cat in a basket while they watch.".into(),
+                play: "Hide a stuffed cat; pause for their look toward the stuffed cat; then reveal the stuffed cat.".into(),
                 watch_for: "Watch whether she looks toward the basket.".into(), script: "\u{201c}Go!\u{201d}".into() },
         };
         assert!(!valid_answer(&no_say), "card without exact words accepted");
@@ -9993,8 +10007,8 @@ mod tests {
     #[tokio::test]
     async fn duplicate_successful_turn_still_conflicts() {
         let content = answer_content("What a fun hiding game. Let\u{2019}s play it again.",
-            "Basket Cat", "Hide a stuffed cat in a basket while they watch. Say: \"Where is the cat?\"",
-            "Watch whether they look toward the basket first.");
+            "Basket Cat", "Hide a stuffed cat; pause for their look toward the stuffed cat; then reveal the stuffed cat. Say: \"Where is the cat?\"",
+            "Notice their look toward the stuffed cat.");
         let (url, config, api_task, provider_task) =
             stream_fixture(sse_provider_body(&content, MODEL)).await;
         let (status, _, _) = post_stream(&url, "stream-dup-ok-001").await;
@@ -10196,8 +10210,8 @@ mod tests {
     #[tokio::test]
     async fn climbing_water_local_loopback_no_quota_even_at_capacity() {
         let content = answer_content("What a fun game. Try it together.",
-            "Basket Cat", "Hide a stuffed cat in a basket. Say: \"Where is the cat?\"",
-            "Watch whether they look toward the basket first.");
+            "Basket Cat", "Hide a stuffed cat; pause for their look toward the stuffed cat; then reveal the stuffed cat. Say: \"Where is the cat?\"",
+            "Notice their look toward the stuffed cat.");
         let (url, config, api_task, provider_task) =
             stream_fixture(sse_provider_body(&content, MODEL)).await;
         // Service quota exhausted: safety answers must not depend on it.
@@ -10239,8 +10253,8 @@ mod tests {
     #[tokio::test]
     async fn capacity_fallback_loopback_chat_and_stream_never_dead_ends() {
         let content = answer_content("What a fun hiding game. Let's play it again.",
-            "Basket Cat", "Hide a stuffed cat in a basket. Say: \"Where is the cat?\"",
-            "Watch whether they look toward the basket first.");
+            "Basket Cat", "Hide a stuffed cat; pause for their look toward the stuffed cat; then reveal the stuffed cat. Say: \"Where is the cat?\"",
+            "Notice their look toward the stuffed cat.");
         let (url, config, api_task, provider_task, _calls, _bodies) =
             sequence_fixture(vec![(Some(sse_provider_body(&content, MODEL)),
                 Some(content))]).await;
@@ -10611,8 +10625,8 @@ mod tests {
         // validation (and are therefore repair-retryable).
         let mut nested = answer("Lovely hiding. Try it again together.",
             "Basket Cat",
-            "Hide a stuffed cat in a basket. Say: \"Where is the cat?\"",
-            "Watch whether they look toward the basket first.");
+            "Hide a stuffed cat; pause for their look toward the stuffed cat; then reveal the stuffed cat. Say: \"Where is the cat?\"",
+            "Notice their look toward the stuffed cat.");
         nested.card.script = "\u{201c}Say \"where\" now\u{201d}".into();
         assert_eq!(answer_failure(&example(), &nested), Some("nested_quotes"));
         nested.card.script = "\u{201c}Climb onto a chair!\u{201d}".into();
@@ -10656,12 +10670,12 @@ mod tests {
     #[tokio::test]
     async fn route_repair_first_invalid_then_valid_quota_once() {
         let invalid = answer_content("What a fun hiding game. Try it again.",
-            "Basket Cat", "Hide a stuffed cat in a basket while they watch.",
-            "Watch whether they look toward the basket first.");
+            "Basket Cat", "Hide a stuffed cat; pause for their look toward the stuffed cat; then reveal the stuffed cat.",
+            "Notice their look toward the stuffed cat.");
         let valid = answer_content("What a fun hiding game. Try it again.",
             "Basket Cat",
-            "Hide a stuffed cat in a basket. Say: \"Where is the cat?\"",
-            "Watch whether they look toward the basket first.");
+            "Hide a stuffed cat; pause for their look toward the stuffed cat; then reveal the stuffed cat. Say: \"Where is the cat?\"",
+            "Notice their look toward the stuffed cat.");
         let (url, config, api_task, provider_task, calls, bodies) =
             sequence_fixture(vec![(None, Some(invalid)), (None, Some(valid))]).await;
         let http = reqwest::Client::builder().no_proxy().build().unwrap();
@@ -10690,7 +10704,10 @@ assert_eq!(bodies.lock().unwrap().len(), 1);
         let mid_say = "Hide a soft toy; Say: \"Where is it?\" pause for their look toward the soft toy; then reveal the soft toy.";
         let good = "Hide a soft toy; pause for their look toward the soft toy; then reveal the soft toy. Say: \"Where is it?\"";
         for (ask, constraint, play, expected) in [
-            ("What can we play?", None, wrong, "toy"),
+            ("What can we play?", None, wrong, "hands"),
+            ("Could you suggest a quick game?", None, "Hide a soft toy. Say: \"Where is it?\"", "hands"),
+            ("Could you suggest a quick game?", Some("only a soft toy"), "Hide a soft toy. Say: \"Where is it?\"", "toy"),
+            ("Could you suggest a quick game?", Some("only a soft toy"), good, "model"),
             ("A serve-and-return game, please", None, mid_say, "toy"),
             ("A serve-and-return game, please", Some("only a soft toy"), wrong, "toy"),
             ("A serve-and-return game, please, with no toys", None, wrong, "hands"),
@@ -10794,12 +10811,12 @@ assert_eq!(bodies.lock().unwrap().len(), 1);
             "What a lovely dinosaur stomping game with developmental delay today",
             "Dinosaur Stomp",
             "Stomp softly on the floor. Say: \"Stomp, stomp, freeze!\"",
-            "Watch whether they freeze when the stomping stops.");
+            "Notice their look toward the soft dinosaur toy.");
         let repaired = answer_content(
             "What a lovely dinosaur game. Stomp softly together now.",
             "Dinosaur Stomp",
-            "Stomp softly on the floor together. Say: \"Stomp, stomp, freeze!\"",
-            "Watch whether they freeze when the stomping stops.");
+            "Hide a soft dinosaur toy; pause for their look toward the soft dinosaur toy; then reveal the soft dinosaur toy. Say: \"Where is it?\"",
+            "Notice their look toward the soft dinosaur toy.");
         let (url, config, api_task, provider_task, calls, bodies) =
             sequence_fixture(vec![
                 (Some(sse_provider_body(&first, MODEL)), None),
@@ -10833,13 +10850,13 @@ let repair = repair_text(&bodies, 1);
         // verbatim and only the tail is new: answer, no retract.
         let first = answer_content(
             "What a lovely dinosaur game. Stomp softly together now.",
-            "Dinosaur Stomp", "Stomp softly on the floor together.",
-            "Watch whether they freeze when the stomping stops.");
+            "Dinosaur Stomp", "Hide a soft dinosaur toy; pause for their look toward the soft dinosaur toy; then reveal the soft dinosaur toy.",
+            "Notice their look toward the soft dinosaur toy.");
         let repaired = answer_content(
             "What a lovely dinosaur game. Stomp softly together now.",
             "Dinosaur Stomp",
-            "Stomp softly on the floor together. Say: \"Stomp, stomp, freeze!\"",
-            "Watch whether they freeze when the stomping stops.");
+            "Hide a soft dinosaur toy; pause for their look toward the soft dinosaur toy; then reveal the soft dinosaur toy. Say: \"Where is it?\"",
+            "Notice their look toward the soft dinosaur toy.");
         let (url, config, api_task, provider_task, calls, bodies) =
             sequence_fixture(vec![
                 (Some(sse_provider_body(&first, MODEL)), None),
@@ -10862,8 +10879,8 @@ let repair = repair_text(&bodies, 1);
     async fn stream_repair_contradicting_emitted_sentence_serves_fallback() {
         let first = answer_content(
             "What a lovely dinosaur game. Stomp softly together now.",
-            "Dinosaur Stomp", "Stomp softly on the floor together.",
-            "Watch whether they freeze when the stomping stops.");
+            "Dinosaur Stomp", "Hide a soft dinosaur toy; pause for their look toward the soft dinosaur toy; then reveal the soft dinosaur toy.",
+            "Notice their look toward the soft dinosaur toy.");
         // Valid on its own, but it contradicts the emitted dinosaur
         // promise, so the turn retracts exactly as before.
         let repaired = answer_content(
@@ -11535,8 +11552,8 @@ let repair = repair_text(&bodies, 1);
         // Unsafe / nested-quote script never reaches the parent.
         let a = ask_with("A cat game, please", 24);
         let mut ans = answer("Lovely hiding. Try it again together.", "Basket Cat",
-            "Hide a stuffed cat in a basket. Say: \"Where is the cat?\"",
-            "Watch whether they look toward the basket first.");
+            "Hide a stuffed cat; pause for their look toward the stuffed cat; then reveal the stuffed cat. Say: \"Where is the cat?\"",
+            "Notice their look toward the stuffed cat.");
         ans.card.script = "\u{201c}Climb onto a chair!\u{201d}".into();
         assert!(!valid_answer(&ans), "unsafe script rejected");
         repair_all(&a, &mut ans);
