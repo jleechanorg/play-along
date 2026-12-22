@@ -37,7 +37,7 @@ function boot(storage,search='',opts={}){
  body.append(gameArea,byId['settings']);
  gameArea.append(byId['chat-history'],aiHistory,gameCard,byId['quota-status'],byId['coach-typing'],byId['note-form']);
  gameCard.append(byId['child-taps'],byId['child-story']);
- for(const r of ['alone','help','unknown']){const b=new El('button');b.dataset.result=r;gameCard.append(b);}
+ for(const [,r,label] of html.matchAll(/data-result="([^"]+)">([^<]+)<\/button>/g)){const b=new El('button');b.dataset.result=r;b.textContent=label;gameCard.append(b);}
  const childTaps=['Again again please!','Tell me a story please!','All done. Stop please.'].map(p=>{
   const b=new El('button');b.dataset.childTap=p;byId['child-taps'].append(b);return b;});
  const quick=['Try something quieter','Give me a different game','What next?'].map(p=>{
@@ -70,6 +70,33 @@ function boot(storage,search='',opts={}){
   submit(text){byId['note'].value=text;
    byId['note-form'].onsubmit({preventDefault(){}});}};
 }
+
+// Ironclad intake and independent outcome controls are wired from real markup.
+for(const [text,months] of [['One year',12],['18 months',18],['two years old',24],['one year and six months',18],['two years and three months',27]]) {
+ const st=new Map(), ui=boot(st);
+ ui.submit(text);
+ const intake=JSON.parse(st.get(KEY)).intake;
+ assert.equal(intake.stage,'interest','age-only intake asks interests: '+text);
+ assert.equal(intake.months,months,'age-only intake preserves parsed months: '+text);
+}
+const joined=new Map(), joinedUi=boot(joined);
+joinedUi.submit('One year, she likes cats');
+assert.equal(JSON.parse(joined.get(KEY)).intake.stage,'play','explicit age and interest can start together');
+assert.match(JSON.parse(joined.get(KEY)).intake.interest,/cats/);
+const compoundJoined=new Map(), compoundUi=boot(compoundJoined);
+compoundUi.submit('One year and six months, she likes cats');
+const compoundIntake=JSON.parse(compoundJoined.get(KEY)).intake;
+assert.deepEqual([compoundIntake.stage,compoundIntake.months,compoundIntake.interest],['play',18,'cats']);
+assert.deepEqual(joinedUi.outcomes().map(b=>[b.dataset.result,b.textContent,b.disabled]),[
+ ['alone','Did it alone',false],['help','Did it with help',false],
+ ['tried','Tried, not yet',false],['unknown','Not interested / unsure',false]
+]);
+for(const result of ['tried','unknown']) {
+ const st=new Map(), ui=boot(st);
+ ui.submit('One year');ui.submit('cats');ui.outcomes().find(b=>b.dataset.result===result).click();
+ assert.equal(JSON.parse(st.get(KEY)).history.at(-1).result,result,'distinct tapped outcome persists');
+}
+console.log('ironclad age-only/combined intake and all four bound outcomes OK');
 
 // Delayed capabilities renders after auth hydrated a deleted cloud record.
 const delayedCaps=Promise.withResolvers();
@@ -281,7 +308,8 @@ assert.match(friend.byId['interest-hero'].textContent,/socks|5 min|big energy/,'
 console.log('flexible any-interest/materials/time/energy OK:',friend.byId['activity'].textContent);
 friend.submit('Actually she is 18 months and tired, calmer please');
 await new Promise(r=>setTimeout(r,20));
-assert.equal(JSON.parse(friendStorage.get(KEY)).intake.months,18,'age adapts mid-chat');
+assert.equal(JSON.parse(friendStorage.get(KEY)).intake.months,36,'notes do not change canonical intake age');
+assert.equal(JSON.parse(friendStorage.get(KEY)).flex.months,18,'conversation adapts to the age hint');
 assert.match(friend.byId['prompt'].textContent,/slow, quiet|whisper|calm/i,'energy adapts mid-chat');
 console.log('flexible age/energy mid-chat OK');
 
@@ -292,6 +320,59 @@ const seed=()=>new Map([[KEY,JSON.stringify({start:2,track:3,nextId:2,history:[]
  conversation:[{role:'user',text:'hi'},{role:'assistant',text:'hello'}]})]]);
 const chatCount=u=>u.fetches.filter(f=>f.url==='/api/chat').length;
 const lastReply=(st)=>JSON.parse(st.get(KEY)).conversation.at(-1).text;
+
+// Ironclad L1/L2: guest and signed-in fake Firestore via actual client adapter.
+for(const signedIn of [false,true]) {
+ const uid='fictional-ironclad-child',key=signedIn?KEY+':google:'+uid:KEY;
+ const initial={start:0,track:0,nextId:2,history:[{id:1,track:0,rung:0,variant:0,result:'alone',note:''}],
+  intake:{stage:'play',months:12,interest:'cats',turns:[]},conversation:[]};
+ const st=new Map(signedIn?[]:[[KEY,JSON.stringify(initial)]]), ui=boot(st);
+ let cloudRecord={revision:1,payload:JSON.stringify(initial),deleted:false}, notifyAuth;
+ const writes=[],fakeAuth={currentUser:{uid,getIdToken:async()=> 'synthetic-test-token'}};
+ const snapshot=()=>({exists:()=>true,data:()=>({...cloudRecord})});
+ if(signedIn) {
+  Object.assign(ui.sandbox,{initializeApp:()=>({}),getAuth:()=>fakeAuth,getFirestore:()=>({}),
+   doc:(_db,collection,id)=>{assert.equal(collection,'demoKid');assert.equal(id,uid);return id;},
+   onAuthStateChanged:(_auth,callback)=>{notifyAuth=callback;},
+   getDocFromServer:async()=>snapshot(),
+   runTransaction:async(_db,callback)=>callback({get:async()=>snapshot(),set:(_id,value)=>{
+    cloudRecord={...value};writes.push(cloudRecord.payload);
+   }}),readRecord,applyRecord});
+  vm.runInContext('(()=>{'+cloudSource+'\n})()',ui.sandbox,{filename:'dist/cloud.mjs'});
+  notifyAuth(fakeAuth.currentUser);
+ }
+ await new Promise(setImmediate);
+ const projection=x=>[x.start,x.track,x.nextId,x.history,x.intake.months];
+ const before=projection(initial),progress=ui.byId.progress.textContent;
+ const saved=()=>JSON.parse(st.get(key));
+ for(const note of ['We smiled together','Please give us a freeze game with cushions','36 months']) {
+  ui.submit(note);await new Promise(setImmediate);
+  assert.deepEqual(projection(saved()),before,'locally saved practice must not change on note: '+note);
+  assert.equal(ui.byId.progress.textContent,progress,'visible practice must not change on note: '+note);
+  if(signedIn)assert.deepEqual(projection(JSON.parse(cloudRecord.payload)),before,'cloud practice must not change on note: '+note);
+  if(note==='36 months'){
+   const sentAge=ui.fetches.filter(f=>f.url==='/api/chat').find(f=>f.body?.message===note);
+   assert.equal(sentAge?.body?.age_months,36,'coach sees suggestion age, not canonical age');
+  }
+ }
+ const privateNote="I'm worried she is not walking at 18 months.";
+ const privateDetail=/not walking|18 months/i, chatBefore=chatCount(ui);
+ ui.submit(privateNote);await new Promise(setImmediate);
+ assert.equal(chatCount(ui),chatBefore,'no coach request for concern');
+ assert.match(ui.aiHistory.textContent,/pediatrician.*doesn’t diagnose|pediatrician.*doesn't diagnose/s);
+ assert.deepEqual(projection(saved()),before,'a concern must not change practice');
+ assert.doesNotMatch(st.get(key),privateDetail,'local save omits derived and raw concern detail');
+ if(signedIn)assert.doesNotMatch(JSON.stringify(writes),privateDetail,'cloud writes omit derived and raw concern detail');
+ ui.submit('She dropped a block in the pot and laughed, asking for more');await new Promise(setImmediate);
+ assert.equal(chatCount(ui),chatBefore+1,'ordinary note reaches exact fake coach path');
+ const sent=ui.fetches.filter(f=>f.url==='/api/chat').at(-1);
+ assert.doesNotMatch(JSON.stringify(sent.body),privateDetail,'later coach request omits concern history');
+ if(signedIn)assert.equal(sent.headers['X-PlayAlong-Firebase'],'synthetic-test-token');
+ ui.outcomes().find(b=>b.dataset.result==='alone').click();await new Promise(setImmediate);
+ assert.equal(saved().history.length,2,'explicit tap still records practice');
+ if(signedIn){assert.equal(JSON.parse(cloudRecord.payload).history.length,2);assert.doesNotMatch(JSON.stringify(writes),privateDetail);}
+}
+console.log('ironclad L1/L2 guest and fake signed-in transactions, follow-up coach payload and explicit tap OK');
 
 // 1+2 Different/What-next local, distinct, reply/card agreement
 let st12=seed(),u12=boot(st12);await new Promise(r=>setTimeout(r,10));
@@ -514,8 +595,8 @@ console.log('slice14 toast/child-story/quieter-no-toy OK');
 // slice15/20 simplify: primary card+Say this+3 outcomes+composer; secondary in settings More
 {
  const choices=html.match(/<div class="choices"[\s\S]*?<\/div>/)[0];
- assert.equal((choices.match(/data-result=/g)||[]).length,3,'slice15 exactly 3 primary outcomes');
- assert.match(choices,/Did it alone/);assert.match(choices,/With help/);assert.match(choices,/Not yet \/ not into it/);
+ assert.equal((choices.match(/data-result=/g)||[]).length,4,'slice15 exactly 4 primary outcomes');
+ assert.match(choices,/Did it alone/);assert.match(choices,/Did it with help/);assert.match(choices,/Tried, not yet/);assert.match(choices,/Not interested \/ unsure/);
  assert.ok(html.includes('<strong>Say this:</strong>'),'slice15 Say this primary');
  assert.ok(html.includes('id="note-form" class="composer"'),'slice15 composer primary');
  const more=html.match(/<details class="more-actions" id="more-actions">([\s\S]*?)<\/details>/)[1];
@@ -525,7 +606,7 @@ console.log('slice14 toast/child-story/quieter-no-toy OK');
  assert.ok(!html.replace(more,'').includes('id="child-mode-on"'),'slice15 Child only under More');
  assert.ok(!html.includes('>What next?</button>'),'slice15 What next button removed');
  st12=seed();u12=boot(st12);await new Promise(r=>setTimeout(r,10));
- assert.equal(u12.outcomes().length,3,'slice15 harness outcomes=3');
+ assert.equal(u12.outcomes().length,4,'slice15 harness outcomes=4');
  assert.ok(!html.includes('suggested-replies'),'slice20 no chips row');
  console.log('slice15 simplify primary/settings-More OK');
 }
@@ -533,7 +614,7 @@ console.log('slice14 toast/child-story/quieter-no-toy OK');
 {
  assert.ok(html.includes('<p class="outcome-prompt" id="outcome-prompt">What happened?</p>'),'slice16 visible What happened prompt');
  assert.ok(!html.includes('class="primary" data-result='),'slice16 outcome not preselected by primary styling');
- assert.equal((html.match(/aria-pressed="false" data-result=/g)||[]).length,3,'slice16 outcomes aria-pressed false');
+ assert.equal((html.match(/aria-pressed="false" data-result=/g)||[]).length,4,'slice16 outcomes aria-pressed false');
  assert.ok(html.includes('id="add-note" disabled'),'slice16 empty Send initially disabled');
  assert.ok(html.includes('html{scroll-padding-bottom:calc(var(--composer-height)'),'slice16 composer scroll clearance');
  assert.ok(!html.includes('<span class="tag">Fictional demo</span>'),'slice16 duplicate demo banner removed');
@@ -604,7 +685,7 @@ console.log('slice14 toast/child-story/quieter-no-toy OK');
 {
  // slice20 mock1: one decision row only; secondary in settings; free-form composer
  const gameCardHtml=html.slice(html.indexOf('id="game-card"'),html.indexOf('id="share-status"'));
- assert.equal((gameCardHtml.match(/data-result=/g)||[]).length,3,'slice20 exactly 3 outcomes in primary card');
+ assert.equal((gameCardHtml.match(/data-result=/g)||[]).length,4,'slice20 exactly 4 outcomes in primary card');
  assert.ok(!gameCardHtml.includes('more-actions'),'slice20 no More row in primary card');
  assert.ok(!html.includes('suggested-replies')&&!html.includes('suggested-wrap'),'slice20 no chips row anywhere');
  const settingsHtml=html.slice(html.indexOf('<details id="settings">'),html.indexOf('Explore the library'));
@@ -613,7 +694,7 @@ console.log('slice14 toast/child-story/quieter-no-toy OK');
  assert.ok(html.indexOf('id="more-actions"')>html.indexOf('<details id="settings">'),'slice20 More after settings start, not primary');
  assert.match(html,/placeholder="Type anything — what happened, or ask for a different game, quieter, a story…"/,'slice20 placeholder tells free-form');
  const st20=seed();const u20=boot(st20);await new Promise(r=>setTimeout(r,10));
- assert.equal(u20.outcomes().length,3,'slice20 harness outcomes=3');
+ assert.equal(u20.outcomes().length,4,'slice20 harness outcomes=4');
  assert.match(u20.byId['note'].placeholder,/^Type anything/,'slice20 rendered placeholder free-form');
  assert.match(u20.byId['composer-hint'].textContent,/You can type anything in your own words/,'slice20 hint tells free-form');
  assert.equal(u20.byId['quota-status'].hidden,true,'slice20 quota line still hidden');
