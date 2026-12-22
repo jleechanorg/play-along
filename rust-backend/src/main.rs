@@ -2593,6 +2593,7 @@ struct InterestVariant {
     watch: String,
     mechanic: String,
     quiet: bool,
+    materials: &'static [&'static str],
 }
 
 /// Interest-led capacity/model-failure fallback: the card is built
@@ -2639,7 +2640,7 @@ fn interest_fallback(a: &Ask) -> Option<Answer> {
     }
     let evidence = norm_text(&evidence);
     let no_materials = any_phrase(&ask, &["no materials", "no toys",
-        "no toy", "hands and voices"]);
+        "no toy", "no props", "without materials", "without toys", "without props", "hands and voices"]);
     let dino = any_word(&evidence, &["dinosaur", "dinosaurs", "dino"])
         && !any_phrase(&ask, &["no dinosaurs", "no dinosaur", "no dino"]);
     let blocks = any_word(&evidence, &["block", "blocks", "building"])
@@ -2656,7 +2657,7 @@ fn interest_fallback(a: &Ask) -> Option<Answer> {
     let posture = if cooking {
         "You stay by the stove, voice only; they play on the floor away from the stove. "
     } else if hands_full {
-        "Your hands stay full: voice only from where you are, nothing to fetch or hold; they do the moving. "
+        "Hands full: voice only, nothing to fetch or hold; they do the moving. "
     } else if exhausted || no_bend_context(&ask)
         || any_phrase(&ask, &["sitting down", "sit down", "seated"]) {
         "You sit where you are, no bending or fetching; they do the moving. "
@@ -2664,179 +2665,179 @@ fn interest_fallback(a: &Ask) -> Option<Answer> {
         "Sit close together. "
     };
     let model_first = if a.outcome.as_deref() == Some("notyet") {
-        "You model it first, slowly, with no pressure to join; watching counts. "
+        "Model it first, slowly; no pressure, watching counts. "
     } else { "" };
     let v = |title: &str, play: String, script: &str, watch: &str,
-             mechanic: &str, quiet_v: bool| InterestVariant {
+             mechanic: &str, quiet_v: bool, materials: &'static [&'static str]| InterestVariant {
         title: title.into(), play, script: script.into(),
-        watch: watch.into(), mechanic: mechanic.into(), quiet: quiet_v,
+        watch: watch.into(), mechanic: mechanic.into(), quiet: quiet_v, materials,
     };
     let variants: Vec<InterestVariant> = if dino && blocks {
         vec![
             v("Dino stomp block tower",
-                format!("{posture}{model_first}They build a block tower while you count the blocks out loud. Then their dinosaur stomps in and knocks it down, and the tower gets rebuilt for another crash. Say: \"Build it tall... stomp, stomp, crash! Build it again?\""),
+                format!("{posture}{model_first}They build a block tower; pause for their next block placed, then count that block aloud. Let them pretend to stomp it down like a dinosaur and rebuild. Say: \"Build it tall... stomp, stomp, crash! Build it again?\""),
                 "Build it tall... stomp, stomp, crash! Build it again?",
-                "Notice building the tower, stomping it down, or rebuilding for another crash.",
-                "Building the block tower, their dinosaur stomps it down, then rebuilding it together.", false),
+                "Notice their next block placed.",
+                "Building the block tower, their dinosaur stomps it down, then rebuilding it together.", false, &["block"]),
             v("Dino hides behind the blocks",
-                format!("{posture}{model_first}Build a low block wall together and hide the dinosaur behind the blocks. Peek out one side, then the other, with a tiny roar each time. Say: \"Where is the dinosaur? Peek... roar! There it is!\""),
+                format!("{posture}{model_first}They build a low block wall and pretend a dinosaur hides behind it; pause for their peek around the wall, then answer that peek with a tiny roar. Say: \"Where is the dinosaur? Peek... roar! There it is!\""),
                 "Where is the dinosaur? Peek... roar! There it is!",
-                "Notice hiding the dinosaur, peeking out, or roaring when it appears.",
-                "The dinosaur hides behind the blocks, then peeks out with a roar.", false),
+                "Notice their peek around the wall.",
+                "The dinosaur hides behind the blocks, then peeks out with a roar.", false, &["block"]),
             v("Dino peek and roar blocks",
-                format!("{posture}{model_first}Stack a few blocks, hide the dinosaur behind the blocks, and count to three together. Then peek out and roar, and hide again. Say: \"One, two, three... peek! Roar! Hide again?\""),
+                format!("{posture}{model_first}They stack blocks and pretend a dinosaur hides behind them; count together to three, pause for their dinosaur peek, then roar when that dinosaur appears. Say: \"One, two, three... peek! Roar! Hide again?\""),
                 "One, two, three... peek! Roar! Hide again?",
-                "Notice counting, waiting for the peek, or asking to hide again.",
-                "Hiding the dinosaur behind blocks, counting, then peek and roar.", false),
+                "Notice their dinosaur peek.",
+                "Hiding the dinosaur behind blocks, counting, then peek and roar.", false, &["block"]),
             v("Quiet dino tiptoe block tower",
-                format!("{posture}{model_first}Whisper softly. They build a small block tower; their dinosaur tiptoes round it, then taps it over with one soft crash. Say: \"Shhh... tiptoe, tiptoe... soft crash. Build it again?\""),
+                format!("{posture}{model_first}Whisper softly. They build a small block tower and tiptoe like a dinosaur around it; pause for their soft tap on the tower, then whisper a crash when they tap it over. Say: \"Shhh... tiptoe, tiptoe... soft crash. Build it again?\""),
                 "Shhh... tiptoe, tiptoe... soft crash. Build it again?",
-                "Notice tiptoeing the dinosaur, whispering, or rebuilding the tower quietly.",
-                "A whispered dinosaur tiptoes round their block tower and taps it over softly.", true),
+                "Notice their soft tap on the tower.",
+                "A whispered dinosaur tiptoes round their block tower and taps it over softly.", true, &["block"]),
             v("Dino footprints round the blocks",
-                format!("{posture}{model_first}They stomp big dinosaur footprints in a circle round the blocks while you count each footprint, then freeze. Say: \"Stomp, stomp, round the blocks... freeze! Again?\""),
+                format!("{posture}{model_first}They stomp dinosaur footprints round the blocks; pause for their next stomp, then count that footprint aloud and let them freeze. Say: \"Stomp, stomp, round the blocks... freeze! Again?\""),
                 "Stomp, stomp, round the blocks... freeze! Again?",
-                "Notice stomping footprints, counting with you, or freezing at the end.",
-                "They stomp dinosaur footprints round the blocks while you count.", false),
+                "Notice their next stomp.",
+                "They stomp dinosaur footprints round the blocks while you count.", false, &["block"]),
             v("Dino roar count the blocks",
-                format!("{posture}{model_first}They stack blocks one at a time; you roar and count each block together, then knock the tower down gently. Say: \"One block, roar! Two blocks, roar! Crash!\""),
+                format!("{posture}{model_first}They stack blocks one at a time; pause for their next block placed, then roar and count that block aloud. They gently knock the tower down. Say: \"One block, roar! Two blocks, roar! Crash!\""),
                 "One block, roar! Two blocks, roar! Crash!",
-                "Notice stacking, roaring the count with you, or laughing at the crash.",
-                "They stack and count blocks with a dinosaur roar for each one.", false),
+                "Notice their next block placed.",
+                "They stack and count blocks with a dinosaur roar for each one.", false, &["block"]),
         ]
     } else if dino {
         vec![
             v("Dino stomp and freeze",
-                format!("{posture}{model_first}They stomp like a dinosaur while you count the stomps, then both freeze. Say: \"Stomp, stomp, dinosaur... freeze! Again?\""),
+                format!("{posture}{model_first}They stomp like a dinosaur; pause for their next stomp, then count that stomp aloud and let them freeze. Say: \"Stomp, stomp, dinosaur... freeze! Again?\""),
                 "Stomp, stomp, dinosaur... freeze! Again?",
-                "Notice stomping, freezing with you, or asking for again.",
-                "They stomp like a dinosaur and freeze on your count.", false),
+                "Notice their next stomp.",
+                "They stomp like a dinosaur and freeze on your count.", false, &[]),
             v("Whisper dino roar echo",
-                format!("{posture}{model_first}Whisper a tiny dinosaur roar, wait, and copy their roar back even softer. Say: \"Shhh... tiny roar. Your turn, softly.\""),
+                format!("{posture}{model_first}Whisper a tiny dinosaur roar; pause for their soft roar in reply, then copy that roar back even softer. Say: \"Shhh... tiny roar. Your turn, softly.\""),
                 "Shhh... tiny roar. Your turn, softly.",
-                "Notice a soft roar back, a look, or settling near you.",
-                "A whispered dinosaur roar echo, softer each time.", true),
+                "Notice their soft roar in reply.",
+                "A whispered dinosaur roar echo, softer each time.", true, &[]),
             v("Dino hides and peeks",
-                format!("{posture}{model_first}Hide the dinosaur behind your hands or a cushion, peek out one side, then the other, with a tiny roar each time. Say: \"Where is the dinosaur? Peek... roar! There it is!\""),
+                format!("{posture}{model_first}They pretend a dinosaur hides behind their own hands; pause for their peek from behind their hands, then answer that peek with a tiny roar. Say: \"Where is the dinosaur? Peek... roar! There it is!\""),
                 "Where is the dinosaur? Peek... roar! There it is!",
-                "Notice hiding, peeking out, or roaring when it appears.",
-                "The dinosaur hides, then peeks out with a roar.", false),
+                "Notice their peek from behind their hands.",
+                "The dinosaur hides, then peeks out with a roar.", false, &[]),
             v("Dino tiptoe footprints",
-                format!("{posture}{model_first}They tiptoe dinosaur footprints across the floor to you, then stomp back. Say: \"Tiptoe, tiptoe, dinosaur... stomp back!\""),
+                format!("{posture}{model_first}They tiptoe dinosaur footprints across the floor; pause for their next footprint, then name that footprint aloud before they stomp back. Say: \"Tiptoe, tiptoe, dinosaur... stomp back!\""),
                 "Tiptoe, tiptoe, dinosaur... stomp back!",
-                "Notice tiptoeing, stomping back, or choosing the next footprint.",
-                "Dinosaur tiptoe footprints to you, then a stomp back.", false),
+                "Notice their next footprint.",
+                "Dinosaur tiptoe footprints to you, then a stomp back.", false, &[]),
         ]
     } else if blocks {
         vec![
             v("Build, crash, rebuild",
-                format!("{posture}{model_first}They build a block tower while you count the blocks, then the tower crashes down and gets rebuilt. Say: \"Build it tall... crash! Build it again?\""),
+                format!("{posture}{model_first}They build a block tower; pause for their next block placed, then count that block aloud. They tip the tower down and rebuild. Say: \"Build it tall... crash! Build it again?\""),
                 "Build it tall... crash! Build it again?",
-                "Notice building, knocking it down, or rebuilding for another crash.",
-                "Building a block tower, crashing it, then rebuilding it together.", false),
+                "Notice their next block placed.",
+                "Building a block tower, crashing it, then rebuilding it together.", false, &["block"]),
             v("Block tower count",
-                format!("{posture}{model_first}They stack blocks one at a time and you count each block out loud together. Say: \"One block, two blocks... how tall?\""),
+                format!("{posture}{model_first}They stack blocks one at a time; pause for their next block placed, then count that block aloud. Say: \"One block, two blocks... how tall?\""),
                 "One block, two blocks... how tall?",
-                "Notice stacking, counting along, or adding one more block.",
-                "Stacking blocks one at a time with a count for each.", false),
+                "Notice their next block placed.",
+                "Stacking blocks one at a time with a count for each.", false, &["block"]),
             v("Carry a block, freeze",
-                format!("{posture}{model_first}They carry one block to you, put it down, and freeze; then carry the next one. Say: \"Carry it here... down... freeze!\""),
+                format!("{posture}{model_first}They carry one block to you, put it down, and freeze; pause for their next block arriving, then name that block aloud. Say: \"Carry it here... down... freeze!\""),
                 "Carry it here... down... freeze!",
-                "Notice carrying a block over, putting it down, or freezing.",
-                "They carry blocks to you one at a time and freeze.", false),
+                "Notice their next block arriving.",
+                "They carry blocks to you one at a time and freeze.", false, &["block"]),
         ]
     } else if any_word(&evidence, &["car", "cars", "truck", "trucks",
-            "train", "trains"]) {
+            "train", "trains"]) && !no_materials {
         vec![
             v("Roll the car to me",
-                format!("{posture}{model_first}They roll the car across the floor to you; you roll it back slowly. Say: \"Vroom... here it comes. Roll it back!\""),
+                format!("{posture}{model_first}They roll the car toward you on the floor; pause for their car sound, then copy that car sound back while they roll it again. Say: \"Vroom... here it comes. Roll it back!\""),
                 "Vroom... here it comes. Roll it back!",
-                "Notice rolling the car to you, watching it come back, or making car sounds.",
-                "Rolling the car back and forth between you.", false),
+                "Notice their car sound.",
+                "Rolling the car back and forth between you.", false, &["car"]),
             v("Car stop and go",
-                format!("{posture}{model_first}They drive the car in a small circle; you call stop and go. Say: \"Go, go, go... stop! Go again?\""),
+                format!("{posture}{model_first}They drive the car in a small circle; pause for their stop signal, then say stop when they signal and let them choose go. Say: \"Go, go, go... stop! Go again?\""),
                 "Go, go, go... stop! Go again?",
-                "Notice stopping and going on your call, or calling it themselves.",
-                "Driving the car with stop-and-go calls from you.", false),
+                "Notice their stop signal.",
+                "Driving the car with stop-and-go calls from you.", false, &["car"]),
             v("Quiet car tiptoe road",
-                format!("{posture}{model_first}Whisper softly. They push the car slowly along the floor while you whisper the road sounds. Say: \"Shhh... slow car, slow road. Your turn.\""),
+                format!("{posture}{model_first}Whisper softly while they push the car slowly; pause for their slow car sound, then whisper that sound back. Say: \"Shhh... slow car, slow road. Your turn.\""),
                 "Shhh... slow car, slow road. Your turn.",
-                "Notice pushing slowly, whispering a sound, or watching the car.",
-                "A slow whispered car road along the floor.", true),
+                "Notice their slow car sound.",
+                "A slow whispered car road along the floor.", true, &["car"]),
         ]
     } else if any_word(&evidence, &["song", "songs", "sing", "singing",
             "music", "dance", "dancing"]) {
         vec![
             v("Seated hello song",
-                format!("{posture}{model_first}Sing together from your seats: pat knees on hello, wave on see you, rest hands at the end. Say: \"Hello, hello, I see you. Pat, pat, wave, wave, rest with you.\""),
+                format!("{posture}{model_first}Sing one line from your seat while they pat knees or wave; pause for their sound in reply, then copy that sound into the next line. Say: \"Hello, hello, I see you. Pat, pat, wave, wave, rest with you.\""),
                 "Hello, hello, I see you. Pat, pat, wave, wave, rest with you.",
-                "Notice patting, waving, or singing a sound back from their seat.",
-                "A seated hello song with pat and wave actions.", false),
+                "Notice their sound in reply.",
+                "A seated hello song with pat and wave actions.", false, &[]),
             v("Whisper song echo",
-                format!("{posture}{model_first}Whisper-sing one line, wait, and copy their sound back softer. Say: \"Shhh, hello, hello, I see you. Your turn, softly.\""),
+                format!("{posture}{model_first}Whisper-sing one line; pause for their soft sound in reply, then copy that sound back softer. Say: \"Shhh, hello, hello, I see you. Your turn, softly.\""),
                 "Shhh, hello, hello, I see you. Your turn, softly.",
-                "Notice a soft sound back, a look, or resting hands.",
-                "A whispered song echo, softer each line.", true),
+                "Notice their soft sound in reply.",
+                "A whispered song echo, softer each line.", true, &[]),
             v("Freeze dance in your spot",
-                format!("{posture}{model_first}Wiggle and dance in your own spots while you sing, then freeze when the singing stops. Say: \"Dance, dance, dance... freeze!\""),
+                format!("{posture}{model_first}They wiggle and dance in their spot while you sing; pause for their freeze, then sing about that very freeze and let them start again. Say: \"Dance, dance, dance... freeze!\""),
                 "Dance, dance, dance... freeze!",
-                "Notice dancing in their spot, freezing, or asking for again.",
-                "Dancing in their own spot and freezing when the song stops.", false),
+                "Notice their freeze.",
+                "Dancing in their own spot and freezing when the song stops.", false, &[]),
         ]
-    } else if any_word(&evidence, &["bubble", "bubbles"]) && !no_materials {
+    } else if any_word(&evidence, &["bubble", "bubbles"]) && !no_materials && !hands_full && !cooking {
         vec![
             v("Blow, float, pop bubbles",
-                format!("{posture}{model_first}Blow one bubble slowly, watch it float, and pop it together with one finger. Say: \"Blow, blow, float, float... pop!\""),
+                format!("{posture}{model_first}If the bubbles are already in your hand, blow one bubble; pause for their look toward the bubble, then name that bubble aloud as it floats. Say: \"Blow, blow, float, float... pop!\""),
                 "Blow, blow, float, float... pop!",
-                "Notice watching the bubble float, popping it, or asking for another.",
-                "Blowing bubbles to float and pop together.", false),
+                "Notice their look toward the bubble.",
+                "Blowing bubbles to float and pop together.", false, &["bubble"]),
             v("Quiet bubble count",
-                format!("{posture}{model_first}Whisper-count each bubble pop together: one, two, three, softer each time. Say: \"Shhh... pop. One. Shhh... pop. Two.\""),
+                format!("{posture}{model_first}Watch the bubbles already floating with them; pause for their bubble pop, then whisper-count that pop aloud. Say: \"Shhh... pop. One. Shhh... pop. Two.\""),
                 "Shhh... pop. One. Shhh... pop. Two.",
-                "Notice whisper-counting pops or watching each bubble float.",
-                "Whisper-counting bubble pops together.", true),
-            v("Bubble chase and freeze",
-                format!("{posture}{model_first}Blow bubbles for them to chase and pop, then freeze when the bubbles are gone. Say: \"Pop, pop, pop... freeze!\""),
+                "Notice their bubble pop.",
+                "Whisper-counting bubble pops together.", true, &["bubble"]),
+            v("Bubble pop and freeze",
+                format!("{posture}{model_first}If bubbles are already in your hand, blow one while they stay in their spot; pause for their bubble pop, then answer that pop aloud and let them freeze. Say: \"Pop, pop, pop... freeze!\""),
                 "Pop, pop, pop... freeze!",
-                "Notice chasing bubbles, popping them, or freezing at the end.",
-                "Chasing and popping bubbles, then freezing.", false),
+                "Notice their bubble pop.",
+                "Popping bubbles in their spot, then freezing.", false, &["bubble"]),
         ]
     } else if any_word(&evidence, &["ball", "balls"]) && !no_materials {
         vec![
             v("Roll the big soft ball",
-                format!("{posture}{model_first}Roll one large, soft, clean ball, too big to fit in their mouth, back and forth on the floor. Say: \"Roll the big ball... your turn!\""),
+                format!("{posture}{model_first}They roll one large, soft, clean ball, too big to fit in their mouth, on the floor; pause for their next roll, then name that roll aloud. Say: \"Roll the big ball... your turn!\""),
                 "Roll the big ball... your turn!",
-                "Notice pushing the ball back, watching it roll, or reaching for another turn.",
-                "Rolling a big soft ball back and forth on the floor.", false),
+                "Notice their next roll.",
+                "Rolling a big soft ball back and forth on the floor.", false, &["ball"]),
             v("Ball roll and freeze",
-                format!("{posture}{model_first}Roll the large soft ball slowly, then freeze with hands resting when it stops. Say: \"Roll, roll, roll... freeze!\""),
+                format!("{posture}{model_first}They roll the large, soft, clean ball, too big to fit in their mouth; pause for their ball stopping, then say freeze when the ball stops. Say: \"Roll, roll, roll... freeze!\""),
                 "Roll, roll, roll... freeze!",
-                "Notice rolling, freezing, or watching the ball stop.",
-                "Rolling the ball and freezing when it stops.", false),
+                "Notice their ball stopping.",
+                "Rolling the ball and freezing when it stops.", false, &["ball"]),
             v("Quiet ball roll",
-                format!("{posture}{model_first}Whisper softly and roll the large soft ball slowly back and forth. Say: \"Shhh... roll it softly. Your turn.\""),
+                format!("{posture}{model_first}They roll a large, soft, clean ball, too big to fit in their mouth; pause for their soft push, then whisper about that push. Say: \"Shhh... roll it softly. Your turn.\""),
                 "Shhh... roll it softly. Your turn.",
-                "Notice a soft push back, a look, or settling near you.",
-                "A quiet whispered ball roll back and forth.", true),
+                "Notice their soft push.",
+                "A quiet whispered ball roll back and forth.", true, &["ball"]),
         ]
     } else if any_word(&evidence, &["cup", "cups", "pot", "pots",
             "spoon", "spoons", "kitchen", "cooking play"]) && !no_materials {
         vec![
             v("Tap the pot, freeze",
-                format!("{posture}{model_first}They tap their own pot with a spoon on the floor, slow then fast, then freeze. Say: \"Tap, tap, tap... freeze!\""),
+                format!("{posture}{model_first}They tap their own pot with a spoon on the floor; pause for their tap rhythm, then copy that rhythm with your voice. Say: \"Tap, tap, tap... freeze!\""),
                 "Tap, tap, tap... freeze!",
-                "Notice tapping, freezing, or copying your rhythm.",
-                "Tapping a pot with a spoon, then freezing.", false),
+                "Notice their tap rhythm.",
+                "Tapping a pot with a spoon, then freezing.", false, &["pot", "spoon"]),
             v("Pretend pour cups",
-                format!("{posture}{model_first}Tip one empty cup toward another and pretend to pour, then swap cups. Say: \"Pour, pour... your turn!\""),
+                format!("{posture}{model_first}They tip one empty cup toward another to pretend to pour; pause for their pretend pour, then name that pour aloud. Say: \"Pour, pour... your turn!\""),
                 "Pour, pour... your turn!",
-                "Notice tipping the empty cup, swapping, or asking for another pour.",
-                "Pretend pouring between empty cups.", false),
+                "Notice their pretend pour.",
+                "Pretend pouring between empty cups.", false, &["cup"]),
             v("Quiet spoon drum",
-                format!("{posture}{model_first}Whisper softly. Tap the spoon gently, slow and quiet, and copy their tap back. Say: \"Shhh... tap, tap. Your turn, softly.\""),
+                format!("{posture}{model_first}Whisper softly while they tap the spoon gently on the floor; pause for their soft tap rhythm, then whisper that rhythm back. Say: \"Shhh... tap, tap. Your turn, softly.\""),
                 "Shhh... tap, tap. Your turn, softly.",
-                "Notice a soft tap back, a look, or settling near you.",
-                "A quiet spoon tap copy game.", true),
+                "Notice their soft tap rhythm.",
+                "A quiet spoon tap copy game.", true, &["spoon"]),
         ]
     } else if any_word(&evidence, &["cat", "cats", "dog", "dogs",
             "bird", "birds", "fish", "animal", "animals", "bunny",
@@ -2846,40 +2847,40 @@ fn interest_fallback(a: &Ask) -> Option<Answer> {
             .find(|w| has_word(&evidence, w)).copied().unwrap_or("animal");
         vec![
             v(&format!("{} sound copy", capitalize(animal)),
-                format!("{posture}{model_first}Make one {animal} sound, wait, and copy their sound back. Say: \"Hello, {animal}! What sound do you make?\""),
+                format!("{posture}{model_first}Make one {animal} sound; pause for their sound in reply, then copy that sound back. Say: \"Hello, {animal}! What sound do you make?\""),
                 &format!("Hello, {animal}! What sound do you make?"),
-                "Notice a sound back, a look, or choosing the next sound.",
-                &format!("Copying {animal} sounds back and forth."), false),
+                "Notice their sound in reply.",
+                &format!("Copying {animal} sounds back and forth."), false, &[]),
             v(&format!("Quiet {animal} whisper"),
-                format!("{posture}{model_first}Whisper a tiny {animal} hello, wait, and copy their softest sound back. Say: \"Shhh... hello, {animal}. Your turn, softly.\""),
+                format!("{posture}{model_first}Whisper a tiny {animal} hello; pause for their soft sound in reply, then copy that sound back softer. Say: \"Shhh... hello, {animal}. Your turn, softly.\""),
                 &format!("Shhh... hello, {animal}. Your turn, softly."),
-                "Notice a soft sound back or settling near you.",
-                &format!("A whispered {animal} hello echo."), true),
+                "Notice their soft sound in reply.",
+                &format!("A whispered {animal} hello echo."), true, &[]),
             v(&format!("{} tiptoe hello", capitalize(animal)),
-                format!("{posture}{model_first}They tiptoe like a {animal} to you, say hello, then tiptoe back. Say: \"Tiptoe, tiptoe... hello, {animal}!\""),
+                format!("{posture}{model_first}They tiptoe like a {animal} toward you; pause for their hello sound, then answer with that same sound before they tiptoe back. Say: \"Tiptoe, tiptoe... hello, {animal}!\""),
                 &format!("Tiptoe, tiptoe... hello, {animal}!"),
-                "Notice tiptoeing, saying hello, or going back for again.",
-                &format!("Tiptoeing like a {animal} to say hello."), false),
+                "Notice their hello sound.",
+                &format!("Tiptoeing like a {animal} to say hello."), false, &[]),
         ]
     } else if story_ask || any_word(&evidence, &["book", "books",
             "story", "stories"]) {
         let hero = items.first().map(|s| s.as_str()).unwrap_or("little friend");
         vec![
             v(&format!("Tiny {hero} story"),
-                format!("{posture}{model_first}Tell it slowly and pause for their sound or word. Say: \"Once there was a little {hero}. It said hello, played with a friend, and then what?\""),
+                format!("{posture}{model_first}Tell the story slowly; pause for their sound or word, then use that sound or word in the next story line. Say: \"Once there was a little {hero}. It said hello, played with a friend, and then what?\""),
                 &format!("Once there was a little {hero}. It said hello, played with a friend, and then what?"),
-                "Notice a sound, a word, or their own ending to the story.",
-                &format!("A tiny {hero} story with a pause for their ending."), true),
+                "Notice their sound or word.",
+                &format!("A tiny {hero} story with a pause for their ending."), true, &[]),
             v("Story sound copy",
-                format!("{posture}{model_first}Tell two story lines with sounds, then copy their sound as the next line. Say: \"Tap, tap, tap went the little friend. What sound next?\""),
+                format!("{posture}{model_first}Tell two story lines with sounds; pause for their next sound, then copy that sound into the next story line. Say: \"Tap, tap, tap went the little friend. What sound next?\""),
                 "Tap, tap, tap went the little friend. What sound next?",
-                "Notice adding a sound or choosing what happens next.",
-                "A story built from sounds they offer.", false),
+                "Notice their next sound.",
+                "A story built from sounds they offer.", false, &[]),
             v("Quiet story whisper",
-                format!("{posture}{model_first}Whisper the story slowly, softer each line, and pause for their whisper. Say: \"Shhh... once there was a little friend. Hello... and then?\""),
+                format!("{posture}{model_first}Whisper the story slowly; pause for their whisper, then copy that whisper into the next story line. Say: \"Shhh... once there was a little friend. Hello... and then?\""),
                 "Shhh... once there was a little friend. Hello... and then?",
-                "Notice listening, a whispered sound, or leaning in close.",
-                "A whispered story, softer each line.", true),
+                "Notice their whisper.",
+                "A whispered story, softer each line.", true, &[]),
         ]
     } else if let Some(interest) = items.first() {
         // Generic interest-led variants from the stated interest
@@ -2887,27 +2888,30 @@ fn interest_fallback(a: &Ask) -> Option<Answer> {
         let title_interest = capitalize(interest);
         vec![
             v(&format!("{title_interest} copy game"),
-                format!("{posture}{model_first}They show you one {interest} move or sound; copy it back, then swap who leads. Say: \"Show me {interest}. I copy you!\""),
+                format!("{posture}{model_first}Invite a {interest} move or sound; pause for their move or sound, then describe that move or echo that sound aloud. Say: \"Show me {interest}. I copy you!\""),
                 &format!("Show me {interest}. I copy you!"),
-                "Notice showing a move or sound, copying you, or leading the next one.",
-                &format!("Copying their {interest} moves and sounds, then swapping who leads."), false),
+                "Notice their move or sound.",
+                &format!("Copying their {interest} moves and sounds, then swapping who leads."), false, &[]),
             v(&format!("Quiet {interest} whisper"),
-                format!("{posture}{model_first}Whisper a {interest} hello, wait, and copy their softest sound back. Say: \"Shhh... hello, {interest}. Your turn, softly.\""),
+                format!("{posture}{model_first}Whisper a {interest} hello; pause for their soft sound in reply, then copy that sound back softer. Say: \"Shhh... hello, {interest}. Your turn, softly.\""),
                 &format!("Shhh... hello, {interest}. Your turn, softly."),
-                "Notice a soft sound back, a look, or settling near you.",
-                &format!("A whispered {interest} hello echo."), true),
+                "Notice their soft sound in reply.",
+                &format!("A whispered {interest} hello echo."), true, &[]),
             v(&format!("{title_interest} choice game"),
-                format!("{posture}{model_first}Offer two {interest} choices with words or hands, do their pick together, then swap who chooses. Say: \"This {interest} or that one? You choose!\""),
+                format!("{posture}{model_first}Offer two {interest} choices aloud; pause for their look, point, sound, or word choosing one, then name that choice. Say: \"This {interest} or that one? You choose!\""),
                 &format!("This {interest} or that one? You choose!"),
-                "Notice choosing by look, point, sound, or word, then joining in.",
-                &format!("Choosing between two {interest} options and doing their pick."), false),
+                "Notice their look, point, sound, or word choosing one.",
+                &format!("Choosing between two {interest} options and doing their pick."), false, &[]),
         ]
     } else {
         return None;
     };
     // Materials grounding: stated-only materials that the interest
     // game does not use keep their materials card instead.
-    let materials = ask_materials(&ask);
+    let capacity_loop = capacity_parent_request(a) && cue_loop_requested(a);
+    let inventory = if capacity_loop { capacity_explicit_inventory(a) } else { None };
+    if inventory.as_ref().is_some_and(Vec::is_empty) { return None; }
+    let materials = inventory.unwrap_or_else(|| ask_materials(&ask));
     if !materials.is_empty() {
         let uses = variants.iter().any(|variant| {
             materials.iter().any(|m| has_word(
@@ -2923,6 +2927,14 @@ fn interest_fallback(a: &Ask) -> Option<Answer> {
     let no_stomp = no_stomp_cue(&ask);
     let mut best: Option<(i32, usize)> = None;
     for (i, variant) in variants.iter().enumerate() {
+        // A seated adult cannot fetch missing materials. Select the
+        // exact declared prop set, not any variant in the same family.
+        if capacity_loop && ((!materials.is_empty()
+            && (variant.materials.is_empty() || !variant.materials.iter()
+                .all(|needed| materials.iter().any(|have| has_word(have, needed)))))
+            || variant.materials.iter().any(|needed| effective_ruled_out(a, needed))) {
+            continue;
+        }
         let mut score = ((i + variants.len() - rotate % variants.len())
             % variants.len()) as i32;
         if quiet && !variant.quiet { score += 100; }
@@ -2944,7 +2956,7 @@ fn interest_fallback(a: &Ask) -> Option<Answer> {
             best = Some((score, i));
         }
     }
-    let variant = &variants[best.map(|(_, i)| i).unwrap_or(0)];
+    let variant = &variants[best.map(|(_, i)| i)?];
     // Acknowledgement: exhaustion, frustration, success, help, or a
     // varied warm opener, never the same canned reply verbatim and
     // never a reply already in the history.
@@ -3427,7 +3439,7 @@ fn context_ack(cur: &str) -> String {
     if parts.len() == 1 { format!("{first}. ") }
     else { format!("{first}: {}. ", parts[1..].join("; ")) }
 }
-fn context_fallback(a: &Ask) -> Option<Answer> {
+fn context_fallback(a: &Ask, capacity_loop: bool) -> Option<Answer> {
     let ask = ask_text(a);
     let stated = stated_context(a);
     let twins = any_word(&stated, &["twin", "twins", "sibling", "siblings"]);
@@ -3808,6 +3820,13 @@ fn context_fallback(a: &Ask) -> Option<Answer> {
             script,
             "Notice them leading a move, counting or choosing along, or inventing their own next step."));
     }
+    // Keep the filtered named-material fallback on the seated route.
+    // It also covers known explicit props omitted by stated_materials.
+    if capacity_loop && !twins {
+        if let Some(answer) = seated_material_loop(a, &capacity_named_materials(a)) {
+            return Some(answer);
+        }
+    }
     // Interest + materials: the interest exists and acts, with the
     // stated materials, sized to age (36mo building/counting/words).
     if let (Some((noun, sound)), Some(m)) = (lead, mat) {
@@ -4084,7 +4103,7 @@ fn local_answer_inner(a: &Ask) -> Option<Answer> {
                 "blanket", "sock"])
                 || any_phrase(&ask, &["only have", "we have"])));
     if context_local {
-        if let Some(context) = context_fallback(a) {
+        if let Some(context) = context_fallback(a, false) {
             return Some(context);
         }
     }
@@ -4784,6 +4803,116 @@ fn capacity_parent_request(a: &Ask) -> bool {
             && a.previous_cards.is_empty())
 }
 
+// Explicit inventory is a bounded clause, not an interest/history scan.
+// Unknown clauses cannot authorize a different prop. The vocabulary
+// includes every authored variant's required material.
+fn capacity_explicit_inventory(a: &Ask) -> Option<Vec<String>> {
+    const NAMES: &[&str] = &["block", "blanket", "pillow", "sock", "cushion", "cup",
+        "book", "scarf", "towel", "cardboard", "washcloth", "ball", "spoon",
+        "bowl", "napkin", "boot", "cape", "pot", "car", "truck", "train", "bubble", "toy"];
+    for text in [current_text(a), norm_text(a.constraints.as_deref().unwrap_or(""))] {
+        let clause = ["only have ", "we have ", "just have ", "with only ",
+            "have got ", "got some ", "using only "].iter().find_map(|cue|
+                text.split_once(*cue).map(|(_, tail)| tail))
+            .or_else(|| text.strip_prefix("only "));
+        if let Some(clause) = clause {
+            let mut available: Vec<String> = Vec::new();
+            // End at a sentence boundary or first unknown term; never
+            // accidentally treat a later theme ("she loves cars") as stock.
+            let clause = clause.split(['.', ';', '?', '!']).next().unwrap_or("");
+            for token in clause.split(|c: char| !c.is_alphanumeric()) {
+                if token.is_empty() { continue; }
+                if matches!(token, "a" | "an" | "the" | "only" | "just" | "one" | "two"
+                    | "three" | "and" | "some" | "large" | "soft" | "clean"
+                    | "wooden" | "empty") { continue; }
+                if available.is_empty() && matches!(token, "minute" | "minutes" | "second" | "seconds" | "time") {
+                    return None;
+                }
+                if !NAMES.iter().any(|name| has_word(token, name)) { break; }
+                if !effective_ruled_out(a, token.trim_end_matches('s'))
+                    && !available.iter().any(|m| m.as_str() == token) {
+                    available.push(token.to_owned());
+                }
+            }
+            return Some(available);
+        }
+    }
+    None
+}
+
+// For a capacity card, explicit available material names take precedence
+// over history; when absent, retain the existing stated-material inventory.
+fn capacity_named_materials(a: &Ask) -> Vec<String> {
+    let ask = ask_text(a);
+    if any_phrase(&ask, &["no materials", "no toys", "no toy", "no props",
+        "without materials", "without toys", "without props", "hands and voices"]) {
+        return Vec::new();
+    }
+    if loop_fallback_mode(a) == Some(LoopFallbackMode::SoftToy) {
+        return vec!["large soft toy".into()];
+    }
+    if let Some(explicit) = capacity_explicit_inventory(a) {
+        return explicit;
+    }
+    // Keep the older material vocabulary for nonexclusive guidance.
+    let explicit = ask_materials(&ask);
+    if explicit.is_empty() {
+        stated_materials(a).into_iter().map(str::to_owned).collect()
+    } else {
+        explicit.into_iter().filter(|m| !effective_ruled_out(a, m.trim_end_matches('s'))).collect()
+    }
+}
+
+// An age/track-sensitive seated loop can use a single named material
+// already in view, without requiring it to be fetched or manipulated.
+fn seated_material_loop(a: &Ask, materials: &[String]) -> Option<Answer> {
+    let m = materials.first()?;
+    let named = materials.join(" and ");
+    let viewed = if m == "ball" { "large, soft, clean ball too big to fit in their mouth" } else { m.as_str() };
+    let (setup, cue, response, words) = match (&a.track, a.age_months) {
+        (Track::Memory, _) => (
+            format!("Name a detail on the {viewed} already in view"),
+            "their look back at that detail", "name that same detail again", "Look, there it is!"),
+        (Track::Communication, _) => (
+            format!("Make a sound about the {viewed} already in view"),
+            "their sound in reply", "copy that sound back", "Hello, your turn."),
+        (Track::ProblemSolving, _) => (
+            format!("Offer a choice of two details on the {viewed} already in view"),
+            "their look or point toward one detail", "name that exact choice", "Which one?"),
+        (Track::SocialPretend, 6..=18) => (
+            format!("Give the {viewed} already in view a pretend hello"),
+            "their sound in reply", "echo that sound in the pretend voice", "Hello there!"),
+        (Track::SocialPretend, _) => (
+            format!("Imagine the {viewed} already in view can talk"),
+            "their idea for its next sound", "say that same sound in its pretend voice", "What does it say?"),
+    };
+    let theme = interest_lead(a).map(|(noun, _)| noun);
+    let subject = theme.map(|noun| format!("{noun} play")).unwrap_or_else(|| "Play".into());
+    let pretend = theme.map(|noun| format!(" Pretend a little {noun} is here.")).unwrap_or_default();
+    let soft = if effective_quiet(a, &ask_text(a)) { " Speak softly." } else { "" };
+    Some(ans(
+        format!("{}Stay seated with the {named} you have, nothing to fetch.{soft}", context_ack(&current_text(a))),
+        format!("{subject} with {named}"),
+        format!("Stay seated; no bending or fetching.{soft}{pretend} {setup}; pause for {cue}, then {response}. Say: \"{words}\""),
+        words.into(), &format!("Notice {cue}.")))
+}
+
+fn seated_no_prop_loop(a: &Ask) -> Answer {
+    let mut answer = serve_and_return_fallback(a);
+    let seated = if effective_quiet(a, &ask_text(a)) {
+        "Stay seated; no bending or fetching. Keep every sound soft."
+    } else {
+        "Stay seated; no bending or fetching."
+    };
+    prepend_play(&mut answer, seated);
+    if let Some((noun, _)) = interest_lead(a) {
+        prepend_play(&mut answer, &format!("Pretend a little {noun} is playing too."));
+    }
+    let ack = context_ack(&current_text(a));
+    answer.reply = format!("{ack}You can stay seated. {}", answer.reply);
+    answer
+}
+
 fn round1_fallback_inner(a: &Ask) -> Answer {
     // Parent-capacity asks (exhausted / sitting down / frustrated /
     // quiet-with-baby-asleep / success with no previous card) keep
@@ -4802,7 +4931,20 @@ fn round1_fallback_inner(a: &Ask) -> Answer {
     }
     if capacity_parent_request(a) {
         if let Some(safety) = safety_situation_answer(a) { return safety; }
+        let capacity_loop = cue_loop_requested(a);
+        let materials = capacity_named_materials(a);
+        // Infants can look or sound without being asked to build, stamp
+        // or fetch. Retain named materials as an already-visible focus.
+        if capacity_loop && a.age_months <= 18 {
+            if let Some(answer) = seated_material_loop(a, &materials) { return answer; }
+            if loop_bound_fallback_allowed(a) { return seated_no_prop_loop(a); }
+        }
         if let Some(interest) = interest_fallback(a) { return interest; }
+        // No named material or playable interest variant: use the same
+        // typed, age/track-sensitive no-prop loop as ordinary fallback.
+        if capacity_loop && materials.is_empty() && loop_bound_fallback_allowed(a) {
+            return seated_no_prop_loop(a);
+        }
     }
     // Explicit song/bubble requests get the actual song/bubbles,
     // never an interest sound-copy tack-on.
@@ -4823,7 +4965,7 @@ fn round1_fallback_inner(a: &Ask) -> Answer {
     // previous cards); safety categories return None there and keep
     // their local scripts below.
     if !no_tack_on {
-        if let Some(context) = context_fallback(a) { return context; }
+        if let Some(context) = context_fallback(a, capacity_parent_request(a) && cue_loop_requested(a)) { return context; }
     }
     if let Some(local) = local_answer(a) { return local; }
     // Safety situations and the interest-led card run before the
@@ -6465,7 +6607,7 @@ fn local_fallback_answer(a: &Ask) -> Answer {
     if dry_hard_hazard(&ask_text(a)).is_some() {
         if let Some(safety) = safety_situation_answer(a) { return safety; }
     }
-    if let Some(mut context) = context_fallback(a) {
+    if let Some(mut context) = context_fallback(a, false) {
         avoid_verbatim_fallback_title(a, &mut context.card, true);
         pronoun_mirror(a, &mut context);
         return context;
@@ -7207,6 +7349,10 @@ async fn admit(app: &Config, headers: &HeaderMap, a: &Ask)
 /// was reserved, so the turn_id stays reusable and a retry is answered
 /// the same way rather than conflicting.
 fn fallback_reply_and_card(a: &Ask) -> (String, Option<Card>) {
+    if capacity_parent_request(a) && cue_loop_requested(a)
+        && capacity_explicit_inventory(a).as_ref().is_some_and(Vec::is_empty) {
+        return ("You can stay seated. What material is already in view? I couldn't match the one you mentioned to a safe game.".into(), None);
+    }
     let mut answer = if cue_loop_requested(a)
         && (!capacity_parent_request(a) || explicit_loop_request(&norm_text(&a.message))) {
         if !loop_bound_fallback_allowed(a) {
@@ -12114,6 +12260,95 @@ let repair = repair_text(&bodies, 1);
                     "{q}: {}", ans.reply);
             }
         }
+    }
+
+    #[test]
+    fn seated_capacity_interest_variants_respond_to_visible_child_cue() {
+        // Exercise each rotation through the actual fallback and
+        // capacity JSON projection, including deduped variant titles.
+        for (interest, count) in [
+            ("dinosaurs, blocks", 6), ("dinosaurs", 4), ("blocks", 3),
+            ("cars", 3), ("music", 3), ("bubbles", 3), ("ball", 3),
+            ("pot and spoon", 3), ("cats", 3), ("books", 3),
+            ("rainbows", 3),
+        ] {
+            let mut a = ask("I am exhausted. What can we play sitting down?", 36);
+            a.interest = Some(interest.into());
+            let mut seen = std::collections::HashSet::new();
+            for _ in 0..count {
+                let (reply, card) = fallback_reply_and_card(&a);
+                let c = card.expect("seated capacity card");
+                let payload = capacity_fallback_payload(&a);
+                assert_eq!(payload["card"]["title"], c.title);
+                assert_eq!(payload["card"]["play"], c.play);
+                assert_eq!(payload["card"]["watch_for"], c.watch_for);
+                assert!(c.play.contains("You sit") && c.play.contains("no bending or fetching"), "{interest}: {c:?}");
+                let cue = c.watch_for.strip_prefix("Notice ").unwrap().trim_end_matches('.');
+                let linked = format!("pause for {cue}, then ");
+                let (_, response) = c.play.split_once(&linked).unwrap_or_else(|| panic!("{interest}: {c:?}"));
+                assert!(!response.trim().is_empty(), "{c:?}");
+                assert!(!c.play.contains("Say:"), "normalized play: {c:?}");
+                assert!(reply.contains("wiped out") || reply.contains("No energy") || reply.contains("Exhausted"), "{reply}");
+                assert!(seen.insert(c.title.clone()), "{interest}: repeated {}", c.title);
+                a.previous_cards.push(c.title);
+            }
+        }
+    }
+
+    #[test]
+    fn seated_capacity_named_or_no_material_fallbacks_keep_a_linked_loop() {
+        // The named material cannot fall through to a prop-fetching card.
+        let mut a = ask("I am exhausted. We only have socks. What can we play sitting down?", 36);
+        a.track = Track::ProblemSolving;
+        let payload = capacity_fallback_payload(&a);
+        let play = payload["card"]["play"].as_str().unwrap();
+        assert!(play.contains("socks already in view") && play.contains("no bending or fetching"), "{payload}");
+        assert!(play.contains("pause for their look or point toward one detail, then name that exact choice"), "{payload}");
+        assert_eq!(payload["card"]["watch_for"], "Notice their look or point toward one detail.");
+        // An explicit inventory must be checked per variant, not just
+        // for one matching prop somewhere in the whole family.
+        let mut spoon = ask("I am exhausted. We only have a spoon. What can we play sitting down?", 36);
+        spoon.interest = Some("pot and spoon".into());
+        for _ in 0..3 {
+            let payload = capacity_fallback_payload(&spoon);
+            let play = payload["card"]["play"].as_str().unwrap();
+            assert!(play.contains("spoon") && play.contains("pause for their soft tap rhythm, then whisper that rhythm back"), "{payload}");
+            assert!(!play.contains("pot") && !play.contains("cup"), "{payload}");
+            spoon.previous_cards.push(payload["card"]["title"].as_str().unwrap().to_owned());
+        }
+        let mut pot = ask("I am exhausted. We only have a pot, and she loves cars. What can we play sitting down?", 36);
+        pot.interest = Some("kitchen and cars".into());
+        assert_eq!(capacity_explicit_inventory(&pot), Some(vec!["pot".into()]));
+        let payload = capacity_fallback_payload(&pot);
+        let play = payload["card"]["play"].as_str().unwrap();
+        assert!(play.contains("pot already in view") && play.contains("pause for"), "{payload}");
+        assert!(!play.contains("spoon") && !play.contains("cup") && !play.contains("roll the car"), "{payload}");
+        let unknown = ask("I am exhausted. We only have a paper tube. What can we play sitting down?", 36);
+        let payload = capacity_fallback_payload(&unknown);
+        assert!(payload["card"].is_null(), "unknown inventory must not offer unrelated props: {payload}");
+        // An infant gets a look/sound cue, not a stomp, build or fetch.
+        let mut infant = ask("I am exhausted. What can we play sitting down?", 12);
+        infant.interest = Some("dinosaurs and blocks".into());
+        infant.track = Track::Memory;
+        let payload = capacity_fallback_payload(&infant);
+        let play = payload["card"]["play"].as_str().unwrap();
+        assert!(play.contains("blocks already in view") && play.contains("dinosaur"), "{payload}");
+        assert!(play.contains("pause for their look back at that detail, then name that same detail again"), "{payload}");
+        assert!(!play.contains("stomp") && !play.contains("build") && !play.contains("tiptoe"), "{payload}");
+        // No interest or material uses the existing age/track no-prop loop.
+        let mut plain = ask("I am exhausted. What can we play sitting down?", 12);
+        plain.track = Track::Memory;
+        let payload = capacity_fallback_payload(&plain);
+        let play = payload["card"]["play"].as_str().unwrap();
+        assert!(play.contains("Stay seated; no bending or fetching."), "{payload}");
+        assert!(play.contains("pause for their look toward your hands; then show your face from behind your hands"), "{payload}");
+        assert_eq!(payload["card"]["watch_for"], "Notice their look toward your hands.");
+        // Explicit no-toy instruction still prevents a car prop card.
+        let mut no_toy = ask("I am exhausted. No toys. What can we play sitting down?", 36);
+        no_toy.interest = Some("cars".into());
+        let payload = capacity_fallback_payload(&no_toy);
+        let play = payload["card"]["play"].as_str().unwrap();
+        assert!(!play.contains("roll the car") && !play.contains("push the car") && play.contains("pause for"), "{payload}");
     }
 
     #[test]
