@@ -142,6 +142,15 @@ firebase deploy --only firestore:rules --project play-trails-demo
 Verify after deploy: signed-in save/restore/delete-progress still
 work, and a second account cannot read the first account's document.
 
+The Expo web client keeps guest and account views separate. Only a guest
+copy captured after signed-out auth may seed an empty account on a
+subsequent sign-in. Account restores stay in that account's view; unsaved
+account progress is kept in the UID-scoped pending key. Sign-out restores
+the verified guest copy (or a clean start), never the prior account.
+Legacy unscoped Expo session/conversation keys lack ownership provenance
+and are not imported. A newer server tombstone supersedes stale pending
+content. Native local-only play is unchanged.
+
 ## Safety / data
 
 Fictional demo data only; no real child personal info. Concern

@@ -1,8 +1,8 @@
 // Firestore sign-in sync controller (Lane C slice 2), pure and injected:
 // cloud.ts supplies the real Firebase backend on web; tests supply a fake.
 // Semantics mirror the legacy dist/cloud.mjs client, adapted to the
-// assistant-ui app: guest flow is untouched while signed out, first
-// sign-in imports the local guest session when no cloud doc exists, cloud
+// assistant-ui app: verified signed-out guest snapshots are separate;
+// only guest -> account transitions import when no cloud doc exists, cloud
 // wins on later sign-ins, an unsynced pending copy that no longer matches
 // the cloud revision surfaces a conflict (Load cloud / Keep mine) instead
 // of silently overwriting either side, saves are debounced transactions
@@ -10,7 +10,7 @@
 // concern / disengaged turns never enter the payload.
 import { applyRecord, decodePayload, encodePayload, readRecord, type ApplyResult, type CloudRecord } from './cloudRecord.ts';
 import { localTurnSignal, sensitiveReplySignal } from './logic.ts';
-import type { KV, Row } from './state.ts';
+import { DEFAULT_SESSION, type KV, type Row } from './state.ts';
 import type { Session } from './transport.ts';
 
 export interface CloudBackend {
@@ -22,11 +22,12 @@ export interface CloudBackend {
 }
 
 export type CloudStatus =
-  | 'signed-out' | 'checking' | 'saved' | 'saving' | 'conflict' | 'failed' | 'deleted';
+  | 'signed-out' | 'checking' | 'ready' | 'saved' | 'saving' | 'conflict' | 'failed' | 'deleted';
 
 export const CLOUD_STATUS_TEXT: Record<CloudStatus, string> = {
   'signed-out': 'Saved in this browser. Sign in with Google to back up your progress.',
   checking: 'Checking your saved progress…',
+  ready: 'Signed in — new progress will be backed up.',
   saved: 'Saved — backed up to your Google account.',
   saving: 'Saving your backup…',
   conflict: 'Another device changed your progress. Your unsynced copy is still in this browser.',
@@ -54,12 +55,16 @@ export function filterSyncRows(rows: readonly Row[]): Row[] {
 }
 
 const pendingKey = (uid: string) => `playalong:cloud-pending:${uid}`;
+// Never interpret the old generic session/conversation keys as guest data:
+// previous Expo versions also wrote cloud restores there.
+export const VERIFIED_GUEST_KEY = 'playalong:verified-guest:v1';
 
 export interface CloudSync {
   start(): () => void;
   signIn(): Promise<void>;
   signOut(): Promise<void>;
-  capture(copy: LocalCopy): void;
+  capture(copy: LocalCopy, generation: number): void;
+  readonly generation: () => number;
   flush(): Promise<void>;
   loadCloud(): Promise<void>; // conflict resolution: discard pending, take cloud
   keepMine(): Promise<void>; // conflict resolution: rebase pending onto cloud
@@ -71,8 +76,7 @@ export interface CloudSync {
 export function createCloudSync(opts: {
   backend: CloudBackend;
   store: KV;
-  getLocal: () => LocalCopy;
-  applyRemote: (copy: LocalCopy | null) => void;
+  applyRemote: (copy: LocalCopy | null, generation: number, guest: boolean) => void;
   onStatus?: (status: CloudStatus) => void;
   debounceMs?: number;
   setTimer?: (fn: () => void, ms: number) => unknown;
@@ -84,11 +88,15 @@ export function createCloudSync(opts: {
   let status: CloudStatus = 'signed-out';
   let uid: string | null = null;
   let epoch = 0;
+  let generation = 0;
+  let authKnown = false;
+  let accountReady = false;
   let revision = 0;
   let saved = '';
   let latest: string | null = null;
   let running = false;
   let deleting = false;
+  let resolving = false;
   let timer: unknown = null;
 
   const setStatus = (s: CloudStatus) => { status = s; opts.onStatus?.(s); };
@@ -105,17 +113,48 @@ export function createCloudSync(opts: {
   };
   const clearPending = (u: string) => { try { opts.store.removeItem(pendingKey(u)); } catch { /* noop */ } };
   const encode = (copy: LocalCopy) => encodePayload(copy.session, filterSyncRows(copy.conversation));
+  const empty = encode({ session: DEFAULT_SESSION, conversation: [] });
+  const decode = (payload: string) => decodePayload({ revision: 0, payload, deleted: false });
+  const canonicalGuest = (payload: string): string | null => {
+    try {
+      const copy = decode(payload);
+      if (!copy) return null;
+      const value = encode(copy);
+      return value === empty ? null : value;
+    } catch { return null; }
+  };
+  let guestPayload: string | null = null;
+  try {
+    const raw = JSON.parse(opts.store.getItem(VERIFIED_GUEST_KEY) ?? 'null');
+    if (raw?.provenance === 'guest' && typeof raw.payload === 'string')
+      guestPayload = canonicalGuest(raw.payload);
+  } catch { /* unknown legacy or unavailable storage is not guest provenance */ }
+  const saveGuest = (copy: LocalCopy) => {
+    guestPayload = canonicalGuest(encode(copy));
+    try {
+      if (guestPayload) opts.store.setItem(VERIFIED_GUEST_KEY, JSON.stringify({ provenance: 'guest', payload: guestPayload }));
+      else opts.store.removeItem(VERIFIED_GUEST_KEY);
+    } catch { /* verified current guest remains in memory */ }
+  };
+  const replaceView = (copy: LocalCopy | null, guest: boolean) => {
+    opts.applyRemote(copy, ++generation, guest);
+  };
+  const requireCurrent = (e: number, u: string) => {
+    if (!current(e, u)) throw new Error('stale account scope');
+  };
 
   async function flush(): Promise<void> {
     const u = uid; const e = epoch;
-    if (!u || running || deleting || status === 'conflict' || !latest) return;
+    if (!u || !accountReady || running || deleting || resolving || status === 'conflict' || !latest) return;
     running = true;
     try {
       while (current(e, u) && !deleting && latest && latest !== saved) {
         const value = latest; const base = revision;
         setStatus('saving');
-        const out = await opts.backend.transact(u, old =>
-          applyRecord(old, { revision: base, payload: value, deleteProgress: false }));
+        const out = await opts.backend.transact(u, old => {
+          requireCurrent(e, u);
+          return applyRecord(old, { revision: base, payload: value, deleteProgress: false });
+        });
         if (!current(e, u)) return;
         revision = out.revision; saved = out.payload;
         if (latest === saved) clearPending(u); else writePending(u, latest, revision);
@@ -125,37 +164,44 @@ export function createCloudSync(opts: {
       if (current(e, u)) {
         setStatus((err as { code?: string })?.code === 'progress-conflict' ? 'conflict' : 'failed');
       }
-    } finally { running = false; }
+    } finally { if (current(e, u)) running = false; }
   }
 
-  async function load(u: string, e: number, discardPending = false): Promise<void> {
+  async function load(u: string, e: number, discardPending = false, guestImport: string | null = null): Promise<void> {
+    accountReady = false;
     setStatus('checking');
     try {
       const cloud = readRecord(await opts.backend.load(u));
       if (!current(e, u)) return;
       revision = cloud.revision; saved = cloud.payload;
-      const pending = discardPending ? null : readPending(u);
+      let pending = discardPending ? null : readPending(u);
+      // A newer deletion is authoritative over older pending content.
+      if (cloud.deleted && pending && pending.base < cloud.revision) pending = null;
       if (!pending || pending.payload === cloud.payload || discardPending) clearPending(u);
       if (pending && pending.payload !== cloud.payload) {
         // Unsynced local copy: keep it visible, never silently overwrite.
         latest = pending.payload;
-        opts.applyRemote(decodePayload({ revision: pending.base, payload: pending.payload, deleted: false }));
+        replaceView(decodePayload({ revision: pending.base, payload: pending.payload, deleted: false }), false);
+        accountReady = true;
         if (cloud.revision !== pending.base) { setStatus('conflict'); return; }
         setStatus('saving');
         await flush();
         return;
       }
       latest = null;
-      if (cloud.revision === 0) {
-        // First sign-in: import the local guest session as the cloud copy.
-        opts.applyRemote(opts.getLocal());
-        latest = encode(opts.getLocal());
+      if (cloud.revision === 0 && guestImport && !discardPending) {
+        // Only an observed guest -> account transition can import this
+        // previously captured guest payload; startup/account A -> B cannot.
+        replaceView(decode(guestImport), false);
+        accountReady = true;
+        latest = guestImport;
         writePending(u, latest, 0);
         await flush();
         return;
       }
-      opts.applyRemote(decodePayload(cloud));
-      setStatus(cloud.deleted ? 'deleted' : 'saved');
+      replaceView(decodePayload(cloud), false);
+      accountReady = true;
+      setStatus(cloud.deleted ? 'deleted' : cloud.revision === 0 ? 'ready' : 'saved');
     } catch {
       if (current(e, u)) setStatus('failed');
     }
@@ -164,68 +210,115 @@ export function createCloudSync(opts: {
   return {
     status: () => status,
     signedIn: () => uid != null,
+    generation: () => generation,
     start() {
-      return opts.backend.onAuth(next => {
-        epoch++; uid = next; revision = 0; saved = ''; latest = null; deleting = false;
+      const stop = opts.backend.onAuth(next => {
+        if (authKnown && next === uid) return;
+        const guestImport = authKnown && uid === null ? guestPayload : null;
+        authKnown = true;
+        epoch++; uid = next; revision = 0; saved = ''; latest = null;
+        running = false; deleting = false; resolving = false; accountReady = false;
         if (timer != null) { clearTimer(timer); timer = null; }
-        if (!next) { setStatus('signed-out'); return; }
-        void load(next, epoch);
+        if (!next) {
+          replaceView(guestPayload ? decode(guestPayload) : null, true);
+          setStatus('signed-out');
+          return;
+        }
+        // Clear account/guest UI before waiting for the new account load.
+        setStatus('checking');
+        replaceView(null, false);
+        void load(next, epoch, false, guestImport);
       });
+      return () => {
+        epoch++; generation++; uid = null; authKnown = false; accountReady = false;
+        if (timer != null) { clearTimer(timer); timer = null; }
+        stop();
+      };
     },
     async signIn() {
+      const e = epoch;
       try { await opts.backend.signIn(); }
-      catch { if (!uid) setStatus('failed'); }
+      catch { if (epoch === e && !uid) setStatus('failed'); }
     },
     async signOut() {
       try { await opts.backend.signOut(); } catch { /* auth listener owns state */ }
     },
-    capture(copy) {
-      const u = uid;
-      if (!u || deleting || status === 'conflict' || status === 'checking') return;
+    capture(copy, viewGeneration) {
+      if (!authKnown || viewGeneration !== generation) return;
+      const u = uid; const e = epoch;
+      if (!u) {
+        try { saveGuest(copy); } catch { /* invalid local state */ }
+        return;
+      }
+      if (!accountReady || deleting || resolving || status === 'conflict' || status === 'checking') return;
       let payload: string;
       try { payload = encode(copy); } catch { return; }
+      if (payload === empty && saved === '') {
+        if (!latest && !running) return; // passive clean mount, no write
+        if (!running && (status === 'ready' || status === 'deleted')) {
+          // Start over before the first queued save: the confirmed cloud
+          // is already empty, so cancel unsent progress instead of sending it.
+          latest = null;
+          clearPending(u);
+          if (timer != null) { clearTimer(timer); timer = null; }
+          return;
+        }
+        // An attempted/in-flight save may have committed. Queue the blank
+        // correction and retain the ordinary revision/conflict fence.
+      }
       if (payload === saved && !running) return;
       latest = payload;
       writePending(u, payload, revision);
       if (timer != null) clearTimer(timer);
-      timer = setTimer(() => { timer = null; void flush(); }, debounceMs);
+      timer = setTimer(() => {
+        if (!current(e, u) || viewGeneration !== generation) return;
+        timer = null; void flush();
+      }, debounceMs);
     },
     flush,
     async loadCloud() {
-      const u = uid; if (!u || running) return;
+      const u = uid; if (!u || running || deleting || resolving || status === 'checking') return;
       clearPending(u); latest = null;
       await load(u, epoch, true);
     },
     async keepMine() {
-      const u = uid; if (!u || running || status !== 'conflict' || !latest) return;
+      const u = uid; const e = epoch;
+      if (!u || !accountReady || running || deleting || resolving || status !== 'conflict' || !latest) return;
+      resolving = true;
       // Rebase: adopt the cloud revision as the new base, then save mine
       // as the next revision. The other device's copy is superseded only
       // by this explicit choice.
       try {
         const cloud = readRecord(await opts.backend.load(u));
+        if (!current(e, u) || !latest) return;
         revision = cloud.revision; saved = cloud.payload;
         writePending(u, latest, revision);
+        resolving = false;
         setStatus('saving');
         await flush();
-      } catch { setStatus('failed'); }
+      } catch { if (current(e, u)) setStatus('failed'); }
+      finally { if (current(e, u)) resolving = false; }
     },
     async deleteProgress() {
       const u = uid; const e = epoch;
-      if (!u || running || deleting || status === 'conflict') return;
+      if (!u || !accountReady || running || deleting || resolving || status === 'conflict' || status === 'checking') return;
       deleting = true;
+      const base = revision;
       try {
-        const out = await opts.backend.transact(u, old =>
-          applyRecord(old, { revision, payload: '', deleteProgress: true }));
+        const out = await opts.backend.transact(u, old => {
+          requireCurrent(e, u);
+          return applyRecord(old, { revision: base, payload: '', deleteProgress: true });
+        });
         if (!current(e, u)) return;
         revision = out.revision; saved = ''; latest = null;
         clearPending(u);
-        opts.applyRemote(null);
+        replaceView(null, false);
         setStatus('deleted');
       } catch (err) {
         if (current(e, u)) {
           setStatus((err as { code?: string })?.code === 'progress-conflict' ? 'conflict' : 'failed');
         }
-      } finally { deleting = false; }
+      } finally { if (current(e, u)) deleting = false; }
     },
   };
 }

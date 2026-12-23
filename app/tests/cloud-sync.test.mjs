@@ -2,6 +2,8 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { createCloudSync, filterSyncRows } from '../src/cloudSync.ts';
 import { encodePayload } from '../src/cloudRecord.ts';
+import { DEFAULT_SESSION, SESSION_KEY, CONVERSATION_KEY } from '../src/state.ts';
+const guestKey = 'playalong:verified-guest:v1';
 
 const session = { ageMonths: 30, track: 'social_pretend', rung: 3, interest: 'trains' };
 const rows = [
@@ -32,29 +34,33 @@ function memStore() {
   return { getItem: k => m.get(k) ?? null, setItem: (k, v) => m.set(k, v), removeItem: k => m.delete(k), map: m };
 }
 const tick = () => new Promise(r => setTimeout(r, 0));
-function harness(backend, store = memStore()) {
+function harness(backend, store = memStore(), initial = local(), timers = {}) {
   const applied = []; const statuses = [];
+  let visible = initial;
   const sync = createCloudSync({
-    backend, store, getLocal: local,
-    applyRemote: c => applied.push(c),
+    backend, store, getLocal: () => visible,
+    applyRemote: c => { visible = c; applied.push(c); },
     onStatus: s => statuses.push(s),
-    debounceMs: 0, setTimer: fn => { fn(); return 1; }, clearTimer: () => {},
+    debounceMs: 0, setTimer: fn => { fn(); return 1; }, clearTimer: () => {}, ...timers,
   });
-  return { sync, applied, statuses, store };
+  const generation = () => sync.generation?.() ?? 0;
+  const capture = (copy, token = generation()) => { visible = copy; sync.capture(copy, token); };
+  return { sync, applied, statuses, store, generation, capture, visible: () => visible };
 }
 
-test('guest flow untouched while signed out; capture is a no-op', async () => {
-  const b = fakeBackend(); const { sync, statuses } = harness(b);
+test('guest flow signed out; capture never transacts but preserves verified guest', async () => {
+  const b = fakeBackend(); const { sync, statuses, capture, store } = harness(b);
   sync.start(); await tick();
-  sync.capture(local()); await sync.flush();
+  capture(local()); await sync.flush();
   assert.equal(b.doc, null);
   assert.equal(sync.status(), 'signed-out');
   assert.deepEqual(statuses, ['signed-out']);
+  assert.ok(store.getItem(guestKey), 'verified guest copy persists');
 });
 
 test('first sign-in imports local guest session to cloud revision 1', async () => {
-  const b = fakeBackend(); const { sync, applied } = harness(b);
-  sync.start(); await sync.signIn(); await tick(); await tick();
+  const b = fakeBackend(); const { sync, applied, capture } = harness(b);
+  sync.start(); capture(local()); await sync.signIn(); await tick(); await tick();
   assert.equal(b.doc.revision, 1);
   assert.equal(b.doc.payload, encodePayload(session, rows));
   assert.equal(sync.status(), 'saved');
@@ -73,10 +79,10 @@ test('later sign-in restores cloud copy over local', async () => {
 
 test('capture debounces into a transaction save at revision+1', async () => {
   const b = fakeBackend({ revision: 1, payload: encodePayload(session, rows), deleted: false });
-  const { sync } = harness(b);
+  const { sync, capture } = harness(b);
   sync.start(); await sync.signIn(); await tick(); await tick();
   const next = { session: { ...session, rung: 4 }, conversation: rows };
-  sync.capture(next); await tick(); await tick();
+  capture(next); await tick(); await tick();
   assert.equal(b.doc.revision, 2);
   assert.equal(b.doc.payload, encodePayload(next.session, rows));
   assert.equal(sync.status(), 'saved');
@@ -124,10 +130,10 @@ test('delete writes tombstone and applies fresh start', async () => {
 
 test('failed save stays local with pending copy; retry flush succeeds', async () => {
   const b = fakeBackend({ revision: 1, payload: encodePayload(session, rows), deleted: false });
-  const { sync, store } = harness(b);
+  const { sync, store, capture } = harness(b);
   sync.start(); await sync.signIn(); await tick(); await tick();
   b.failNext = new Error('unavailable');
-  sync.capture({ session: { ...session, rung: 5 }, conversation: rows });
+  capture({ session: { ...session, rung: 5 }, conversation: rows });
   await tick(); await tick();
   assert.equal(sync.status(), 'failed');
   assert.ok(store.getItem('playalong:cloud-pending:u1'));
@@ -148,4 +154,266 @@ test('local-only safety turns never enter the sync payload', () => {
     'My child loves trains', 'Try a train tunnel game.', 'They love the train game',
   ]);
   assert.ok(!encodePayload(session, filtered).includes('beads'));
+});
+
+const copyWith = label => ({
+  session: { ...session, interest: label },
+  conversation: [{ role: 'user', text: label + ' play' }, { role: 'assistant', text: label + ' game' }],
+});
+const record = (copy, revision = 1) => ({ revision, payload: encodePayload(copy.session, copy.conversation), deleted: false });
+const blank = { session: DEFAULT_SESSION, conversation: [] };
+const pendingKey = uid => 'playalong:cloud-pending:' + uid;
+const accountA = copyWith('Account A sentinel');
+const accountB = copyWith('Account B sentinel');
+const actualGuest = copyWith('Guest trains');
+const settle = async () => { await tick(); await tick(); };
+function deferred() {
+  let resolve;
+  const promise = new Promise(r => { resolve = r; });
+  return { promise, resolve };
+}
+function multiBackend(initial = {}, initialUid = null) {
+  const docs = new Map(Object.entries(initial));
+  const b = {
+    docs, uid: initialUid, cb: null, writes: [], attempts: [], loadHook: null, transactionHook: null,
+    onAuth(cb) { b.cb = cb; cb(b.uid); return () => { b.cb = null; }; },
+    async signIn() { b.emit('B'); },
+    async signOut() { b.emit(null); },
+    emit(uid) { b.uid = uid; b.cb?.(uid); },
+    async load(uid) {
+      if (b.loadHook) await b.loadHook(uid);
+      return docs.get(uid) ?? null;
+    },
+    async transact(uid, fn) {
+      b.attempts.push(uid);
+      if (b.transactionHook) await b.transactionHook(uid);
+      const out = fn(docs.get(uid) ?? null);
+      if (out.changed) { docs.set(uid, out.record); b.writes.push({ uid, ...out.record }); }
+      return out.record;
+    },
+  };
+  return b;
+}
+
+test('A restored then sign-out then B revision zero: no A visible, pending or writes', async () => {
+  const b = multiBackend({ A: record(accountA, 3) }, 'A');
+  const h = harness(b);
+  h.sync.start(); await settle();
+  assert.equal(h.visible().session.interest, accountA.session.interest);
+  const oldToken = h.generation();
+  await h.sync.signOut();
+  assert.equal(h.visible(), null, 'sign-out clears account, no verified guest exists');
+  h.sync.capture(accountA, oldToken); // stale callback cannot become a guest
+  b.emit('B');
+  assert.equal(h.visible(), null, 'B checking must clear visible old scope');
+  await settle();
+  assert.equal(h.visible(), null);
+  assert.equal(h.sync.status(), 'ready');
+  h.sync.capture(accountA, oldToken); // stale callback cannot become B pending
+  h.sync.capture(blank, h.generation()); // mounting a blank view is not a write
+  await settle();
+  assert.equal(h.store.getItem(guestKey), null);
+  assert.equal(h.store.getItem(pendingKey('B')), null);
+  assert.equal(b.docs.has('B'), false);
+  assert.deepEqual(b.attempts, []);
+});
+
+test('direct A to empty B: no B document or transaction even before UI assertions', async () => {
+  const b = multiBackend({ A: record(accountA, 3) }, 'A');
+  const h = harness(b);
+  h.sync.start(); await settle();
+  b.emit('B'); await settle();
+  assert.equal(b.docs.has('B'), false, 'A sentinel must not become B revision 1');
+  assert.deepEqual(b.attempts, []);
+  assert.equal(h.visible(), null);
+});
+test('unknown startup legacy session/rows cannot import into restored empty account', async () => {
+  const store = memStore();
+  store.setItem(SESSION_KEY, JSON.stringify(accountA.session));
+  store.setItem(CONVERSATION_KEY, JSON.stringify(accountA.conversation));
+  const b = multiBackend({}, 'B');
+  const h = harness(b, store, accountA);
+  h.sync.start(); await settle();
+  assert.equal(h.visible(), null);
+  assert.equal(h.sync.status(), 'ready');
+  assert.equal(store.getItem(pendingKey('B')), null);
+  assert.deepEqual(b.writes, []);
+});
+
+test('verified guest captured before sign-in, imported once, restored on sign-out', async () => {
+  const b = multiBackend();
+  const h = harness(b);
+  h.sync.start();
+  h.capture(actualGuest);
+  const rawGuest = h.store.getItem(guestKey);
+  assert.equal(JSON.parse(rawGuest).provenance, 'guest');
+  await h.sync.signIn(); await settle();
+  assert.equal(h.visible().session.interest, actualGuest.session.interest);
+  assert.deepEqual(b.writes.map(w => [w.uid, w.revision]), [['B', 1]]);
+  h.capture(accountB); await settle();
+  assert.equal(h.store.getItem(guestKey), rawGuest, 'account changes never overwrite guest');
+  await h.sync.signOut();
+  assert.equal(h.visible().session.interest, actualGuest.session.interest);
+  await h.sync.signIn(); await settle();
+  assert.equal(h.visible().session.interest, accountB.session.interest);
+  assert.deepEqual(b.writes.map(w => [w.uid, w.revision]), [['B', 1], ['B', 2]]);
+});
+
+test('persisted verified guest is restored only after observed signed-out auth', async () => {
+  const store = memStore();
+  const first = harness(multiBackend(), store);
+  first.sync.start(); first.capture(actualGuest);
+  const restoredAccount = multiBackend({}, 'B');
+  const h = harness(restoredAccount, store, accountA);
+  h.sync.start(); await settle();
+  assert.equal(h.visible(), null, 'auto-restored UID must not import guest');
+  assert.deepEqual(restoredAccount.writes, []);
+  await h.sync.signOut();
+  assert.equal(h.visible().session.interest, actualGuest.session.interest);
+  await h.sync.signIn(); await settle();
+  assert.deepEqual(restoredAccount.writes.map(w => w.uid), ['B']);
+});
+
+test('same UID pending revision zero recovers; foreign pending stays isolated', async () => {
+  const store = memStore();
+  store.setItem(pendingKey('A'), JSON.stringify({ payload: record(accountA).payload, base: 0 }));
+  store.setItem(pendingKey('B'), JSON.stringify({ payload: record(accountB).payload, base: 0 }));
+  const b = multiBackend({}, 'B');
+  const h = harness(b, store, accountA);
+  h.sync.start(); await settle();
+  assert.equal(h.visible().session.interest, accountB.session.interest);
+  assert.deepEqual(b.writes.map(w => [w.uid, w.payload]), [['B', record(accountB).payload]]);
+  assert.ok(store.getItem(pendingKey('A')));
+  assert.equal(store.getItem(pendingKey('B')), null);
+});
+
+test('failed B initial load cannot capture or upload stale A state', async () => {
+  const b = multiBackend({ A: record(accountA) }, 'A');
+  const h = harness(b);
+  h.sync.start(); await settle();
+  const old = h.generation();
+  b.loadHook = async uid => { if (uid === 'B') throw new Error('offline'); };
+  b.emit('B'); await settle();
+  assert.equal(h.visible(), null);
+  assert.equal(h.sync.status(), 'failed');
+  h.sync.capture(accountA, old);
+  h.sync.capture(accountB, h.generation());
+  await h.sync.flush();
+  assert.equal(h.store.getItem(pendingKey('B')), null);
+  assert.deepEqual(b.attempts, []);
+});
+
+test('late A load cannot replace B confirmed view', async () => {
+  const b = multiBackend({ A: record(accountA), B: record(accountB) }, 'A');
+  const gate = deferred();
+  b.loadHook = uid => uid === 'A' ? gate.promise : undefined;
+  const h = harness(b);
+  h.sync.start();
+  b.emit('B'); await settle();
+  assert.equal(h.visible().session.interest, accountB.session.interest);
+  gate.resolve(); await settle();
+  assert.equal(h.visible().session.interest, accountB.session.interest);
+  assert.deepEqual(b.attempts, []);
+});
+
+test('stale transaction callback is fenced; old finally cannot unblock new account save', async () => {
+  const b = multiBackend({ A: record(accountA), B: record(accountB) }, 'A');
+  const ga = deferred(), gb = deferred();
+  b.transactionHook = uid => uid === 'A' ? ga.promise : gb.promise;
+  const h = harness(b);
+  h.sync.start(); await settle();
+  h.capture(copyWith('A changed'));
+  b.emit('B'); await settle();
+  h.capture(copyWith('B changed'));
+  ga.resolve(); await settle();
+  h.capture(copyWith('B newer'));
+  assert.deepEqual(b.attempts, ['A', 'B'], 'old finally must not release B transaction lock');
+  gb.resolve(); await settle();
+  assert.deepEqual(b.writes.map(w => [w.uid, w.revision]), [['B', 2], ['B', 3]]);
+  assert.equal(b.docs.get('A').payload, record(accountA).payload);
+  assert.equal(b.docs.get('B').payload, record(copyWith('B newer')).payload);
+  assert.ok(h.store.getItem(pendingKey('A')), 'old A pending remains for same account recovery');
+});
+
+test('late keep-mine rebase and delete cannot cross an auth epoch', async () => {
+  const store = memStore();
+  store.setItem(pendingKey('A'), JSON.stringify({ payload: record(copyWith('A pending')).payload, base: 1 }));
+  const b = multiBackend({ A: record(accountA, 2), B: record(accountB) }, 'A');
+  const h = harness(b, store);
+  h.sync.start(); await settle();
+  assert.equal(h.sync.status(), 'conflict');
+  const loadGate = deferred();
+  b.loadHook = uid => uid === 'A' ? loadGate.promise : undefined;
+  const keep = h.sync.keepMine();
+  b.emit('B'); await settle();
+  loadGate.resolve(); await keep;
+  assert.deepEqual(b.attempts, []);
+  assert.equal(h.visible().session.interest, accountB.session.interest);
+  const deleteGate = deferred();
+  b.transactionHook = uid => uid === 'B' ? deleteGate.promise : undefined;
+  const deleting = h.sync.deleteProgress();
+  b.emit('A'); await settle();
+  deleteGate.resolve(); await deleting;
+  assert.deepEqual(b.writes, []);
+  assert.equal(h.sync.status(), 'conflict');
+  assert.equal(h.visible().session.interest, 'A pending');
+});
+
+test('newer deletion wins over stale pending and clean mount never resurrects', async () => {
+  const store = memStore();
+  store.setItem(pendingKey('B'), JSON.stringify({ payload: record(accountB).payload, base: 1 }));
+  const tombstone = { revision: 2, payload: '', deleted: true };
+  const b = multiBackend({ B: tombstone }, 'B');
+  const h = harness(b, store);
+  h.sync.start(); await settle();
+  assert.equal(h.visible(), null);
+  assert.equal(h.sync.status(), 'deleted');
+  h.sync.capture(blank, h.generation()); await settle();
+  assert.deepEqual(b.docs.get('B'), tombstone);
+  assert.equal(store.getItem(pendingKey('B')), null);
+  assert.deepEqual(b.attempts, []);
+});
+
+function manualTimers() {
+  let next = 0;
+  const jobs = new Map();
+  return {
+    setTimer(fn) { jobs.set(++next, fn); return next; },
+    clearTimer(id) { jobs.delete(id); },
+    fire() { for (const [id, fn] of [...jobs]) { jobs.delete(id); fn(); } },
+  };
+}
+test('start over cancels unsent initial progress for absent and deleted cloud records', async () => {
+  for (const old of [null, { revision: 2, payload: '', deleted: true }]) {
+    const b = multiBackend(old ? { B: old } : {}, 'B');
+    const timers = manualTimers();
+    const h = harness(b, memStore(), local(), timers);
+    h.sync.start(); await settle();
+    h.capture(accountB);
+    assert.ok(h.store.getItem(pendingKey('B')), 'first progress queued');
+    h.capture(blank);
+    assert.equal(h.store.getItem(pendingKey('B')), null, 'start over cancels pending progress');
+    timers.fire(); await settle();
+    assert.deepEqual(b.attempts, []);
+    assert.deepEqual(b.docs.get('B') ?? null, old);
+  }
+});
+
+test('start over while first save in-flight queues blank correction at new revision', async () => {
+  for (const old of [null, { revision: 2, payload: '', deleted: true }]) {
+    const b = multiBackend(old ? { B: old } : {}, 'B');
+    const gate = deferred();
+    b.transactionHook = () => gate.promise;
+    const h = harness(b);
+    h.sync.start(); await settle();
+    h.capture(accountB);
+    assert.deepEqual(b.attempts, ['B']);
+    h.capture(blank);
+    assert.equal(JSON.parse(h.store.getItem(pendingKey('B'))).payload, encodePayload(blank.session, []));
+    gate.resolve(); await settle();
+    const base = old?.revision ?? 0;
+    assert.deepEqual(b.writes.map(w => [w.uid, w.revision]), [['B', base + 1], ['B', base + 2]]);
+    assert.equal(b.docs.get('B').payload, encodePayload(blank.session, []));
+    assert.equal(h.store.getItem(pendingKey('B')), null);
+  }
 });
