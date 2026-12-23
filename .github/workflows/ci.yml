@@ -2,7 +2,7 @@ name: CI
 
 on:
   push:
-    branches: [main]
+    branches: [test/jlc-wa-native-bootstrap-7]
   workflow_dispatch:
 
 permissions:
@@ -18,10 +18,41 @@ jobs:
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
         with:
+          ref: 44219e4b89d6f7bff397dda85234154cbfd5b34d
+          fetch-depth: 2
           persist-credentials: false
+      - name: Verify exact native bootstrap candidate
+        working-directory: .
+        run: test "$(git rev-parse HEAD)" = "44219e4b89d6f7bff397dda85234154cbfd5b34d"
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
         with:
           node-version: 22.14.0
+      - name: Baseline store partial-read discriminating RED
+        working-directory: .
+        run: |
+          set -euo pipefail
+          node --input-type=module <<'JS'
+          import { readFileSync, writeFileSync } from 'node:fs';
+          const source = readFileSync('app/tests/state-parity.test.mjs', 'utf8');
+          const fixtures = source.slice(source.indexOf('const nativeGuest ='), source.indexOf("test('native delayed bootstrap"));
+          const test = source.slice(source.indexOf("test('native store requires complete hydration"));
+          if (!fixtures.includes('const nativeDisk =') || !test.includes('partial read must not install guest')) throw new Error('test extraction mismatch');
+          writeFileSync('app/tests/native-store-baseline.test.mjs', "import test from 'node:test'; import assert from 'node:assert'; import {createResilientStore,GUEST_KEY,SESSION_KEY,CONVERSATION_KEY} from '../src/state.ts';\n" + fixtures + test);
+          JS
+          git show e0bc2781dc6f5d056d139194f6913a3e7a7f4602:app/src/state.ts > app/src/state.ts
+          set +e
+          (cd app && node --experimental-strip-types --test tests/native-store-baseline.test.mjs) > native-store-baseline.log 2>&1
+          result=$?
+          set -e
+          cat native-store-baseline.log
+          test "$result" -eq 1
+          grep -F 'partial read must not install guest' native-store-baseline.log
+          grep -Fx '# tests 1' native-store-baseline.log
+          grep -Fx '# fail 1' native-store-baseline.log
+          git show 44219e4b89d6f7bff397dda85234154cbfd5b34d:app/src/state.ts > app/src/state.ts
+          rm app/tests/native-store-baseline.test.mjs native-store-baseline.log
+          git diff --exit-code
+          test -z "$(git status --porcelain)"
       - name: JavaScript syntax and fixture checks
         working-directory: .
         run: node scripts/check.mjs
