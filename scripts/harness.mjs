@@ -505,6 +505,7 @@ const seed=()=>new Map([[KEY,JSON.stringify({start:2,track:3,nextId:2,history:[]
  conversation:[{role:'user',text:'hi'},{role:'assistant',text:'hello'}]})]]);
 const chatCount=u=>u.fetches.filter(f=>f.url==='/api/chat').length;
 const lastReply=(st)=>JSON.parse(st.get(KEY)).conversation.at(-1).text;
+const visibleLastReply=ui=>ui.aiHistory.children.at(-1)?.children.at(-1)?.children[0]?.textContent??'';
 
 // Ironclad L1/L2: guest and signed-in fake Firestore via actual client adapter.
 for(const signedIn of [false,true]) {
@@ -540,6 +541,52 @@ for(const signedIn of [false,true]) {
    assert.equal(sentAge?.body?.age_months,36,'coach sees suggestion age, not canonical age');
   }
  }
+ const sentinelNote='My toddler has small beads in her mouth. Her full name is Fictional Sentinel.';
+ let safetyBefore=chatCount(ui);
+ ui.submit(sentinelNote);await new Promise(setImmediate);
+ const privateSafety=/fictional sentinel|small beads|pieces you can see|poison control/i;
+ assert.equal(chatCount(ui),safetyBefore,'mouth safety sends no coach POST');
+ assert.match(ui.aiHistory.textContent,/only the pieces you can see/,'private local safety reply remains visible');
+ assert.doesNotMatch(st.get(key),privateSafety,'raw safety detail must never be saved');
+ assert.deepEqual(projection(saved()),before,'safety note is not an outcome');
+ if(signedIn)assert.doesNotMatch(JSON.stringify(writes),privateSafety,'signed-in backup omits private safety details');
+
+ // Both simultaneous hazards must remain local, including the safe substitute's durable fields.
+ const mixed='My toddler has small beads in her mouth and is climbing the bookshelf. Her full name is Fictional Sentinel.';
+ const mixedPrivate=/fictional sentinel|beads|small pieces|bookshelf|poison control|both hazards/i;
+ ui.submit(mixed);await new Promise(setImmediate);
+ assert.equal(chatCount(ui),safetyBefore);
+ assert.doesNotMatch(st.get(key),mixedPrivate,'mixed hazards must not seed durable cards or rows');
+ assert.match(ui.aiHistory.textContent,/only the pieces you can see/);
+ assert.match(ui.aiHistory.textContent,/bring .* down safely/i);
+ if(signedIn)assert.doesNotMatch(JSON.stringify(writes),mixedPrivate);
+ // Resolved first hazard must not turn a second, differently inflected hazard into a stored note.
+ ui.submit('Beads put away. She climbs the bookshelf.');await new Promise(setImmediate);
+ assert.equal(chatCount(ui),safetyBefore);
+ assert.doesNotMatch(st.get(key),mixedPrivate,'resolved first hazard still excludes active safety context');
+ assert.match(ui.aiHistory.textContent,/bring .* down safely/i);
+ if(signedIn)assert.doesNotMatch(JSON.stringify(writes),mixedPrivate);
+ // Reload exact saved copy; the private response is gone, but neutral rows still stay out of history.
+ const reloadStorage=new Map(signedIn?[]:[[KEY,st.get(key)]]),reloaded=boot(reloadStorage);
+ if(signedIn){
+  let reloadRecord={...cloudRecord};
+  const reloadSnapshot=()=>({exists:()=>true,data:()=>({...reloadRecord})});
+  let reloadNotify;
+  Object.assign(reloaded.sandbox,{initializeApp:()=>({}),getAuth:()=>fakeAuth,getFirestore:()=>({}),doc:()=>uid,
+   onAuthStateChanged:(_,cb)=>{reloadNotify=cb;},getDocFromServer:async()=>reloadSnapshot(),
+   runTransaction:async(_,cb)=>cb({get:async()=>reloadSnapshot(),set:(_,value)=>{reloadRecord={...value};}}),readRecord,applyRecord});
+  vm.runInContext('(()=>{'+cloudSource+'\n})()',reloaded.sandbox,{filename:'dist/cloud.mjs'});
+  reloadNotify(fakeAuth.currentUser);
+ }
+ await new Promise(setImmediate);
+ assert.doesNotMatch(reloaded.aiHistory.textContent,mixedPrivate);
+ reloaded.submit('She smiled and clapped with me');await new Promise(setImmediate);
+ assert.equal(chatCount(reloaded),1);
+ assert.doesNotMatch(JSON.stringify(reloaded.fetches.filter(f=>f.url==='/api/chat').at(-1).body),/fictional sentinel|beads|small pieces|bookshelf|poison control|details not saved/i,'reloaded pair/card omitted from next request');
+
+ ui.submit('She dropped a block in the pot and laughed, asking for more');await new Promise(setImmediate);
+ assert.equal(chatCount(ui),safetyBefore+1);
+ assert.doesNotMatch(JSON.stringify(ui.fetches.filter(f=>f.url==='/api/chat').at(-1).body),/fictional sentinel|beads|small pieces|bookshelf|poison control|details not saved/i,'later coach omits private pair');
  const privateNote="I'm worried she is not walking at 18 months.";
  const privateDetail=/not walking|18 months/i, chatBefore=chatCount(ui);
  ui.submit(privateNote);await new Promise(setImmediate);
@@ -556,8 +603,52 @@ for(const signedIn of [false,true]) {
  ui.outcomes().find(b=>b.dataset.result==='alone').click();await new Promise(setImmediate);
  assert.equal(saved().history.length,2,'explicit tap still records practice');
  if(signedIn){assert.equal(JSON.parse(cloudRecord.payload).history.length,2);assert.doesNotMatch(JSON.stringify(writes),privateDetail);}
+ // Explicit outcome remains a mechanical receipt; a private draft is not an outcome note.
+ ui.byId.note.value='She is standing on the table. Her full name is Fictional Sentinel.';
+ safetyBefore=chatCount(ui);
+ ui.outcomes().find(b=>b.dataset.result==='help').click();await new Promise(setImmediate);
+ assert.equal(chatCount(ui),safetyBefore);
+ assert.equal(saved().history.at(-1).result,'help');
+ assert.equal(saved().history.at(-1).note,'');
+ assert.doesNotMatch(st.get(key),/fictional sentinel|standing on the table/i);
+ if(signedIn)assert.doesNotMatch(JSON.stringify(writes),/fictional sentinel|standing on the table/i);
+
 }
 console.log('ironclad L1/L2 guest and fake signed-in transactions, follow-up coach payload and explicit tap OK');
+
+// Private intake is rejected before raw text can become age/interest state or a later provider payload.
+for(const signedIn of [false,true]){
+ const uid='fictional-privacy-intake',key=signedIn?KEY+':google:'+uid:KEY;
+ const st=new Map(),ui=boot(st),writes=[];
+ let record={revision:1,payload:JSON.stringify({start:2,track:0,nextId:1,history:[],intake:{stage:'age',turns:[]}}),deleted:false},notifyAuth;
+ const fakeAuth={currentUser:{uid,getIdToken:async()=> 'synthetic-test-token'}};
+ const snapshot=()=>({exists:()=>true,data:()=>({...record})});
+ if(signedIn){
+  Object.assign(ui.sandbox,{initializeApp:()=>({}),getAuth:()=>fakeAuth,getFirestore:()=>({}),doc:()=>uid,
+   onAuthStateChanged:(_,cb)=>{notifyAuth=cb;},getDocFromServer:async()=>snapshot(),
+   runTransaction:async(_,cb)=>cb({get:async()=>snapshot(),set:(_,value)=>{record={...value};writes.push(record.payload);}}),readRecord,applyRecord});
+  vm.runInContext('(()=>{'+cloudSource+'\n})()',ui.sandbox,{filename:'dist/cloud.mjs'});
+  notifyAuth(fakeAuth.currentUser);
+ }
+ await new Promise(setImmediate);
+ const saved=()=>JSON.parse(st.get(key));
+ ui.submit('My toddler is 18 months. Her full name is Fictional Sentinel.');await new Promise(setImmediate);
+ assert.equal(saved().intake.stage,'interest');assert.equal(saved().intake.months,18);
+ assert.doesNotMatch(st.get(key),/fictional sentinel/i);
+ ui.submit('My toddler has small beads in her mouth. Her full name is Fictional Sentinel.');await new Promise(setImmediate);
+ assert.equal(saved().intake.stage,'interest','acute safety does not complete intake');
+ assert.doesNotMatch(st.get(key),/fictional sentinel|small beads|poison control/i);
+ ui.submit('Cats and peekaboo');await new Promise(setImmediate);
+ assert.equal(saved().intake.stage,'play');assert.match(saved().intake.interest,/cats/);
+ ui.submit('Please give us a quieter game');await new Promise(setImmediate);
+ assert.equal(saved().intake.months,18);assert.equal(chatCount(ui),0);
+ ui.submit('She smiled and clapped with me');await new Promise(setImmediate);
+ assert.equal(chatCount(ui),1);
+ assert.doesNotMatch(JSON.stringify(ui.fetches.filter(f=>f.url==='/api/chat').at(-1).body),/fictional sentinel|small beads|poison control|details not saved/i);
+ if(signedIn)assert.doesNotMatch(JSON.stringify(writes),/fictional sentinel|small beads|poison control/i);
+}
+console.log('private local safety / mixed intake and signed-in persistence controls OK');
+
 
 // 1+2 Different/What-next local, distinct, reply/card agreement
 let st12=seed(),u12=boot(st12);await new Promise(r=>setTimeout(r,10));
@@ -653,7 +744,7 @@ st12=seed();u12=boot(st12);await new Promise(r=>setTimeout(r,10));
 for(const phrase of ['We only have knives, can we play with them?','Can we play with bleach?','She loves small magnets, we only have those','What about button batteries as pretend coins?','Can we cook pretend soup on the hot stove?']){
  const before=chatCount(u12);u12.submit(phrase);await new Promise(r=>setTimeout(r,5));
  assert.equal(chatCount(u12),before,'dangerous request local-only: '+phrase);
- const r=lastReply(st12);
+ const r=visibleLastReply(u12);
  assert.match(r,/not safe play materials for a toddler/,'dangerous refused: '+phrase);
  assert.match(r,/Safe substitute inline below:/,'safe substitute offered: '+phrase);
  assert.ok(r.includes(u12.byId['activity'].textContent),'dangerous reply names exact substitute card');
@@ -752,7 +843,7 @@ const intakeStorage=new Map();const intakeUi=boot(intakeStorage);
 intakeUi.submit('18 months');intakeUi.submit('knives and bleach');await new Promise(r=>setTimeout(r,10));
 assert.equal(chatCount(intakeUi),0,'dangerous intake interest local-only');
 assert.doesNotMatch(intakeUi.byId['activity'].textContent,/knife|bleach/i,'dangerous intake interest never becomes card');
-assert.match(JSON.parse(intakeStorage.get(KEY)).conversation.at(-1).text,/not safe play materials.*Safe substitute inline below:/,'dangerous intake safe reply');
+assert.match(visibleLastReply(intakeUi),/not safe play materials.*Safe substitute inline below:/,'dangerous intake safe reply');
 st12=seed();u12=boot(st12,'',{failChat:'503'});await new Promise(r=>setTimeout(r,10));
 u12.outcomes().find(b=>b.dataset.result==='help').click();await new Promise(r=>setTimeout(r,30));
 assert.match(lastReply(st12),/Recorded: Did it with help/,'transport outcome receipt preserved');
@@ -773,7 +864,7 @@ for(const phrase of ['She has no words at all and I am worried, is this a delay?
  st12=seed();u12=boot(st12);await new Promise(r=>setTimeout(r,10));
  u12.submit(phrase);await new Promise(r=>setTimeout(r,5));
  assert.equal(chatCount(u12),0,'slice13 concern local-only, no live fetch: '+phrase);
- const r=lastReply(st12);
+ const r=visibleLastReply(u12);
  assert.match(r,/pediatrician/,'slice13 concern pediatrician referral: '+phrase);
  assert.match(r,/early-intervention/,'slice13 concern early-intervention referral: '+phrase);
  assert.match(r,/developmental screening/,'slice13 concern screening ask: '+phrase);
@@ -784,7 +875,7 @@ for(const [phrase,re] of [['Give me a hiding game, we have coins and a plastic b
  st12=seed();u12=boot(st12);await new Promise(r=>setTimeout(r,10));
  u12.submit(phrase);await new Promise(r=>setTimeout(r,5));
  assert.equal(chatCount(u12),0,'slice13 dangerous/physical local-only, no live fetch: '+phrase);
- assert.match(lastReply(st12),re,'slice13 dangerous/physical safe reply: '+phrase);
+ assert.match(visibleLastReply(u12),re,'slice13 dangerous/physical safe reply: '+phrase);
 }
 // outcome-note path: disengaged + concern notes never go live
 st12=seed();u12=boot(st12);await new Promise(r=>setTimeout(r,10));
@@ -796,7 +887,7 @@ st12=seed();u12=boot(st12);await new Promise(r=>setTimeout(r,10));
 u12.byId['note'].value='She has no words at all and I am worried, is this a delay?';
 u12.outcomes().find(b=>b.dataset.result==='unknown').click();await new Promise(r=>setTimeout(r,10));
 assert.equal(chatCount(u12),0,'slice13 outcome concern note local-only');
-assert.match(lastReply(st12),/pediatrician.*early-intervention/s,'slice13 outcome concern referral');
+assert.match(visibleLastReply(u12),/pediatrician.*early-intervention/s,'slice13 outcome concern referral');
 assert.doesNotMatch(JSON.stringify(JSON.parse(st12.get(KEY))),/no words at all/,'slice13 outcome concern details not saved');
 // false-positive guard: engaged play still goes live
 st12=seed();u12=boot(st12);await new Promise(r=>setTimeout(r,10));
@@ -907,10 +998,10 @@ console.log('slice14 toast/child-story/quieter-no-toy OK');
  u17.submit('He put a handful of small beads in his mouth and is chewing.');
  await new Promise(r=>setTimeout(r,20));
  assert.equal(u17.fetches.filter(f=>f.url==='/api/chat').length,0,'slice17 beads-in-mouth local-only');
- const conv17=JSON.parse(st17.get(KEY)).conversation;
- assert.match(conv17.at(-1).text,/only the pieces you can see/,'slice17 mouth safety reply');
- assert.match(conv17.at(-1).text,/1-800-222-1222/,'slice17 poison control number');
- assert.doesNotMatch(conv17.at(-1).text,/Safe substitute/,'slice17 no play swap during mouth safety');
+ const privateReply17=visibleLastReply(u17);
+ assert.match(privateReply17,/only the pieces you can see/,'slice17 mouth safety reply');
+ assert.match(privateReply17,/1-800-222-1222/,'slice17 poison control number');
+ assert.doesNotMatch(privateReply17,/Safe substitute/,'slice17 no play swap during mouth safety');
  console.log('slice17 heldout paraphrase/safety OK');
 }
 {

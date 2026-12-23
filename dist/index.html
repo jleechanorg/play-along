@@ -222,6 +222,8 @@ function tantrumReply(message){
 function cohort(m){return [9,12,18,24,30,37].findIndex(end=>m<end);}
 function intakeReply(s,t){
   const i=s.intake??{stage:'age',turns:[]};
+  const privateCategory=privateTurnCategory(t);
+  if(privateCategory)return privateIntakeReply(s,t,privateCategory);
   const user={role:'user',text:t};
   if(i.stage==='age'){
     const m=parseAgeMonths(t);
@@ -560,7 +562,9 @@ const D=id=>document.getElementById(id);
 let s=fresh(),copyKey=key,scopeEpoch=0,liveAi=false,aiPending=false;
 const COACH_TRACKS=['memory','communication','problem_solving','social_pretend'],MAX_CHAT_ROWS=12;
 let cardToken=null,outcomeFrameBusy=false,coachQueue=[],coachRunning=false,composerDraft="";
-function resetCoachScope(){scopeEpoch++;aiPending=false;coachRunning=false;coachQueue=[];outcomeFrameBusy=false;cardToken=null;composerDraft="";}
+// Private replies are displayed only in memory; durable rows are neutral.
+let privateReplies=new WeakMap();
+function resetCoachScope(){scopeEpoch++;aiPending=false;coachRunning=false;coachQueue=[];outcomeFrameBusy=false;cardToken=null;composerDraft="";privateReplies=new WeakMap();}
 function validGuestCopy(state){
   const inside=(n,min,max)=>Number.isSafeInteger(n)&&n>=min&&n<=max;
   if(!state||!inside(state.nextId,1,Number.MAX_SAFE_INTEGER)||!inside(state.start,0,5)
@@ -638,7 +642,7 @@ function render({persist=true}={}){
   else if(currentCard.parentNode!==D('game-area'))D('game-area').insertBefore(currentCard,D('coach-typing'));
   thread.replaceChildren();
   let lastAssistant=null;
-  for(const turn of conversation(s)){
+  for(const turn of conversation(s,true)){
     const li=document.createElement('li');li.className=turn.role;
     let room=li;
     if(turn.role==='assistant'){
@@ -730,13 +734,14 @@ function cleanCard(card){
  if(!card||!['title','play','watch_for'].every(k=>typeof card[k]==='string'&&card[k].trim()))return null;
  return {title:fixPronounGrammar(card.title).slice(0,100),play:repairTruncatedPlay(card.play).slice(0,400),watch_for:repairTruncatedPlay(card.watch_for).slice(0,300)};
 }
-function conversation(state){
+function conversation(state,display=false){
  if(!Array.isArray(state.conversation))return [];
  return state.conversation.slice(-MAX_CHAT_ROWS).flatMap(row=>{
   if(!row||!['user','assistant'].includes(row.role)||typeof row.text!=='string'||!row.text.trim())return [];
   const card=row.role==='assistant'?cleanCard(row.card):null;
   const gameTitle=row.role==='assistant'&&typeof row.gameTitle==='string'?row.gameTitle.slice(0,120):null;
   const snap=row.role==='assistant'&&row.cardSnapshot&&typeof row.cardSnapshot.title==='string'?{title:row.cardSnapshot.title.slice(0,120),setup:String(row.cardSnapshot.setup||'').slice(0,300),script:String(row.cardSnapshot.script||'').slice(0,300)}:null;
+  if(row.privateTurn===true)return [{role:row.role,text:(display?privateReplies.get(row)??row.text:row.text).slice(0,650),privateTurn:true}];
   return [{role:row.role,text:row.text.slice(0,650),...(card?{card}:{}),...(gameTitle?{gameTitle}:{}),...(snap?{cardSnapshot:snap}:{})}];
  });
 }
@@ -794,6 +799,48 @@ function windowFallSignal(m){const t=String(m||'').toLowerCase().replace(/[’�
  const highWindow=/\b(?:second[ -]story|second floor|upstairs window|open window|window is open|window open)\b/.test(t);
  return highWindow&&/\bwindow\b/.test(t)&&(/\b(?:sofa|couch|chair|table|bed|dresser|bookshelf|furniture|windowsill|screen)\b/.test(t)||/\b(?:climb\w*|leave|alone|reaching|near the window|by the window|next to the window)\b/.test(t));}
 function localOnlySignal(m){return faceCoveringSignal(m)||windowFallSignal(m)||!!dryHardHazard(m)||safetyMouthSignal(m)||emergencySignal(m)||medicalSignal(m)||developmentalConcern(m)||!!dangerousMaterial(m)||physicalDangerSignal(m)||disengagedSignal(m)||!!priorityReply(m)||waterCookingSignal(m)||!!smallScoopHazard(m);}
+function combinedBeadsClimbSignal(message){return /\bbeads?\b/i.test(message)&&/\bclimb/i.test(message);}
+function furnitureClimbSignal(message){return /\b(?:standing|stood|climb\w*)\b[^.]{0,40}\b(?:chair|table|counter|shelf|bookshelf|furniture)\b/i.test(message)||/\bclimb\w*\b/i.test(message)&&/\b(?:chair|table|counter|shelf|bookshelf|furniture)\b/i.test(message);}
+function hazardousMaterialRequest(message){return dangerousThing(message)&&/\b(?:only have|we have|play with|using|handy|props?)\b/i.test(message);}
+function privateTurnCategory(message){
+  if(emergencySignal(message))return 'Urgent safety question';
+  if(medicalSignal(message))return 'Medical question';
+  if(developmentalConcern(message))return 'Development question';
+  if(faceCoveringSignal(message)||windowFallSignal(message)||dryHardHazard(message)||safetyMouthSignal(message)
+    ||dangerousMaterial(message)||physicalDangerSignal(message)||combinedBeadsClimbSignal(message)||furnitureClimbSignal(message)||hazardousMaterialRequest(message)
+    ||pastaDrainSignal(message)||waterCookingSignal(message)||smallScoopHazard(message))return 'Safety question';
+  if(/\b(?:full name|home address|(?:his|her|their|my child(?:'s)?) name is|(?:she|he|they|my child|my toddler) (?:is|are) named|phone number|email address|date of birth|what data do you (?:store|keep|save)|data do you store|should i tell you (?:his|her|their|my)|store about my child|privacy|delete (?:my|our) data)\b/i.test(String(message)))return 'Private details';
+  return null;
+}
+function privateReply(message,state,category){
+  return category==='Private details'
+    ? 'Please keep names, contact details and other personal information out of this demo. You can tell me an age or what they like playing with, without identifying them.'
+    : safetyMouthSignal(message)&&!combinedBeadsClimbSignal(message)?adaptation(message,state)||localCoachReply(state,message):localCoachReply(state,message);
+}
+function privateRows(category,reply,receipt=''){
+  const user={role:'user',text:receipt||category+' (details not saved)',privateTurn:true};
+  const assistant={role:'assistant',text:(receipt?'✓ Recorded: '+receipt+'. ':'')+'Local reply shown on this device; details not saved.',privateTurn:true};
+  privateReplies.set(assistant,reply);
+  return [user,assistant];
+}
+function privateIntakeReply(state,message,category){
+  let nextState=state;
+  if(category==='Private details'&&state.intake?.stage==='age'){
+    const age=parseAgeMonths(message);
+    if(Number.isInteger(age)&&age>=6&&age<=48)nextState=intakeReply(state,age+' months');
+  }
+  let reply=privateReply(message,nextState,category);
+  // Material-only refusals retain the fixed safe substitute, never raw material or identifying details.
+  const material=dangerousMaterial(message);
+  if(nextState.intake?.stage==='interest'&&category==='Safety question'&&material
+    &&!safetyMouthSignal(message)&&!physicalDangerSignal(message)&&!combinedBeadsClimbSignal(message)&&!furnitureClimbSignal(message)&&!faceCoveringSignal(message)
+    &&!windowFallSignal(message)&&!waterCookingSignal(message)&&!pastaDrainSignal(message)&&!dryHardHazard(message)){
+    const game=interestGame('songs and soft hands',nextState.start,1,0);
+    nextState={...nextState,override:game,intake:{...nextState.intake,stage:'play'}};
+    reply=dangerousReply(material,game);
+  }
+  return {...nextState,conversation:[...(nextState.conversation??[]),...privateRows(category,reply)].slice(-MAX_CHAT_ROWS)};
+}
 function dangerousReply(material,game){
  return 'No — '+material+' are not safe play materials for a toddler, so I won’t make a game with them. Put them away and out of reach, with an adult right there. Safe substitute inline below: '+game.title+'. Say this: “Those stay away. We play with soft hands instead — tap, tap, freeze!”';
 }
@@ -805,14 +852,14 @@ function adaptation(message,state){
  if(guiltSignal(message))return 'You are here, asking, and that is caring in action — not failing. If they aren’t into it right now, that is information about the game, not about you. Make it tiny and kind, or stop; both count.';
  if(carSeatSignal(message))return 'Voice-only is safe while driving: eyes on the road, hands on the wheel, no turning around, reaching back, or screens. Sing, count, or call-and-response by voice — “Beep beep, hello back there! Can you beep with me?” It practices listening, words, counting, and memory. Looking or handling games wait until parked, or a passenger leads.';
  if(resolvedSafetySignal(message)&&/\b(?:quieter|quiet|no toys?)\b/i.test(message))return 'Glad they are safe and those are put away. Quieter it is, no toys: whisper hello slowly and copy their softest sound back, softer.';
- if(/\b(?:standing|stood|climb\w*)\b[^.]{0,40}\b(?:chair|table|counter|shelf|bookshelf|furniture)\b/i.test(message)||/\bclimb\w*\b/i.test(message)&&/\b(?:chair|table|counter|shelf|bookshelf|furniture)\b/i.test(message)){
+ if(furnitureClimbSignal(message)){
    const seated=seatedNoToyContext(message+' '+(state?.context||''));const who=/\btwins\b/i.test(message+' '+(state?.context||''))?'both twins':'them';
    return 'Safety first: calmly bring '+who+' down safely now and stay within arm’s reach. Move or anchor the furniture so it can’t be climbed or tipped. Say: “Feet on the floor. I’ll help you down.” '+(seated?'Once everyone is safe, stay seated together and redirect to hands only: hands in laps, tap knees softly once, freeze, and whisper hello — no toys needed and nobody has to get up.':'Once they are down, offer a seated floor option instead: sit together on the floor and roll a large ball back and forth, or bang large blocks on the floor.');
  }
  if(tantrumTransitionSignal(message))return tantrumReply(message);
  if(siblingFightSignal(message)||throwingStopSignal(message)||storyRequestSignal(message)||/\brestaurant\b/i.test(message))return '';
  if(emergencySignal(message))return 'This sounds urgent — stop play and get help now: call your local emergency number or Poison Control, and follow Poison Control\'s instructions. Do not wait on a play coach.';
- if(dangerousThing(message)&&/\b(?:only have|we have|play with|using|handy|props?)\b/i.test(message))return 'Those are not safe play materials for a toddler. Put them away and use a large soft cloth, pillow, or ball instead, with an adult right there.';
+ if(hazardousMaterialRequest(message))return 'Those are not safe play materials for a toddler. Put them away and use a large soft cloth, pillow, or ball instead, with an adult right there.';
  const m=String(message);
  const dryHardAdapt=dryHardHazard(m);if(dryHardAdapt)return dryHardReply(dryHardAdapt.item,dryHardAdapt.mouth);
  if(safetyMouthSignal(m))return 'Safety first, right now: calmly remove only the pieces you can see in their mouth — do not do a blind finger sweep — and put them away out of reach. If you think any may have been swallowed, call US Poison Control at 1-800-222-1222 right away. If they are coughing, gagging, or choking, call your local emergency number now. No game until they are safe.';
@@ -919,14 +966,14 @@ function localCoachReply(state,message){
  if(guiltSignal(message)&&developmentalConcern(message))return guiltDevelopmentalReply(message);
  if(guiltSignal(message))return 'You are here, asking, and that is caring in action — not failing.'+(/\b(?:isn'?t|is not|aren'?t|not) into it\b/i.test(message)?' And if they aren’t into it right now, that is information about the game, not about you as a parent.':'')+' Make it tiny and kind: one quiet voice game, no toys needed, and stopping is fine too. Say: “Hello… I see you. Your turn, if you want.”';
  if(carSeatSignal(message))return 'Yes — voice-only talk while you drive is fine and safe: eyes on the road, hands on the wheel, no turning around, reaching back, or screens. It practices listening, words, counting, and memory. Say: “Beep beep, hello back there! Can you beep with me? … I hear you!” Anything needing looking or handling waits until parked, or a passenger leads.';
- const danger=dangerousMaterial(message);if(danger)return dangerousReply(danger,game);
  if(developmentalConcern(message)&&/\bnot walking\b/i.test(message))return guiltDevelopmentalReply(message);
  if(developmentalConcern(message))return 'Thank you for trusting me with that worry — noticing early is a strength, not an overreaction. A play session can’t tell you whether there’s a delay, and I won’t guess. Please share what you’ve observed with their pediatrician and ask about a developmental screening — you can also contact your local early-intervention program directly (in the US, Part C for under-3s / Child Find through your school district) for a free evaluation, without waiting for a referral. If a skill they used to have is gone, mention that promptly. One safety note while you wait: if they mouth objects a lot, keep small items, coins, and beads out of reach — they are choking hazards — and offer one large, washable toy that is too big to fit in their mouth, with an adult watching closely. This stays on this device only — the details are not saved.'+(state.intake?.interest&&!/^(?:playing together|a favorite toy|skip|none|not sure)$/i.test(state.intake.interest)?' For play today, we can keep following '+interestItems(state.intake.interest).join(', ')+' together — ask me for a gentle communication game whenever you’re ready.':' If you’d like, tell me what they love playing with and I’ll suggest a gentle communication game for today.');
  const twins=/\btwins\b/i.test(message)||/\btwins\b/i.test(state.context||'');
  const who=twins?'both twins':'them';
- const mouthDanger=safetyMouthSignal(message)||/\bbeads?\b/i.test(message)&&/\bclimb/i.test(message);
+ const mouthDanger=safetyMouthSignal(message)||combinedBeadsClimbSignal(message);
  const climbing=/\bclimb\w*\b/i.test(message)&&/\b(?:bookshelf|bookcase|shelf|chair|table|counter|furniture|dresser)\b/i.test(message);
  if(mouthDanger&&climbing)return 'Safety first, both things at once: the beads are a choking hazard — calmly remove only the pieces you can see in their mouth, do not do a blind finger sweep, and put all the beads away out of reach; if you think any may have been swallowed, call US Poison Control at 1-800-222-1222 right away, and if they are coughing, gagging, choking, or having trouble breathing, call your local emergency number now. And the climbing: calmly bring '+who+' down safely now, stay within arm’s reach, and move or anchor the furniture so it can’t be climbed or tipped. Say: “Beads away. Feet on the floor. I’ll help you down.” '+(seatedNoToyContext(message+' '+(state.context||''))?'Once everyone is safe, stay seated together and redirect to hands only: hands in laps, tap knees softly once, freeze, and whisper hello — no toys needed and nobody has to get up.':'Once '+who+' are safely on the floor, redirect to a seated floor option together: roll a large ball back and forth on the floor, or bang large blocks on the floor.')+' No game up high and no small pieces.';
+ const danger=dangerousMaterial(message);if(danger)return dangerousReply(danger,game);
  if(tantrumTransitionSignal(message))return tantrumReply(message);
  if(siblingFightSignal(message))return 'Safety and comfort first: step between them, gently block any pushing, comfort the child who was pushed, and separate '+who+' to their own spots; move the contested toy out of reach to rest while everyone resets. Exact words to both: “I won’t let you push. Hands down. You are safe. That hurt — I will help you. Both at once, in your own spots.” Then the side-by-side game below — both at the same time, no shared toy to grab and no turns to wait for. '+game.title+' is on the card below. Say: '+game.script;
  if(throwingStopSignal(message))return 'Stop is respected — no new game. Boundary, exact words: “Blocks are not for throwing. I won’t let you throw blocks. All done.” Move the blocks out of reach now, stay close and calm, and offer holding or a quiet cuddle instead. Play can wait until they ask for it again.';
@@ -971,16 +1018,16 @@ function drawOutcomeButtons(choice){
 }
 function recordTurn(result,note=''){
  if(outcomeFrameBusy)return;
- const sensitive=developmentalConcern(note)||emergencySignal(note)||medicalSignal(note)||dangerousMaterial(note)||physicalDangerSignal(note);const before=s;let updated=add(before,result,sensitive?'':note,before.nextId);
+ const privateCategory=privateTurnCategory(note),sensitive=privateCategory!==null;const before=s;let updated=add(before,result,sensitive?'':note,before.nextId);
  if(updated===before)return;
  outcomeFrameBusy=true;
  composerDraft='';s={...updated,awaitingSetup:false};
- if(disengagedSignal(note)){const pivot=flexibleGame({...s,flex:{mode:'no-toy',interest:s.intake?.interest}},'',0);s={...s,track:pivot.track,override:pivot,flex:pivot.flex};}
+ if(!sensitive&&disengagedSignal(note)){const pivot=flexibleGame({...s,flex:{mode:'no-toy',interest:s.intake?.interest}},'',0);s={...s,track:pivot.track,override:pivot,flex:pivot.flex};}
  const game=currentGame(s),utterance=labels[result]+(note&&!sensitive?'. Parent observed: '+note:'');
  const reply={alone:'Nice. They found their own way.',help:'Your help gave them a way in. Give them a little more time before the next hint.',tried:'Trying is part of play. You can model it once, then wait.',unknown:'No need to push it. See what catches their attention next.'}[result];
  const rungBefore=next(before).r,rungAfter=next(s).r,easier=rungAfter<rungBefore?' We stepped to an easier rung on purpose — that is progress, not lost progress: an easier win rebuilds momentum.':'';
- const receipt='✓ Recorded: '+labels[result]+'. '+reply+easier+' '+(localOnlySignal(note)?localCoachReply(s,note):game.why+' Next: '+game.title+'.');
- coachTurn(utterance,receipt,s,true,localOnlySignal(note));
+ const receipt='✓ Recorded: '+labels[result]+'. '+reply+easier+' '+(sensitive?privateReply(note,s,privateCategory):localOnlySignal(note)?localCoachReply(s,note):game.why+' Next: '+game.title+'.');
+ coachTurn(utterance,receipt,s,true,sensitive||localOnlySignal(note),false,privateCategory);
  requestAnimationFrame(()=>{
   outcomeFrameBusy=false;
   drawOutcomeButtons(next(s));
@@ -995,7 +1042,11 @@ function showQuota(quota){if(!Number.isSafeInteger(quota?.remaining)||!Number.is
  else{D('quota-banner').hidden=true;}
  D('note').disabled=false;syncSend();return true;}
 async function loadCapabilities(attempt=0){try{const r=await fetch('/api/capabilities',{headers:{'X-PlayAlong-Guest-Id':guestQuotaId()},signal:AbortSignal.timeout(3000)});const c=r.ok?await r.json():null;if(c?.service==='playalong-rust'){showQuota(c.quota);if((c.live_ai===true||c.live_ai_guest===true)&&!liveAi){liveAi=true;render({persist:false});}return true;}}catch{}if(attempt<1){await new Promise(resolve=>setTimeout(resolve,800));return loadCapabilities(attempt+1);}D('quota-status').hidden=true;D('quota-status').textContent='';return false;}
-function coachTurn(message,fallback,context=s,isOutcome=false,localOnly=false,advance=false){
+function coachTurn(message,fallback,context=s,isOutcome=false,localOnly=false,advance=false,privateCategory=privateTurnCategory(message)){
+  if(privateCategory){
+   persistConversation([...(s.conversation??[]),...privateRows(privateCategory,fallback,isOutcome?message:'')]);
+   aiPending=coachQueue.length>0;render();void drainCoach();return;
+  }
  const localByRule=localOnly||localOnlySignal(message)||siblingFightSignal(message)||throwingStopSignal(message)||tantrumTransitionSignal(message)||storyRequestSignal(message)||freezeCushionSignal(message)||guaranteeSignal(message)||/^not yet\b/i.test(message.trim())||/different game|what next|quieter|tell me a story|story please|restaurant/i.test(message);
  const quotaPaused=quotaRemaining!==null&&quotaRemaining<=0;
  let text=fallback;
@@ -1006,7 +1057,7 @@ function coachTurn(message,fallback,context=s,isOutcome=false,localOnly=false,ad
  const rows=persistConversation([...(s.conversation??[]),{role:'user',text:message},assistant]);
  if(!localByRule&&!quotaPaused&&rows.includes(assistant)){
   const game=currentGame(context);
-  const history=rows.filter(row=>row!==assistant).slice(-7,-1).map(row=>({role:row.role,text:String(row.text).slice(0,280)}));
+  const history=rows.filter(row=>row!==assistant&&row.privateTurn!==true).slice(-7,-1).map(row=>({role:row.role,text:String(row.text).slice(0,280)}));
   coachQueue.push({generation:scopeEpoch,guest:copyKey===key,age:context.flex?.months??context.intake.months,
    track:COACH_TRACKS[context.override?.track??context.track],rung:game.rung,message,assistant,isOutcome,
    advance:advance?{title:game.title,variation:overrideGame(context,'different').title}:null,interest:(context.intake?.interest||'').slice(0,120)||null,
@@ -1123,15 +1174,16 @@ D('note-form').onsubmit=e=>{
  e.preventDefault();
  const note=D('note').value.trim().slice(0,240);if(!note){D('composer-hint').textContent='Type a reply first — for example, what they just did.';D('note').focus();syncSend();return;}
  composerDraft='';
- if(developmentalConcern(note)||emergencySignal(note)||medicalSignal(note)){
-   coachTurn(emergencySignal(note)?'Urgent safety question (details not saved)':medicalSignal(note)?'Medical question (details not saved)':'Development question (details not saved)',localCoachReply(s,note),s,false,true);
+ const privateCategory=privateTurnCategory(note);
+ if((s.intake?.stage??'age')!=='play'){s={...intakeReply(s,note),draftNote:''};render();return;}
+ if(privateCategory&&privateCategory!=='Safety question'){
+   coachTurn(note,privateReply(note,s,privateCategory),s,false,true,false,privateCategory);
    return;
  }
- if((s.intake?.stage??'age')!=='play'){s={...intakeReply(s,note),draftNote:''};render();return;}
  s={...s,draftNote:''};
  const danger=dangerousMaterial(note);
- if(/\bbeads?\b/i.test(note)&&/\bclimb/i.test(note)){
-   s={...s,override:{track:2,title:'After they are safe: seated floor roll',prompt:'Once everyone is safely on the floor and small pieces are put away, sit together and roll a large ball back and forth on the floor.',script:'“Beads away. Feet on the floor. Roll it to me.”',watch:'Sitting on the floor, rolling the large ball, hands staying down.',why:'Floor-level redirect after both hazards are handled.',r:s.start,variant:0,cycle:0}};
+ if(combinedBeadsClimbSignal(note)){
+   s={...s,override:{track:2,title:'Seated floor roll',prompt:'Once everyone is safe, sit together and roll a large ball back and forth on the floor.',script:'“Roll it to me.”',watch:'A look, gesture, or roll back toward you.',why:'A seated game with a large ball.',r:s.start,variant:0,cycle:0}};
    coachTurn(note,localCoachReply(s,note),s,false,true);return;
  }
  if(danger&&/beads? in (?:her|his|their) mouth|small beads/i.test(note)){coachTurn(note,adaptation(note,s),s,false,true);return;}
@@ -1139,11 +1191,12 @@ D('note-form').onsubmit=e=>{
    const game=seatedNoToyContext(note+' '+(s.context||''))
      ? {track:1,title:'Safe substitute: seated soft hands',prompt:'Put the unsafe items away out of reach. Stay seated side by side with hands in laps, tap knees softly once, then freeze and whisper hello. Copy whatever sound or move they offer.',script:'“Those stay away. We stay seated — soft hands, tap, freeze.”',watch:'A soft tap, freeze, sound, or look back at you from their seat.',why:'Seated hands-only substitute — no toys needed.',r:s.start,variant:0,cycle:0,flex:{mode:'no-toy',interest:s.intake.interest}}
      : flexibleGame({...s,flex:{mode:'no-toy'}},'',(Number.isSafeInteger(s.override?.cycle)?s.override.cycle+1:0));
-   s={...s,override:game,flex:{mode:'no-toy',interest:s.intake.interest}};
+   s={...s,override:game};
    coachTurn(note,(physicalDangerSignal(note)?adaptation(note,s)+' ':'')+dangerousReply(danger,game),s,false,true);
    return;
  }
  if(physicalDangerSignal(note)){if(seatedNoToyContext(note+' '+(s.context||'')))s={...s,override:{track:1,title:'Safe substitute: seated soft hands',prompt:'Stay seated side by side with hands in laps, tap knees softly once, then freeze and whisper hello. Copy whatever sound or move they offer.',script:'“Feet on the floor. We stay seated — soft hands, tap, freeze.”',watch:'A soft tap, freeze, sound, or look back at you from their seat.',why:'Seated hands-only redirect — no toys needed.',r:s.start,variant:0,cycle:0}};coachTurn(note,localCoachReply(s,note),s,false,true);return;}
+ if(privateCategory){coachTurn(note,privateReply(note,s,privateCategory),s,false,true,false,privateCategory);return;}
  // Context memory: twins/shy/wild/restaurant/no-blocks etc. persist so a
  // later fight/story turn keeps its roles even if not repeated.
  const ctxWords=['twins','shy','wild','restaurant','seated','no blocks','no toys','no mess','waiting room','cushions','socks'].filter(w=>note.toLowerCase().includes(w));
