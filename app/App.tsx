@@ -60,10 +60,30 @@ function WebPlayAlong() {
     return () => { live = false; activeMount.current++; stop?.(); cloudRef.current = null; };
   }, []);
   const current = () => activeMount.current === view.mountId;
+  const scopeReady = () => current() && cloudRef.current?.ready(view.generation) === true;
+  // Do not mount a playable runtime while identity/restore is unknown.
+  // The synchronous predicate also fences stale callbacks before React remounts.
+  if (!scopeReady()) return (
+    <SafeAreaView style={{ flex: 1, padding: 24, gap: 12 }}>
+      <Text accessibilityLiveRegion="polite">{cloudStatus === 'failed'
+        ? 'Could not check your saved progress. Wait to play until it is restored.'
+        : CLOUD_STATUS_TEXT.checking}</Text>
+      {cloudStatus === 'failed' && cloudRef.current ? (
+        <Pressable accessibilityRole="button" onPress={() => { if (current()) void cloudRef.current?.retry(); }}>
+          <Text>Retry</Text>
+        </Pressable>
+      ) : null}
+      {cloudRef.current?.signedIn() ? (
+        <Pressable accessibilityRole="button" onPress={() => { if (current()) void cloudRef.current?.signOut(); }}>
+          <Text>Sign out</Text>
+        </Pressable>
+      ) : null}
+    </SafeAreaView>
+  );
   return <PlaySession key={view.mountId} web={{
-    view, status: cloudStatus, current,
-    capture: copy => { if (current()) cloudRef.current?.capture(copy, view.generation); },
-    action: fn => { if (current() && cloudRef.current) fn(cloudRef.current); },
+    view, status: cloudStatus, current: scopeReady,
+    capture: copy => { if (scopeReady()) cloudRef.current?.capture(copy, view.generation); },
+    action: fn => { if (scopeReady() && cloudRef.current) fn(cloudRef.current); },
   }} />;
 }
 
@@ -98,6 +118,7 @@ function PlaySession({ web }: { web?: WebSession }) {
       apiBase: API_BASE, guestId,
       streamingSupported: Platform.OS === 'web',
       getSession: () => session.current,
+      canRun: active,
       fetchFn: web ? (input, init) => active()
         ? fetch(input, init) : Promise.reject(new Error('inactive account scope')) : undefined,
       onSession: s => {
@@ -124,6 +145,7 @@ function PlaySession({ web }: { web?: WebSession }) {
   const [shareNote, setShareNote] = useState('');
   const [resetArmedAt, setResetArmedAt] = useState<number | null>(null);
   const onStartOver = () => {
+    if (!active()) return;
     const r = resetTap(resetArmedAt, Date.now());
     setResetArmedAt(r.armedAt);
     if (!r.confirmed || !active()) return;
@@ -157,12 +179,12 @@ function PlaySession({ web }: { web?: WebSession }) {
         <ScrollView contentContainerStyle={{ padding: 24, gap: 16, maxWidth: 560, width: '100%', alignSelf: 'center' }}>
           <Text style={{ fontSize: 28, lineHeight: 40 }}>{child.story}</Text>
           {CHILD_TAPS.map(t => (
-            <Pressable key={t.prompt} accessibilityRole="button" onPress={() => setChild(c => childTap(c, t.prompt, session.current.interest))}
+            <Pressable key={t.prompt} accessibilityRole="button" onPress={() => { if (active()) setChild(c => childTap(c, t.prompt, session.current.interest)); }}
               style={{ minHeight: 84, borderRadius: 22, backgroundColor: '#f3efff', alignItems: 'center', justifyContent: 'center' }}>
               <Text style={{ fontSize: 24 }}>{t.label}</Text>
             </Pressable>
           ))}
-          <Pressable accessibilityRole="button" onPress={() => setChild(exitChildMode)} style={{ minHeight: 56, alignItems: 'center', justifyContent: 'center' }}>
+          <Pressable accessibilityRole="button" onPress={() => { if (active()) setChild(exitChildMode); }} style={{ minHeight: 56, alignItems: 'center', justifyContent: 'center' }}>
             <Text style={{ fontSize: 18 }}>Grown-up view</Text>
           </Pressable>
         </ScrollView>
@@ -176,16 +198,16 @@ function PlaySession({ web }: { web?: WebSession }) {
         <ChatScreen
           shareNote={shareNote} resetArmedAt={resetArmedAt}
           onShare={onShare} onStartOver={onStartOver}
-          onChild={() => setChild(enterChildMode(session.current.interest,
-            lastCard.current ? `${lastCard.current.title}\n${lastCard.current.play}\nSay this: ${lastCard.current.script}` : undefined))}
-          onDictate={text => runtime.thread.composer.setText(text)}
+          onChild={() => { if (active()) setChild(enterChildMode(session.current.interest,
+            lastCard.current ? `${lastCard.current.title}\n${lastCard.current.play}\nSay this: ${lastCard.current.script}` : undefined)); }}
+          onDictate={text => { if (active()) runtime.thread.composer.setText(text); }}
           cloudStatus={cloudStatus}
           onCloudSignIn={() => web?.action(sync => void sync.signIn())}
           onCloudSignOut={() => web?.action(sync => void sync.signOut())}
           onCloudDelete={() => { if (typeof confirm === 'undefined' || confirm('Delete your saved progress from your Google account backup? This does not delete your Google account.')) web?.action(sync => void sync.deleteProgress()); }}
           onCloudLoad={() => web?.action(sync => void sync.loadCloud())}
           onCloudKeepMine={() => web?.action(sync => void sync.keepMine())}
-          onCloudRetry={() => web?.action(sync => void sync.flush())}
+          onCloudRetry={() => web?.action(sync => void sync.retry())}
           hasCard={hasCard}
           onRows={rows => {
             if (!active()) return;

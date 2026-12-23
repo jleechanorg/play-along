@@ -1,6 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { createCloudSync, filterSyncRows } from '../src/cloudSync.ts';
+import { createAssistantChatModel } from '../src/assistantAdapter.ts';
 import { encodePayload } from '../src/cloudRecord.ts';
 import { DEFAULT_SESSION, SESSION_KEY, CONVERSATION_KEY } from '../src/state.ts';
 const guestKey = 'playalong:verified-guest:v1';
@@ -416,4 +417,151 @@ test('start over while first save in-flight queues blank correction at new revis
     assert.equal(b.docs.get('B').payload, encodePayload(blank.session, []));
     assert.equal(h.store.getItem(pendingKey('B')), null);
   }
+});
+
+test('A → queued B → A cancels proven-unsent edit and timer', async () => {
+  const b = multiBackend({ B: record(accountA) }, 'B');
+  const timers = manualTimers();
+  const h = harness(b, memStore(), local(), timers);
+  h.sync.start(); await settle();
+  h.capture(accountB);
+  assert.ok(h.store.getItem(pendingKey('B')));
+  h.capture(accountA);
+  assert.equal(h.store.getItem(pendingKey('B')), null);
+  timers.fire(); await settle();
+  assert.deepEqual(b.attempts, []);
+  assert.deepEqual(b.docs.get('B'), record(accountA));
+});
+
+test('A → inflight B → A saves ordered correction and clears pending', async () => {
+  const b = multiBackend({ B: record(accountA) }, 'B');
+  const gate = deferred();
+  b.transactionHook = () => gate.promise;
+  const h = harness(b);
+  h.sync.start(); await settle();
+  h.capture(accountB);
+  assert.deepEqual(b.attempts, ['B']);
+  h.capture(accountA);
+  assert.equal(JSON.parse(h.store.getItem(pendingKey('B'))).payload, record(accountA).payload);
+  gate.resolve(); await settle();
+  assert.deepEqual(b.writes.map(w => [w.revision, w.payload]), [[2, record(accountB).payload], [3, record(accountA).payload]]);
+  assert.equal(h.store.getItem(pendingKey('B')), null);
+});
+
+test('attempted B with unknown receipt cannot be treated as unsent on revert', async () => {
+  for (const committed of [false, true]) {
+    const b = multiBackend({ B: record(accountA) }, 'B');
+    const timers = manualTimers();
+    const h = harness(b, memStore(), local(), timers);
+    h.sync.start(); await settle();
+    b.transactionHook = () => {
+      if (committed) b.docs.set('B', record(accountB, 2));
+      throw new Error('unknown receipt');
+    };
+    h.capture(accountB); timers.fire(); await settle();
+    assert.equal(h.sync.status(), 'failed');
+    h.capture(accountA);
+    assert.equal(JSON.parse(h.store.getItem(pendingKey('B'))).payload, record(accountA).payload);
+    b.transactionHook = null;
+    timers.fire(); await settle();
+    assert.equal(b.attempts.length, 2);
+    assert.equal(h.sync.status(), committed ? 'conflict' : 'saved');
+    assert.deepEqual(b.docs.get('B'), committed ? record(accountB, 2) : record(accountA));
+    if (committed) assert.ok(h.store.getItem(pendingKey('B')));
+    else assert.equal(h.store.getItem(pendingKey('B')), null);
+    assert.deepEqual(b.writes, []);
+  }
+});
+
+test('failed initial restore Retry reloads the same UID, retains pending, rejects concurrent retry', async () => {
+  const s = memStore();
+  const pending = JSON.stringify({ payload: record(accountB).payload, base: 1 });
+  s.setItem(pendingKey('B'), pending);
+  const b = multiBackend({ B: record(accountA) }, 'B');
+  const h = harness(b, s);
+  const loads = [];
+  b.loadHook = async uid => { loads.push(uid); throw new Error('offline'); };
+  h.sync.start(); await settle();
+  assert.equal(h.sync.status(), 'failed');
+  assert.equal(h.visible(), null);
+  assert.equal(h.sync.ready(h.generation()), false);
+  assert.equal(s.getItem(pendingKey('B')), pending);
+  const gate = deferred();
+  b.loadHook = uid => { loads.push(uid); return gate.promise; };
+  const p = h.sync.retry();
+  await h.sync.retry();
+  assert.equal(h.sync.status(), 'checking');
+  assert.equal(s.getItem(pendingKey('B')), pending);
+  assert.deepEqual(loads, ['B', 'B']);
+  gate.resolve(); await p; await settle();
+  assert.equal(h.sync.status(), 'saved');
+  assert.equal(h.sync.ready(h.generation()), true);
+  assert.equal(h.visible().session.interest, accountB.session.interest);
+  assert.deepEqual(b.writes.map(w => [w.uid, w.revision]), [['B', 2]]);
+});
+
+test('failed guest import restore retains original verified import intent on Retry', async () => {
+  const b = multiBackend();
+  const h = harness(b);
+  h.sync.start(); h.capture(actualGuest);
+  b.loadHook = () => { throw new Error('offline'); };
+  await h.sync.signIn(); await settle();
+  assert.equal(h.sync.status(), 'failed');
+  assert.equal(h.sync.ready(h.generation()), false);
+  b.loadHook = null;
+  await h.sync.retry(); await settle();
+  assert.equal(h.visible().session.interest, actualGuest.session.interest);
+  assert.deepEqual(b.writes.map(w => [w.uid, w.revision]), [['B', 1]]);
+  await h.sync.retry();
+  assert.equal(b.writes.length, 1);
+});
+
+test('stale retry cannot replace B after account switch; only verified current runtime may run', async () => {
+  const b = multiBackend({ A: record(accountA), B: record(accountB) }, 'A');
+  b.loadHook = () => { throw new Error('offline'); };
+  const h = harness(b);
+  assert.equal(h.sync.ready(h.generation()), false);
+  h.sync.start(); await settle();
+  const oldGeneration = h.generation();
+  const gate = deferred();
+  b.loadHook = uid => uid === 'A' ? gate.promise : undefined;
+  const p = h.sync.retry();
+  const calls = [];
+  function makeModel(generation) {
+    return createAssistantChatModel({
+      apiBase:'',guestId:'scope-fixture-12345678',
+      canRun: () => h.sync.ready(generation),
+      getSession: () => { calls.push('session'); return accountB.session; },
+      onSession: () => calls.push('save'), onCard: () => calls.push('card'),
+      fetchFn: async () => {
+        calls.push('POST');
+        return new Response(JSON.stringify({reply:'Try a quiet game.',card:{title:'Quiet Dino Nest',play:'Build a nest.',watch_for:'Placing a block.'}}),{status:200});
+      }, sleepFn: async () => {},
+    });
+  }
+  async function run(model, text) {
+    const out = [];
+    for await (const item of model.run({messages:[{id:'scope-message',role:'user',content:[{type:'text',text}]}],abortSignal:new AbortController().signal,runConfig:{},context:{}})) out.push(item);
+    return out;
+  }
+  const oldModel = makeModel(oldGeneration);
+  assert.deepEqual(await run(oldModel,'My child loves blocks'), []);
+  assert.deepEqual(await run(oldModel,'My toddler put a bead in their mouth'), []);
+  assert.deepEqual(calls, []);
+  b.emit('B');
+  const checkingModel = makeModel(h.generation());
+  assert.deepEqual(await run(checkingModel,'My child loves blocks'), []);
+  assert.deepEqual(calls, []);
+  await settle();
+  gate.resolve(); await p;
+  assert.equal(h.visible().session.interest, accountB.session.interest);
+  assert.equal(h.sync.ready(oldGeneration), false);
+  assert.deepEqual(await run(oldModel,'My child loves blocks'), []);
+  assert.deepEqual(await run(checkingModel,'My child loves blocks'), []);
+  assert.deepEqual(calls, []);
+  const fresh = makeModel(h.generation());
+  assert.ok((await run(fresh,'My child loves blocks')).length);
+  assert.ok(calls.includes('save'));
+  assert.equal(calls.filter(x => x === 'POST').length, 1);
+  assert.deepEqual(b.writes, []);
 });

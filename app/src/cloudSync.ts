@@ -66,6 +66,8 @@ export interface CloudSync {
   capture(copy: LocalCopy, generation: number): void;
   readonly generation: () => number;
   flush(): Promise<void>;
+  retry(): Promise<void>;
+  readonly ready: (generation: number) => boolean;
   loadCloud(): Promise<void>; // conflict resolution: discard pending, take cloud
   keepMine(): Promise<void>; // conflict resolution: rebase pending onto cloud
   deleteProgress(): Promise<void>;
@@ -95,12 +97,15 @@ export function createCloudSync(opts: {
   let saved = '';
   let latest: string | null = null;
   let running = false;
+  let uncertain = false; // an attempted save may have committed without acknowledgement
+  let restoreIntent: { discardPending: boolean; guestImport: string | null } | null = null;
   let deleting = false;
   let resolving = false;
   let timer: unknown = null;
 
   const setStatus = (s: CloudStatus) => { status = s; opts.onStatus?.(s); };
   const current = (e: number, u: string) => epoch === e && uid === u;
+  const ready = (g: number) => authKnown && generation === g && (uid === null || accountReady);
   const readPending = (u: string): { payload: string; base: number } | null => {
     try {
       const raw = JSON.parse(opts.store.getItem(pendingKey(u)) ?? 'null') as { payload?: unknown; base?: unknown } | null;
@@ -148,8 +153,9 @@ export function createCloudSync(opts: {
     if (!u || !accountReady || running || deleting || resolving || status === 'conflict' || !latest) return;
     running = true;
     try {
-      while (current(e, u) && !deleting && latest && latest !== saved) {
+      while (current(e, u) && !deleting && latest && (latest !== saved || uncertain)) {
         const value = latest; const base = revision;
+        uncertain = true;
         setStatus('saving');
         const out = await opts.backend.transact(u, old => {
           requireCurrent(e, u);
@@ -157,7 +163,9 @@ export function createCloudSync(opts: {
         });
         if (!current(e, u)) return;
         revision = out.revision; saved = out.payload;
-        if (latest === saved) clearPending(u); else writePending(u, latest, revision);
+        uncertain = false;
+        if (latest === saved) { latest = null; clearPending(u); }
+        else if (latest !== null) writePending(u, latest, revision);
         setStatus('saved');
       }
     } catch (err) {
@@ -169,11 +177,13 @@ export function createCloudSync(opts: {
 
   async function load(u: string, e: number, discardPending = false, guestImport: string | null = null): Promise<void> {
     accountReady = false;
+    restoreIntent = { discardPending, guestImport };
     setStatus('checking');
     try {
       const cloud = readRecord(await opts.backend.load(u));
       if (!current(e, u)) return;
       revision = cloud.revision; saved = cloud.payload;
+      uncertain = false;
       let pending = discardPending ? null : readPending(u);
       // A newer deletion is authoritative over older pending content.
       if (cloud.deleted && pending && pending.base < cloud.revision) pending = null;
@@ -211,13 +221,23 @@ export function createCloudSync(opts: {
     status: () => status,
     signedIn: () => uid != null,
     generation: () => generation,
+    ready,
+    async retry() {
+      const u = uid; const e = epoch;
+      if (!u || status !== 'failed' || running || deleting || resolving) return;
+      if (!accountReady && restoreIntent) {
+        const { discardPending, guestImport } = restoreIntent;
+        await load(u, e, discardPending, guestImport);
+      } else if (accountReady) await flush();
+    },
     start() {
       const stop = opts.backend.onAuth(next => {
         if (authKnown && next === uid) return;
         const guestImport = authKnown && uid === null ? guestPayload : null;
         authKnown = true;
         epoch++; uid = next; revision = 0; saved = ''; latest = null;
-        running = false; deleting = false; resolving = false; accountReady = false;
+        running = false; uncertain = false; restoreIntent = null;
+        deleting = false; resolving = false; accountReady = false;
         if (timer != null) { clearTimer(timer); timer = null; }
         if (!next) {
           replaceView(guestPayload ? decode(guestPayload) : null, true);
@@ -244,7 +264,7 @@ export function createCloudSync(opts: {
       try { await opts.backend.signOut(); } catch { /* auth listener owns state */ }
     },
     capture(copy, viewGeneration) {
-      if (!authKnown || viewGeneration !== generation) return;
+      if (!ready(viewGeneration)) return;
       const u = uid; const e = epoch;
       if (!u) {
         try { saveGuest(copy); } catch { /* invalid local state */ }
@@ -253,20 +273,17 @@ export function createCloudSync(opts: {
       if (!accountReady || deleting || resolving || status === 'conflict' || status === 'checking') return;
       let payload: string;
       try { payload = encode(copy); } catch { return; }
-      if (payload === empty && saved === '') {
-        if (!latest && !running) return; // passive clean mount, no write
-        if (!running && (status === 'ready' || status === 'deleted')) {
-          // Start over before the first queued save: the confirmed cloud
-          // is already empty, so cancel unsent progress instead of sending it.
-          latest = null;
-          clearPending(u);
-          if (timer != null) { clearTimer(timer); timer = null; }
-          return;
-        }
-        // An attempted/in-flight save may have committed. Queue the blank
-        // correction and retain the ordinary revision/conflict fence.
+      const matchesSaved = payload === saved || (payload === empty && saved === '');
+      if (matchesSaved && !running && !uncertain) {
+        // A proven-unsent edit reverted to the confirmed cloud: cancel
+        // its pending copy and debounce, not merely the last capture.
+        latest = null;
+        clearPending(u);
+        if (timer != null) { clearTimer(timer); timer = null; }
+        return;
       }
-      if (payload === saved && !running) return;
+      // Inflight or uncertain saves need an ordered correction rather
+      // than discarding the user's revert. The revision fence still applies.
       latest = payload;
       writePending(u, payload, revision);
       if (timer != null) clearTimer(timer);
@@ -292,6 +309,7 @@ export function createCloudSync(opts: {
         const cloud = readRecord(await opts.backend.load(u));
         if (!current(e, u) || !latest) return;
         revision = cloud.revision; saved = cloud.payload;
+        uncertain = false;
         writePending(u, latest, revision);
         resolving = false;
         setStatus('saving');
@@ -310,7 +328,7 @@ export function createCloudSync(opts: {
           return applyRecord(old, { revision: base, payload: '', deleteProgress: true });
         });
         if (!current(e, u)) return;
-        revision = out.revision; saved = ''; latest = null;
+        revision = out.revision; saved = ''; latest = null; uncertain = false;
         clearPending(u);
         replaceView(null, false);
         setStatus('deleted');

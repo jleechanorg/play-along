@@ -339,6 +339,7 @@ export function createAssistantChatModel(opts: {
   apiBase: string;
   guestId: string;
   getSession: () => Session;
+  canRun?: () => boolean; // verified, current UI scope
   onSession?: (s: Session) => void;
   onCard?: (card: GameCardData | null) => void;
   fetchFn?: typeof fetch;
@@ -353,6 +354,7 @@ export function createAssistantChatModel(opts: {
   const recordedOutcomes = new Set<string>();
   return {
     async *run({ messages, abortSignal }): AsyncGenerator<ChatModelRunResult, void> {
+      if (opts.canRun && !opts.canRun()) return;
       const msgs = messages as readonly Msg[];
       const lastUser = [...msgs].reverse().find(m => m.role === 'user');
       const text = lastUser ? msgText(lastUser) : '';

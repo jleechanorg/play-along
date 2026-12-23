@@ -28,4 +28,13 @@ jobs:
       - name: JavaScript interaction harness
         working-directory: .
         run: node scripts/harness.mjs
+      - name: Expo locked dependencies
+        working-directory: app
+        run: npm ci --ignore-scripts --no-audit --no-fund
+      - name: Expo test suite
+        working-directory: app
+        run: npm test
+      - name: Expo typecheck
+        working-directory: app
+        run: npm run typecheck
       - run: cargo test --locked
