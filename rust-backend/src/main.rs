@@ -4845,11 +4845,11 @@ fn capacity_explicit_inventory(a: &Ask) -> Option<Vec<String>> {
             }
         }
         clauses.sort_by_key(|(restrictive, start, _)| (*restrictive, *start));
-        for (_, _, clause) in clauses.into_iter().rev() {
+        for (_, start, clause_tail) in clauses.into_iter().rev() {
             let mut available: Vec<String> = Vec::new();
             // End at a sentence boundary or first unknown term; never
             // accidentally treat a later theme ("she loves cars") as stock.
-            let clause = clause.split(['.', ';', '?', '!']).next().unwrap_or("");
+            let clause = clause_tail.split(['.', ';', '?', '!']).next().unwrap_or("");
             let mut tokens = clause.split(|c: char| !c.is_alphanumeric())
                 .filter(|token| !token.is_empty()).peekable();
             let time_unit = |word: &str| matches!(word,
@@ -4892,6 +4892,35 @@ fn capacity_explicit_inventory(a: &Ask) -> Option<Vec<String>> {
                 }
             }
             if saw_time && available.is_empty() { continue; }
+            // In a no-fetch context, ownership does not imply that the
+            // item is in view. A remote location qualifier makes this
+            // inventory ambiguous, including when other items are named.
+            // Return an empty explicit inventory so the visible fallback
+            // asks what is in reach rather than claiming a prop is nearby.
+            let remote_location = |part: &str| any_word(part, &["upstairs", "downstairs"])
+                || any_phrase(part, &["in another room", "in the other room",
+                    "out of reach", "not in reach", "not nearby", "not here"]);
+            let leading = text[..start].rsplit(['.', ';', '?', '!']).next()
+                .unwrap_or("").trim();
+            // A leading location can qualify the inventory, as can an
+            // immediately following correction about it ("It's upstairs.").
+            // Do not scan unrelated conversational history or later clauses.
+            let correction = clause_tail[clause.len()..]
+                .trim_start_matches(['.', ';', '?', '!']).trim_start()
+                .split(['.', ';', '?', '!']).next().unwrap_or("");
+            let refers_to_inventory = ["it's ", "it is ", "they're ", "they are "]
+                .iter().any(|prefix| correction.starts_with(*prefix))
+                || available.iter().any(|material| {
+                    let named = format!("the {} ", material);
+                    correction.starts_with(&named)
+                });
+            if !available.is_empty()
+                && (remote_location(clause)
+                    || (leading.starts_with("upstairs") || leading.starts_with("downstairs")
+                        || leading.starts_with("in another room") || leading.starts_with("in the other room"))
+                    || (refers_to_inventory && remote_location(correction))) {
+                return Some(Vec::new());
+            }
             return Some(available);
         }
     }
@@ -4901,10 +4930,13 @@ fn capacity_explicit_inventory(a: &Ask) -> Option<Vec<String>> {
 // On the seated path, themes and conversational history are not
 // inventory. Only positive, bounded current/constraint clauses can
 // authorize a physical material.
+fn capacity_no_props_requested(a: &Ask) -> bool {
+    any_phrase(&ask_text(a), &["no materials", "no toys", "no toy", "no props",
+        "without materials", "without toys", "without props", "hands and voices"])
+}
+
 fn capacity_named_materials(a: &Ask) -> Vec<String> {
-    let ask = ask_text(a);
-    if any_phrase(&ask, &["no materials", "no toys", "no toy", "no props",
-        "without materials", "without toys", "without props", "hands and voices"]) {
+    if capacity_no_props_requested(a) {
         return Vec::new();
     }
     if loop_fallback_mode(a) == Some(LoopFallbackMode::SoftToy) {
@@ -7468,7 +7500,9 @@ fn fallback_reply_and_card(a: &Ask) -> (String, Option<Card>) {
         if explicit_mode.is_none() || soft_toy_unconfirmed {
             return ("You can stay seated. Tell me what material is already in view and which limit you'd like to keep.".into(), None);
         }
-        if capacity_explicit_inventory(a).as_ref().is_some_and(Vec::is_empty) {
+        let no_props = explicit_mode == Some(LoopFallbackMode::NoProps)
+            || (capacity_no_props_requested(a) && seated_no_prop_allowed(a));
+        if !no_props && capacity_explicit_inventory(a).as_ref().is_some_and(Vec::is_empty) {
             return ("You can stay seated. What material is already in view? I couldn't match the one you mentioned to a safe game.".into(), None);
         }
         // Do not let an unrecognized constraint or note fall through to
@@ -12624,6 +12658,54 @@ let repair = repair_text(&bodies, 1);
         let mut unknown_constraint = ask("I am exhausted. Please give us a serve-and-return game.", 36);
         unknown_constraint.constraints = Some("unrecognized constraint".into());
         assert!(capacity_fallback_payload(&unknown_constraint)["card"].is_null());
+    }
+
+    #[test]
+    fn seated_capacity_does_not_treat_remote_stock_as_in_view() {
+        for request in ["What can we play sitting down?",
+            "Please give us a serve-and-return game."] {
+            for location in ["upstairs", "downstairs", "in another room", "out of reach"] {
+                let mut a = ask(&format!("I am exhausted. I can't fetch. We have a car {location}. She likes cars. {request}"), 36);
+                a.interest = Some("cars".into());
+                assert!(capacity_parent_request(&a) && cue_loop_requested(&a));
+                assert_eq!(capacity_explicit_inventory(&a), Some(vec![]), "{location}");
+                let payload = capacity_fallback_payload(&a);
+                assert!(payload["card"].is_null(), "{payload}");
+                assert!(payload["reply"].as_str().unwrap().contains("already in view"), "{payload}");
+            }
+            for declaration in ["Upstairs we have a car.", "We have a car. It's upstairs.",
+                "We have a car. The car is upstairs."] {
+                let a = ask(&format!("I am exhausted. I can't fetch. {declaration} {request}"), 12);
+                assert_eq!(capacity_explicit_inventory(&a), Some(vec![]), "{declaration}");
+                assert!(capacity_fallback_payload(&a)["card"].is_null(), "{declaration}");
+            }
+            // A later explicit nearby inventory is still usable and
+            // neither a previous location nor a theme invents a prop.
+            let mut nearby = ask(&format!("I am exhausted. We have a car upstairs. We only have two cushions here. {request}"), 36);
+            nearby.track = Track::ProblemSolving;
+            assert_eq!(capacity_explicit_inventory(&nearby), Some(vec!["cushions".to_owned()]));
+            let payload = capacity_fallback_payload(&nearby);
+            let play = payload["card"]["play"].as_str().unwrap();
+            assert!(play.contains("cushions already in view") && play.contains("no bending or fetching"), "{payload}");
+        }
+        for age in [12, 36] {
+            for request in [
+                "Please give us a serve-and-return game with no props.",
+                "What can we play sitting down with no props?",
+                "What can we play sitting down?",
+            ] {
+                let mut a = ask(&format!("I am exhausted. We have a car upstairs. {request}"), age);
+                if !request.contains("no props") { a.constraints = Some("no props".into()); }
+                let payload = capacity_fallback_payload(&a);
+                let play = payload["card"]["play"].as_str().unwrap();
+                assert!(play.contains("no bending or fetching") && play.contains("pause for")
+                    && !play.contains("car already in view"), "{payload}");
+            }
+        }
+        let mut constrained = ask("I am exhausted. Please give us a serve-and-return game.", 36);
+        constrained.constraints = Some("only a car in the other room".into());
+        assert_eq!(capacity_explicit_inventory(&constrained), Some(vec![]));
+        assert!(capacity_fallback_payload(&constrained)["card"].is_null());
     }
 
     #[test]
