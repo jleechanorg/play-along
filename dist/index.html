@@ -124,7 +124,7 @@ html{scroll-padding-bottom:calc(var(--composer-height) + 28px + env(safe-area-in
     <button type="button" id="guest-recovery-export">Download recovery copy</button>
     <p id="guest-recovery-result" role="status"></p>
   </section>
-  <div class="foot"><button id="google-in" disabled>Sign in with Google</button><button id="google-out" hidden>Sign out</button><button id="cloud-retry" hidden>Retry cloud save</button><button id="cloud-load" hidden>Load cloud copy</button><button id="cloud-delete" hidden>Delete saved progress</button></div>
+  <div class="foot"><button id="google-in" disabled>Sign in with Google</button><button id="google-out" hidden>Sign out</button><button id="cloud-retry" hidden>Retry cloud save</button><button id="cloud-load" hidden>Load cloud copy</button><button id="cloud-keep-local" hidden>Keep latest browser copy</button><button id="cloud-delete" hidden>Delete saved progress</button><button id="cloud-erase" hidden>Erase saved play and local recovery</button><button id="guest-erase" hidden>Erase guest saved play and recovery</button><button id="erase-abandon" hidden>Keep recovery and reload</button></div>
 </details>
 <details><summary>Explore the library: 24 skills, 48 games</summary><div class="library" id="library"></div></details>
 <p class="muted" style="margin-top:16px">Fictional demo. Play ideas, not a developmental assessment. Please don’t enter names, dates of birth, or medical details.</p>
@@ -585,9 +585,13 @@ function validGuestCopy(state){
   if(state.conversation!=null&&(!Array.isArray(state.conversation)||state.conversation.length>MAX_CHAT_ROWS))return false;
   return true;
 }
-let guestRecovery=false,guestReadFailed=false,bootstrapGuestRaw=null,copyQuarantineBlocked=false;
+let guestRecovery=false,guestReadFailed=false,bootstrapGuestRaw=null,copyQuarantineBlocked=false,scopeEraseBlocked=false,erasePreparing=false,copyEraseEpoch=null,guestEraseEpoch=null;
+function readCopyEraseEpoch(scope){const raw=localStorage.getItem(scope+':erase:epoch');if(raw===null)return 0;const n=Number(raw);if(!Number.isSafeInteger(n)||n<1||String(n)!==raw)throw Error('Invalid erase epoch');return n;}
+function copyScopeLive(){try{return copyEraseEpoch!==null&&readCopyEraseEpoch(copyKey)===copyEraseEpoch&&localStorage.getItem(copyKey+':erase')===null&&localStorage.getItem(copyKey+':erase:abandon')===null;}catch{return false;}}
 try{
-  const raw=localStorage.getItem(key);bootstrapGuestRaw=raw;
+  copyEraseEpoch=readCopyEraseEpoch(key);guestEraseEpoch=copyEraseEpoch;
+  if(localStorage.getItem(key+':erase')!==null||localStorage.getItem(key+':erase:abandon')!==null){scopeEraseBlocked=true;guestRecovery=true;guestReadFailed=true;}
+  const raw=scopeEraseBlocked?null:localStorage.getItem(key);bootstrapGuestRaw=raw;
   if(raw!==null){
     guestRecovery=true;
     const saved=JSON.parse(raw);
@@ -628,6 +632,13 @@ bands.forEach((a,i)=>option(D('age'),i,a+' months'));catalog.forEach((a,i)=>opti
 catalog.forEach((trail)=>{const p=document.createElement('p');const b=document.createElement('strong');b.textContent=trail[0]+': ';p.append(b,trail.slice(1).map(x=>x.split(';')[0]).join(' · '));D('library').append(p);});
 function syncSend(){const empty=!D('note').value.trim();D('add-note').disabled=empty;D('add-note').setAttribute('aria-disabled',String(empty));}
 function render({persist=true}={}){
+  if(persist&&!scopeEraseBlocked&&!copyScopeLive()){
+    scopeEraseBlocked=true;resetCoachScope();D('game-area').inert=true;
+    D('cloud-status').textContent='Saved play changed in another tab or could not be checked. Reload before playing.';
+    if(copyKey===key){guestRecovery=true;guestReadFailed=true;}
+    if(typeof window!=='undefined')window.playCloudBlocked?.(copyKey);
+  }
+  if(scopeEraseBlocked&&!erasePreparing)s=fresh();
   const i=s.intake??{stage:'age',turns:[]},playing=i.stage==='play';
   const c=next(s),practice=practiceNext(s),trail=catalog[c.track??s.track],parts=s.override?[c.title,c.prompt,c.prompt]:trail[c.r+1].split(';');
   D('intake').hidden=playing;
@@ -695,7 +706,7 @@ function render({persist=true}={}){
   D('journal').replaceChildren();for(const a of s.history.slice(-10).reverse()){
     const li=document.createElement('li');li.textContent=catalog[a.track][0]+' · '+labels[a.result]+(a.note?' — '+a.note:'');D('journal').append(li);
   }
-  if(persist&&!copyQuarantineBlocked){
+  if(persist&&!copyQuarantineBlocked&&!scopeEraseBlocked){
     if(copyKey!==key||!guestRecovery){
       try{
         preserveActiveRecovery(copyKey);
@@ -704,6 +715,7 @@ function render({persist=true}={}){
         if(localStorage.getItem(copyKey)!==raw)throw new Error('local write unconfirmed');
       }catch{
         copyQuarantineBlocked=true;
+        if(typeof window!=='undefined')window.playCloudBlocked?.(copyKey);
         D('cloud-status').textContent='Original local copy kept. Backup is blocked until it can be preserved safely.';
         return;
       }
@@ -716,6 +728,7 @@ D('age').onchange=e=>{const b=Number(e.target.value),months=[8,11,15,21,27,33][b
 function exitChildMode(){document.body.classList.remove('child-mode');D('child-taps').hidden=true;D('child-story').hidden=true;D('child-story').textContent='';hideToast();}
 let resetArmed=false,resetArmTimer=null;
 D('reset').onclick=()=>{
+ if(scopeEraseBlocked||!copyScopeLive()){render();return;}
  const recovering=(copyKey===key&&guestRecovery)||copyQuarantineBlocked;
  const hasState=recovering||s.history.length||s.conversation?.length||(s.intake?.stage&&s.intake.stage!=='age');
  if(hasState&&!resetArmed){
@@ -734,7 +747,7 @@ D('reset').onclick=()=>{
    let safe=false;
    try{const p=JSON.parse(pendingRaw),copy=JSON.parse(p.payload);
     safe=Object.keys(p).length===2&&Number.isSafeInteger(p.base)&&p.base>=0&&typeof p.payload==='string'
-      &&validGuestCopy(copy)&&JSON.stringify(copy)===p.payload&&!inspectHistoricalCopy(copy).changed;
+      &&JSON.stringify({payload:p.payload,base:p.base})===pendingRaw&&validGuestCopy(copy)&&JSON.stringify(copy)===p.payload&&!inspectHistoricalCopy(copy).changed;
    }catch{}
    if(!safe&&!quarantineHistorical(copyKey,pendingRaw))throw new Error('recovery');
    if(localStorage.getItem(pendingKey)!==pendingRaw)throw new Error('recovery');
@@ -756,7 +769,10 @@ D('reset').onclick=()=>{
   }
   if(!recovering)clearResolvedRecovery(copyKey,original);
   if(typeof window!=='undefined')window.playCloudResolvedRecovery?.(copyKey);
- }catch{D('cloud-status').textContent='Original local copy kept. Reset is blocked until it can be preserved safely.';return;}
+ }catch{
+  if(typeof window!=='undefined')window.playCloudBlocked?.(copyKey);
+  D('cloud-status').textContent='Original local copy kept. Reset is blocked until it can be preserved safely.';return;
+ }
  consumeShareLink();resetCoachScope();exitChildMode();quotaRemaining=null;hideToast();D('quota-banner').hidden=true;
  if(copyKey===key){guestRecovery=false;guestReadFailed=false;}
  copyQuarantineBlocked=false;refreshGuestRecovery();
@@ -1240,6 +1256,7 @@ function showQuota(quota){if(!Number.isSafeInteger(quota?.remaining)||!Number.is
  D('note').disabled=false;syncSend();return true;}
 async function loadCapabilities(attempt=0){try{const r=await fetch('/api/capabilities',{headers:{'X-PlayAlong-Guest-Id':guestQuotaId()},signal:AbortSignal.timeout(3000)});const c=r.ok?await r.json():null;if(c?.service==='playalong-rust'){showQuota(c.quota);if((c.live_ai===true||c.live_ai_guest===true)&&!liveAi){liveAi=true;render({persist:false});}return true;}}catch{}if(attempt<1){await new Promise(resolve=>setTimeout(resolve,800));return loadCapabilities(attempt+1);}D('quota-status').hidden=true;D('quota-status').textContent='';return false;}
 function coachTurn(message,fallback,context=s,isOutcome=false,localOnly=false,advance=false,privateCategory=privateTurnCategory(message)){
+  if(scopeEraseBlocked||!copyScopeLive()){render();return;}
   if(privateCategory){
    persistConversation([...(s.conversation??[]),...privateRows(privateCategory,fallback,isOutcome?message:'')]);
    aiPending=coachQueue.length>0;render();void drainCoach();return;
@@ -1296,6 +1313,7 @@ async function drainCoach(){
   while(generation===scopeEpoch&&coachQueue.length){
    const job=coachQueue.shift();
    if(job.generation!==generation||!s.conversation?.includes(job.assistant))continue;
+   if(!copyScopeLive()){render();return;}
    try{
     const headers={'content-type':'application/json'};
     if(job.guest){headers['X-PlayAlong-Mode']='demo';headers['X-PlayAlong-Guest-Id']=guestQuotaId();}
@@ -1305,6 +1323,7 @@ async function drainCoach(){
      if(!token){failCoachJob(job,'not-sent');continue;}
      headers['X-PlayAlong-Firebase']=token;
     }
+    if(generation!==scopeEpoch||!copyScopeLive()||scopeEraseBlocked)return;
     if(!s.conversation?.includes(job.assistant))continue;
     const res=await fetch('/api/chat',{method:'POST',headers,
      body:JSON.stringify({turn_id:crypto.randomUUID(),message:job.message,age_months:job.age,track:job.track,rung:job.rung,interest:job.interest,note:job.note,history:job.history}),
@@ -1369,6 +1388,7 @@ rec.onend=()=>{listening=false;btn.setAttribute('aria-pressed','false');btn.text
 D('note').oninput=()=>{composerDraft=D('note').value.slice(0,240);syncSend();if(D('note').value.trim())D('composer-hint').textContent='You can type anything in your own words. Don’t include names or medical details.';};
 D('note-form').onsubmit=e=>{
  e.preventDefault();
+ if(scopeEraseBlocked||!copyScopeLive()){render();return;}
  const note=D('note').value.trim().slice(0,240);if(!note){D('composer-hint').textContent='Type a reply first — for example, what they just did.';D('note').focus();syncSend();return;}
  composerDraft='';
  const privateCategory=privateTurnCategory(note);
@@ -1466,7 +1486,7 @@ function applyShareLink(){
  try{
   const q=new URLSearchParams(typeof location!=='undefined'?location.search||'':'');
   // A pristine browser can join without losing a saved or recoverable round.
-  if(q.get('play')!=='1'||guestRecovery||(bootstrapGuestRaw!==null&&!untouchedIntake()))return false;
+  if(q.get('play')!=='1'||scopeEraseBlocked||guestRecovery||(bootstrapGuestRaw!==null&&!untouchedIntake()))return false;
   try{if(localStorage.getItem(key)!==bootstrapGuestRaw){
    guestRecovery=true;guestReadFailed=true;
    D('cloud-status').textContent='Progress changed in another tab. Reload to recover the saved round.';
@@ -1495,11 +1515,27 @@ const sharedRoundStarted=applyShareLink();
 render();
 if(sharedRoundStarted){try{if(localStorage.getItem(key)===JSON.stringify(s))consumeShareLink();}catch{}}
 if(typeof window!=='undefined')window.playTrails={
-  switchCopy(scopedKey,value,raw,blocked=false){resetCoachScope();copyKey=scopedKey||key;const restored=restoreHistoricalCopy(copyKey,value||fresh(),raw);s=restored.copy;copyQuarantineBlocked=blocked||restored.blocked;composerDraft=typeof s.draftNote==='string'?s.draftNote.slice(0,240):'';s={...s,draftNote:'',awaitingSetup:false,conversation:conversation(s)};D('note').value='';refreshGuestRecovery();render();return {changed:restored.changed,blocked:copyQuarantineBlocked};},
-  browserCopy(){if(guestRecovery)return null;try{const raw=localStorage.getItem(key),restored=restoreHistoricalCopy(key,JSON.parse(raw)||fresh(),raw);return restored.blocked?null:restored.copy;}catch{return fresh();}},
-  inspectHistoricalCopy,quarantineHistorical,clearResolvedRecovery,hasQuarantineBlocked:()=>copyQuarantineBlocked,
+  switchCopy(scopedKey,value,raw,blocked=false){resetCoachScope();scopeEraseBlocked=false;erasePreparing=false;copyKey=scopedKey||key;try{copyEraseEpoch=readCopyEraseEpoch(copyKey);}catch{copyEraseEpoch=null;}const restored=restoreHistoricalCopy(copyKey,value||fresh(),raw);s=restored.copy;copyQuarantineBlocked=blocked||restored.blocked;composerDraft=typeof s.draftNote==='string'?s.draftNote.slice(0,240):'';s={...s,draftNote:'',awaitingSetup:false,conversation:conversation(s)};D('note').value='';refreshGuestRecovery();render();return {changed:restored.changed,blocked:copyQuarantineBlocked};},
+  showEraseScope(scopedKey,blocked){resetCoachScope();exitChildMode();erasePreparing=false;copyKey=scopedKey||key;try{copyEraseEpoch=readCopyEraseEpoch(copyKey);}catch{copyEraseEpoch=null;}scopeEraseBlocked=blocked;copyQuarantineBlocked=blocked;s=fresh();composerDraft='';D('note').value='';if(copyKey===key){guestEraseEpoch=copyEraseEpoch;guestRecovery=blocked;guestReadFailed=blocked;}refreshGuestRecovery();render({persist:false});},
+  pauseEraseScope(scopedKey,paused){if(copyKey!==(scopedKey||key))return;resetCoachScope();scopeEraseBlocked=paused;erasePreparing=paused;if(!paused)render({persist:false});},
+  refreshEraseScope(){if(!scopeEraseBlocked&&!copyScopeLive())render();},
+  browserCopy(){
+    try{
+      const e=readCopyEraseEpoch(key);
+      if(localStorage.getItem(key+':erase')!==null||localStorage.getItem(key+':erase:abandon')!==null){guestRecovery=true;return null;}
+      if(e!==guestEraseEpoch){guestEraseEpoch=e;guestRecovery=false;guestReadFailed=false;}
+      if(guestRecovery)return null;
+      const raw=localStorage.getItem(key);
+      if(raw===null)return fresh();
+      const copy=JSON.parse(raw);
+      if(!validGuestCopy(copy)){guestRecovery=true;return null;}
+      const restored=restoreHistoricalCopy(key,copy,raw);return restored.blocked?null:restored.copy;
+    }catch{guestRecovery=true;guestReadFailed=true;return null;}
+  },
+  inspectHistoricalCopy,quarantineHistorical,clearResolvedRecovery,hasQuarantineBlocked:()=>copyQuarantineBlocked||scopeEraseBlocked,
   hasGuestRecovery:()=>guestRecovery,showToast,hideToast,
   hasGuestReadFailure:()=>guestReadFailed,
+  copyScopeLive,
   validGuestCopy,
   localKey:key,
   preserveActiveRecovery(scopedKey){preserveActiveRecovery(scopedKey);},

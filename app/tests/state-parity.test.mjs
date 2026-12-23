@@ -1,5 +1,7 @@
 import test from 'node:test'; import assert from 'node:assert';
 import { loadGuestId, validGuestId, loadSession, saveSession, sanitizeSession, boundConversation, enterChildMode, childTap, exitChildMode, sessionProgress, createResilientStore, hydrateNativeSession, saveNativeConversation, parseShareLink, sharePlayLink, shareMessage, shareBaseUrl, LIVE_BASE_URL, resetAll, resetTap, thinkingLabel, CONVERSATION_KEY, GUEST_KEY, SESSION_KEY, DEFAULT_SESSION } from '../src/state.ts';
+import * as stateModule from '../src/state.ts';
+const NATIVE_RESET_KEY=stateModule.NATIVE_RESET_KEY??'playalong:native-reset:v1';
 import { updateSession } from '../src/transport.ts';
 import { createAssistantChatModel } from '../src/assistantAdapter.ts';
 const mem=()=>{const m=new Map();return{getItem:k=>m.get(k)??null,setItem:(k,v)=>m.set(k,v),removeItem:k=>m.delete(k)}};
@@ -297,4 +299,63 @@ test('first-launch missing or invalid restored age is unknown and asks without a
   assert.equal(legacy.ageKnown,undefined,'valid legacy encoding is retained');
   assert.equal(sanitizeSession({ageMonths:30,ageKnown:true}).ageKnown,true);
   assert.equal(sharePlayLink(DEFAULT_SESSION,'https://example.test/'),'https://example.test/');
+});
+
+test('native reset drains older writes and waits for both durable removals before changing its cache',async()=>{
+ const disk=nativeDisk(),writes=[],late=deferred(),arrived=deferred(),removeGate=deferred(),removeReached=deferred();
+ const backend={
+  async getItem(k){return disk.get(k)??null;},
+  async setItem(k,v){writes.push([k,v]);if(k===SESSION_KEY){arrived.resolve();await late.promise;}disk.set(k,v);},
+  async removeItem(k){writes.push([k,null]);if(k===CONVERSATION_KEY){removeReached.resolve();await removeGate.promise;}disk.delete(k);}
+ };
+ const store=createResilientStore(backend),copy=await hydrateNativeSession(store,()=>assert.fail('must retain guest'));
+ assert.equal(copy.guestId,nativeGuest);
+ saveSession(store,{...nativeSession,interest:'new ordinary interest'});
+ await arrived.promise;
+ let finished=false;
+ const reset=(typeof store.resetProgress==='function'?store.resetProgress():Promise.resolve((resetAll(store),true))).then(ok=>{finished=true;return ok;});
+ assert.equal(disk.has(NATIVE_RESET_KEY),false,'intent waits for older writes');
+ store.setItem(CONVERSATION_KEY,'late capture must not write');
+ late.resolve();await removeReached.promise;
+ assert.equal(finished,false,'reset must wait for older write and durable removals');
+ assert.equal(store.getItem(CONVERSATION_KEY),JSON.stringify([...ordinaryRows,...privateRows]),'cache remains until durable ack');
+ assert.equal(disk.get(NATIVE_RESET_KEY),JSON.stringify({guestId:nativeGuest}));
+ removeGate.resolve();assert.equal(await reset,true);
+ assert.equal(store.getItem(SESSION_KEY),null);assert.equal(store.getItem(CONVERSATION_KEY),null);
+ assert.equal(disk.has(SESSION_KEY),false);assert.equal(disk.has(CONVERSATION_KEY),false);
+ assert.equal(disk.has(NATIVE_RESET_KEY),false);assert.equal(disk.get(GUEST_KEY),nativeGuest);
+ assert.equal(writes.some(([k,v])=>k===CONVERSATION_KEY&&v!==null),false);
+});
+test('native partial reset failure keeps its runtime cache, and a restart completes the exact acknowledged guest intent',async()=>{
+ const disk=nativeDisk(),writes=[];let fail=true;
+ const backend={async getItem(k){return disk.get(k)??null;},async setItem(k,v){writes.push([k,v]);disk.set(k,v);},
+  async removeItem(k){if(k===CONVERSATION_KEY&&fail)throw Error('simulated denial');writes.push([k,null]);disk.delete(k);}};
+ const store=createResilientStore(backend);
+ await hydrateNativeSession(store,()=>assert.fail('must retain guest'));
+ const oldSession=store.getItem(SESSION_KEY),oldRows=store.getItem(CONVERSATION_KEY);
+ assert.equal(await store.resetProgress(),false);
+ assert.equal(store.getItem(SESSION_KEY),oldSession);assert.equal(store.getItem(CONVERSATION_KEY),oldRows);
+ assert.equal(disk.has(SESSION_KEY),false);assert.equal(disk.get(CONVERSATION_KEY),oldRows);
+ assert.equal(disk.get(NATIVE_RESET_KEY),JSON.stringify({guestId:nativeGuest}));
+ const before=writes.length;saveNativeConversation(store,ordinaryRows,[]);assert.equal(writes.length,before,'failed reset blocks capture');
+ const restarted=createResilientStore(backend);
+ assert.equal(await hydrateNativeSession(restarted,()=>assert.fail('must retain guest')),null,'incomplete reset cannot mount');
+ fail=false;
+ const copy=await hydrateNativeSession(restarted,()=>assert.fail('must retain guest'));
+ assert.deepEqual(copy.session,DEFAULT_SESSION);assert.deepEqual(copy.conversation,[]);
+ assert.equal(copy.guestId,nativeGuest);assert.equal(disk.has(NATIVE_RESET_KEY),false);
+});
+test('native reset marker must bind exact current guest and be acknowledged before any deletion',async()=>{
+ for(const marker of ['bad marker',JSON.stringify({guestId:'expo-other-guest-123456'})]){
+  const disk=nativeDisk();disk.set(NATIVE_RESET_KEY,marker);
+  const attempts=[];
+  const backend={async getItem(k){return disk.get(k)??null;},async setItem(){attempts.push('set');},async removeItem(){attempts.push('remove');}};
+  const store=createResilientStore(backend);
+  assert.equal(await hydrateNativeSession(store,()=>assert.fail('must retain guest')),null);
+  assert.equal(disk.get(NATIVE_RESET_KEY),marker);assert.equal(disk.get(GUEST_KEY),nativeGuest);assert.deepEqual(attempts,[]);
+ }
+ const disk=nativeDisk();
+ const attempts=[];const backend={async getItem(k){return disk.get(k)??null;},async setItem(){/* acknowledgement without write */},async removeItem(){attempts.push('remove');}};
+ const store=createResilientStore(backend);await hydrateNativeSession(store,()=>assert.fail('must retain guest'));
+ const before=[...disk];assert.equal(await store.resetProgress(),false);assert.deepEqual([...disk],before);assert.deepEqual(attempts,[]);
 });

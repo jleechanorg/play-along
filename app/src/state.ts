@@ -57,6 +57,8 @@ export function saveSession(store: KV, s: Session): void {
 }
 export function clearSession(store: KV): void { try { store.removeItem(SESSION_KEY); } catch { /* noop */ } }
 export const CONVERSATION_KEY = 'playalong:conversation:v1';
+export const NATIVE_RESET_KEY = 'playalong:native-reset:v1';
+const resetMarker = (guestId: string) => JSON.stringify({ guestId });
 // Start over (dist two-tap reset parity): clears age/interest/session and
 // the saved conversation, but keeps the guest id — resetting play must not
 // reset the per-guest live-reply quota identity.
@@ -156,18 +158,50 @@ export interface AsyncKV {
 export interface ResilientStore extends KV {
   hydrate(keys?: string[]): Promise<'backend' | 'memory'>;
   ensureGuest(makeId: () => string): Promise<string | null>;
+  resetProgress(): Promise<boolean>;
   readonly kind: () => 'backend' | 'memory';
 }
 export function createResilientStore(backend: AsyncKV | null): ResilientStore {
   const cache = new Map<string, string>();
   // Never write to an unread durable store. Memory-only callers can still
   // use the cache, but the native app does not mount until bootstrap succeeds.
-  let degraded = true;
-  const fire = (p: Promise<unknown>) => { p.catch(() => { degraded = true; }); };
+  let degraded = true, hydrated = false, resetting = false, resetIncomplete = false;
+  const pendingWrites = new Set<Promise<void>>();
+  const fire = (p: Promise<unknown>) => {
+    const receipt = p.then(() => {}, () => { degraded = true; });
+    pendingWrites.add(receipt);void receipt.then(() => pendingWrites.delete(receipt));
+  };
+  async function resetProgress(): Promise<boolean> {
+    const guestId = cache.get(GUEST_KEY);
+    if (!backend || !hydrated || resetting || !validGuestId(guestId)) return false;
+    const intent = resetMarker(guestId);
+    resetting = true;resetIncomplete = true;
+    try {
+      await Promise.all(pendingWrites);
+      const marker = await backend.getItem(NATIVE_RESET_KEY);
+      if (await backend.getItem(GUEST_KEY) !== guestId || (marker !== null && marker !== intent)) return false;
+      // Persist the explicit reset intent before clearing either progress key.
+      // A restart can safely complete a partially acknowledged reset, never
+      // publish a mixed old/new snapshot or recreate the guest identity.
+      if (marker === null) await backend.setItem(NATIVE_RESET_KEY, intent);
+      if (await backend.getItem(NATIVE_RESET_KEY) !== intent || await backend.getItem(GUEST_KEY) !== guestId) return false;
+      await backend.removeItem(SESSION_KEY);
+      await backend.removeItem(CONVERSATION_KEY);
+      if (await backend.getItem(SESSION_KEY) !== null || await backend.getItem(CONVERSATION_KEY) !== null
+          || await backend.getItem(GUEST_KEY) !== guestId) return false;
+      await backend.removeItem(NATIVE_RESET_KEY);
+      if (await backend.getItem(NATIVE_RESET_KEY) !== null) return false;
+      cache.delete(SESSION_KEY);cache.delete(CONVERSATION_KEY);cache.delete(NATIVE_RESET_KEY);
+      resetIncomplete = false;degraded = false;
+      return true;
+    } catch { return false; }
+    finally { resetting = false; }
+  }
   return {
-    kind: () => degraded ? 'memory' : 'backend',
-    async hydrate(keys = [GUEST_KEY, SESSION_KEY, CONVERSATION_KEY]) {
-      degraded = true;
+    kind: () => degraded || resetIncomplete || resetting ? 'memory' : 'backend',
+    async hydrate(keys = [GUEST_KEY, SESSION_KEY, CONVERSATION_KEY, NATIVE_RESET_KEY]) {
+      if (resetting) return 'memory';
+      degraded = true;hydrated = false;
       if (!backend) return 'memory';
       try {
         // Commit the whole snapshot only after all reads succeed. Null is
@@ -181,12 +215,14 @@ export function createResilientStore(backend: AsyncKV | null): ResilientStore {
         for (const [k, v] of snapshot) {
           if (v === null) cache.delete(k); else cache.set(k, v);
         }
-        degraded = false;
+        hydrated = true;degraded = false;
+        resetIncomplete = cache.has(NATIVE_RESET_KEY);
         return 'backend';
       } catch { return 'memory'; }
     },
+    resetProgress,
     async ensureGuest(makeId) {
-      if (!backend || degraded) return null;
+      if (!backend || degraded || resetting || resetIncomplete) return null;
       const existing = cache.get(GUEST_KEY);
       if (validGuestId(existing)) return existing;
       if (existing !== undefined) return null; // do not replace an unreadable identity
@@ -199,8 +235,8 @@ export function createResilientStore(backend: AsyncKV | null): ResilientStore {
       } catch { degraded = true; return null; }
     },
     getItem: k => cache.get(k) ?? null,
-    setItem: (k, v) => { cache.set(k, v); if (backend && !degraded) fire(backend.setItem(k, v)); },
-    removeItem: k => { cache.delete(k); if (backend && !degraded) fire(backend.removeItem(k)); },
+    setItem: (k, v) => { if (resetting || resetIncomplete) return;cache.set(k, v); if (backend && !degraded) fire(backend.setItem(k, v)); },
+    removeItem: k => { if (resetting || resetIncomplete) return;cache.delete(k); if (backend && !degraded) fire(backend.removeItem(k)); },
   };
 }
 
@@ -209,6 +245,12 @@ export function createResilientStore(backend: AsyncKV | null): ResilientStore {
 export interface NativeBootstrap { guestId: string; session: Session; conversation: Row[] }
 export async function hydrateNativeSession(store: ResilientStore, makeId: () => string): Promise<NativeBootstrap | null> {
   if (await store.hydrate() !== 'backend') return null;
+  // A previously confirmed reset must finish before any playable restore.
+  const reset = store.getItem(NATIVE_RESET_KEY);
+  if (reset !== null) {
+    const guest = store.getItem(GUEST_KEY);
+    if (!validGuestId(guest) || reset !== resetMarker(guest) || !await store.resetProgress()) return null;
+  }
   let rows: Row[];
   let session: Session;
   try {

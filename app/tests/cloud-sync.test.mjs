@@ -910,3 +910,263 @@ test('resetRecovery cannot erase unknown/private original or a changed quarantin
  h.sync.resetRecovery(h.generation());
  assert.equal(read(key),after,'changed snapshot cannot be cleared');
 });
+
+const erasureKey=uid=>'playalong:cloud-erase:'+uid;
+const quarantineKey=uid=>'playalong:cloud-quarantine:'+uid;
+const seedErase=(store)=>{
+ store.setItem(pendingKey('B'),'malformed pending');
+ store.setItem(quarantineKey('B'),'malformed recovery');
+ store.setItem(pendingKey('A'),'foreign original');
+ store.setItem(quarantineKey('A'),'foreign recovery');
+ store.setItem(guestKey,JSON.stringify({provenance:'guest',payload:encodePayload(accountB.session,accountB.conversation)}));
+};
+const waitUntil=async(predicate,label)=>{
+ for(let i=0;i<1000;i++){if(predicate())return;await new Promise(r=>setTimeout(r,1));}
+ assert.fail('Timed out: '+label);
+};
+test('explicit scoped account erase removes malformed pending and recovery only after confirmed tombstone',async()=>{
+ const store=memStore(),cloud=record(accountB,3),b=multiBackend({B:cloud},'B'),h=harness(b,store);
+ h.sync.start();await settle();seedErase(store);
+ const guest=store.getItem(guestKey),oldToken=h.generation();
+ await (typeof h.sync.eraseProgress==='function'?h.sync.eraseProgress(h.generation()):h.sync.deleteProgress());
+ assert.equal(b.docs.get('B').deleted,true,'explicit erase must establish tombstone despite malformed recovery');assert.deepEqual(b.attempts,['B']);
+ assert.equal(store.getItem(pendingKey('B')),null);assert.equal(store.getItem(quarantineKey('B')),null);
+ assert.equal(store.getItem(erasureKey('B')),null);assert.equal(store.getItem(guestKey),guest);
+ assert.equal(store.getItem(pendingKey('A')),'foreign original');assert.equal(store.getItem(quarantineKey('A')),'foreign recovery');
+ assert.equal(h.sync.status(),'deleted');assert.equal(h.visible(),null);
+ h.sync.capture(accountB,oldToken);await h.sync.flush();assert.deepEqual(b.attempts,['B'],'old view cannot recreate erased account');
+});
+test('explicit erase lost acknowledgement keeps scoped marker and reload completes only exact tombstone',async()=>{
+ const store=memStore(),cloud=record(accountB,3),b=multiBackend({B:cloud},'B'),h=harness(b,store);
+ const stop=h.sync.start();await settle();seedErase(store);
+ const gate=Promise.withResolvers(),transact=b.transact;
+ b.transact=async(...args)=>{const out=await transact(...args);await gate.promise;return out;};
+ const erase=h.sync.eraseProgress(h.generation());
+ await waitUntil(()=>b.docs.get('B').deleted===true,'tombstone commit');
+ gate.reject(Error('lost acknowledgement'));await erase;
+ assert.equal(h.sync.status(),'erase-pending');assert.ok(store.getItem(erasureKey('B')));
+ assert.equal(store.getItem(pendingKey('B')),'malformed pending');
+ stop();const restarted=harness(b,store);restarted.sync.start();
+ await waitUntil(()=>restarted.sync.status()==='deleted','reload confirmed local erase');
+ assert.equal(store.getItem(erasureKey('B')),null);assert.equal(store.getItem(pendingKey('B')),null);
+ assert.equal(store.getItem(quarantineKey('B')),null);assert.deepEqual(b.attempts,['B']);
+});
+test('explicit erase partial cleanup failure is distinct and retries the same acknowledged revision',async()=>{
+ const store=memStore(),cloud=record(accountB,3),b=multiBackend({B:cloud},'B'),h=harness(b,store);
+ h.sync.start();await settle();seedErase(store);
+ const remove=store.removeItem;store.removeItem=k=>{if(k!==quarantineKey('B'))remove(k);};
+ await h.sync.eraseProgress(h.generation());
+ assert.equal(b.docs.get('B').deleted,true);assert.equal(h.sync.status(),'erase-local-pending');
+ assert.equal(store.getItem(quarantineKey('B')),'malformed recovery');
+ assert.ok(store.getItem(erasureKey('B')));assert.equal(h.sync.ready(h.generation()),false);
+ store.removeItem=remove;await h.sync.retry();
+ assert.equal(h.sync.status(),'deleted');assert.deepEqual(b.attempts,['B']);
+ assert.equal(store.getItem(quarantineKey('B')),null);assert.equal(store.getItem(erasureKey('B')),null);
+});
+test('explicit erase refuses changed local bytes after cloud acknowledgement',async()=>{
+ const store=memStore(),cloud=record(accountB,3),b=multiBackend({B:cloud},'B'),h=harness(b,store);
+ h.sync.start();await settle();seedErase(store);
+ const gate=Promise.withResolvers(),transact=b.transact;
+ b.transact=async(...args)=>{const out=await transact(...args);await gate.promise;return out;};
+ const erase=h.sync.eraseProgress(h.generation());await waitUntil(()=>b.docs.get('B').deleted===true,'tombstone commit');
+ store.setItem(pendingKey('B'),'new unreviewed local original');gate.resolve();await erase;
+ assert.equal(store.getItem(pendingKey('B')),'new unreviewed local original');
+ assert.equal(store.getItem(quarantineKey('B')),'malformed recovery');
+ assert.equal(h.sync.status(),'erase-local-pending');assert.ok(store.getItem(erasureKey('B')));
+});
+test('explicit erase refuses changed cloud revision and a new account scope',async()=>{
+ const store=memStore(),cloud=record(accountB,3),b=multiBackend({B:cloud,A:record(accountA,4)},'B'),h=harness(b,store);
+ h.sync.start();await settle();seedErase(store);
+ b.docs.set('B',record(accountB,5));await h.sync.eraseProgress(h.generation());
+ assert.deepEqual(b.attempts,[]);assert.equal(store.getItem(pendingKey('B')),'malformed pending');
+ assert.equal(h.sync.status(),'erase-pending');
+ const mark=store.getItem(erasureKey('B'));b.emit('A');await settle();
+ h.sync.capture(accountA);await h.sync.flush();await settle();
+ assert.equal(store.getItem(erasureKey('B')),mark);assert.equal(store.getItem(pendingKey('B')),'malformed pending');
+ assert.equal(b.docs.get('B').deleted,false);
+});
+test('explicit guest erase clears only dedicated guest play and keeps unrelated legacy and account data',async()=>{
+ const store=memStore(),b=multiBackend({},null),h=harness(b,store);h.sync.start();await settle();
+ h.capture(local());store.setItem(SESSION_KEY,'unknown legacy bytes');store.setItem(CONVERSATION_KEY,'unknown history');store.setItem(quarantineKey('A'),'other original');
+ const before=h.generation();
+ assert.equal(await h.sync.eraseGuestProgress(before),true);assert.equal(store.getItem(guestKey),null);
+ assert.equal(store.getItem(SESSION_KEY),'unknown legacy bytes');assert.equal(store.getItem(CONVERSATION_KEY),'unknown history');
+ assert.equal(store.getItem(quarantineKey('A')),'other original');assert.deepEqual(b.attempts,[]);
+ h.sync.capture(local(),before);assert.equal(store.getItem(guestKey),null,'stale guest runtime cannot recreate erased progress');
+});
+
+test('scope switch during explicit erase before transaction applies cannot delete either account',async()=>{
+ const store=memStore(),cloud=record(accountB,3),b=multiBackend({B:cloud,A:record(accountA,4)},'B'),h=harness(b,store);
+ h.sync.start();await settle();seedErase(store);
+ const gate=deferred();b.transactionHook=()=>gate.promise;
+ const erase=h.sync.eraseProgress(h.generation());await waitUntil(()=>b.attempts.length===1,'erase transaction begins');
+ b.emit('A');await settle();gate.resolve();await erase;
+ assert.deepEqual(b.docs.get('B'),cloud);assert.equal(b.docs.get('A').deleted,false);
+ assert.equal(store.getItem(pendingKey('B')),'malformed pending');
+ assert.equal(store.getItem(quarantineKey('B')),'malformed recovery');assert.ok(store.getItem(erasureKey('B')));
+});
+
+test('completed account erase epoch fences an idle same-storage controller after marker removal',async()=>{
+ const store=memStore(),b=multiBackend({B:record(accountB,3)},'B'),old=harness(b,store);
+ old.sync.start();await settle();const stale=old.generation();
+ const fresh=harness(b,store);fresh.sync.start();await settle();await fresh.sync.eraseProgress(fresh.generation());
+ assert.equal(store.getItem(erasureKey('B')),null);assert.equal(store.getItem(erasureKey('B')+':epoch'),'1');
+ old.sync.capture(copyWith('Stale controller edit'),stale);await old.sync.flush();
+ assert.equal(store.getItem(pendingKey('B')),null);assert.deepEqual(b.attempts,['B']);
+ assert.equal(old.sync.ready(stale),false);assert.equal(b.docs.get('B').deleted,true);
+});
+test('completed guest erase epoch fences an old signed-out controller and stale guest import',async()=>{
+ const store=memStore(),b=multiBackend({},null),old=harness(b,store),fresh=harness(b,store);
+ old.sync.start();old.capture(actualGuest);const stale=old.generation();
+ fresh.sync.start();assert.equal(await fresh.sync.eraseGuestProgress(fresh.generation()),true);
+ assert.equal(store.getItem(guestKey+':erase:epoch'),'1');
+ old.sync.capture(actualGuest,stale);assert.equal(store.getItem(guestKey),null);
+ assert.equal(old.sync.ready(stale),false);
+ // The current controller sees no erased guest to import.
+ await fresh.sync.signIn();await settle();assert.deepEqual(b.attempts,[]);
+});
+test('abandon changed local erase preserves all exact originals, then explicit reconfirm can finish',async()=>{
+ const store=memStore(),cloud=record(accountB,3),b=multiBackend({B:cloud},'B'),h=harness(b,store);
+ h.sync.start();await settle();seedErase(store);
+ const gate=Promise.withResolvers(),transact=b.transact;
+ b.transact=async(...args)=>{const out=await transact(...args);await gate.promise;return out;};
+ const erase=h.sync.eraseProgress(h.generation());await waitUntil(()=>b.docs.get('B').deleted===true,'tombstone commit');
+ store.setItem(pendingKey('B'),'new exact original');gate.resolve();await erase;
+ assert.equal(h.sync.status(),'erase-local-pending');assert.ok(store.getItem(erasureKey('B')));
+ await h.sync.abandonEraseIntent(h.generation());
+ assert.equal(store.getItem(erasureKey('B')),null);
+ assert.deepEqual(JSON.parse(store.getItem(quarantineKey('B'))),['malformed recovery','new exact original']);
+ assert.equal(store.getItem(pendingKey('B')),null);assert.deepEqual(b.attempts,['B']);
+ assert.equal(h.sync.canEraseProgress(),true);await h.sync.eraseProgress(h.generation());
+ assert.equal(store.getItem(quarantineKey('B')),null);assert.equal(h.sync.status(),'deleted');
+});
+test('abandon cloud revision conflict does not erase newer data; a new explicit confirmation can',async()=>{
+ const store=memStore(),b=multiBackend({B:record(accountB,3)},'B'),h=harness(b,store);
+ h.sync.start();await settle();seedErase(store);b.docs.set('B',record(copyWith('New cloud play'),4));
+ await h.sync.eraseProgress(h.generation());assert.equal(h.sync.status(),'erase-pending');assert.deepEqual(b.attempts,[]);
+ await h.sync.abandonEraseIntent(h.generation());
+ assert.equal(b.docs.get('B').revision,4);assert.equal(b.docs.get('B').deleted,false);
+ assert.ok(JSON.parse(store.getItem(quarantineKey('B'))).includes('malformed pending'));
+ assert.equal(h.sync.canEraseProgress(),true);await h.sync.eraseProgress(h.generation());
+ assert.equal(b.docs.get('B').revision,5);assert.equal(b.docs.get('B').deleted,true);
+});
+test('account erase confirmation is ineligible while a save is running',async()=>{
+ const b=multiBackend({B:record(accountB,3)},'B'),h=harness(b);h.sync.start();await settle();
+ const gate=deferred();b.transactionHook=()=>gate.promise;
+ h.capture(copyWith('Saving now'));await settle();
+ assert.equal(h.sync.canEraseProgress(),false);gate.resolve();await settle();
+ assert.equal(h.sync.canEraseProgress(),true);
+});
+
+test('corrupt completed erase epoch fails closed without replay or scoped erase',async()=>{
+ const store=memStore(),b=multiBackend({B:record(accountB,3)},'B'),h=harness(b,store);
+ store.setItem(erasureKey('B')+':epoch','unknown');store.setItem(pendingKey('B'),JSON.stringify({payload:record(accountB).payload,base:3}));
+ h.sync.start();await settle();assert.equal(h.sync.ready(h.generation()),false);assert.equal(h.sync.canEraseProgress(),false);
+ await h.sync.eraseProgress(h.generation());await h.sync.flush();assert.deepEqual(b.attempts,[]);assert.ok(store.getItem(pendingKey('B')));
+});
+
+for(const changed of ['marker','epoch'])test('erase refuses '+changed+' changed during transaction read before tombstone',async()=>{
+ const store=memStore(),cloud=record(accountB,3),b=multiBackend({B:cloud},'B'),h=harness(b,store);
+ h.sync.start();await settle();seedErase(store);const gate=deferred();b.transactionHook=()=>gate.promise;
+ const erase=h.sync.eraseProgress(h.generation());await waitUntil(()=>b.attempts.length===1,'erase awaits read');
+ store.setItem(erasureKey('B')+(changed==='epoch'?':epoch':''),changed==='epoch'?'1':'changed marker');
+ gate.resolve();await erase;
+ assert.deepEqual(b.docs.get('B'),cloud);assert.equal(store.getItem(pendingKey('B')),'malformed pending');
+ assert.equal(store.getItem(quarantineKey('B')),'malformed recovery');
+});
+test('partially failed abandonment advances epoch but retry cannot authorize uncommitted cloud deletion',async()=>{
+ const store=memStore(),cloud=record(accountB,3),b=multiBackend({B:cloud},'B'),h=harness(b,store);
+ h.sync.start();await settle();seedErase(store);
+ const transact=b.transact;b.transact=async()=>{b.attempts.push('B');throw Error('not committed');};
+ await h.sync.eraseProgress(h.generation());assert.equal(h.sync.status(),'erase-pending');
+ b.transact=transact;const remove=store.removeItem;store.removeItem=k=>{if(k!==pendingKey('B'))remove(k);};
+ await h.sync.abandonEraseIntent(h.generation());
+ assert.equal(store.getItem(erasureKey('B')+':epoch'),'1');
+ assert.ok(store.getItem(erasureKey('B')));assert.equal(store.getItem(pendingKey('B')),'malformed pending');
+ await h.sync.retry();assert.deepEqual(b.docs.get('B'),cloud);assert.deepEqual(b.attempts,['B']);
+ store.removeItem=remove;await h.sync.abandonEraseIntent(h.generation());
+ assert.equal(store.getItem(erasureKey('B')),null);assert.equal(store.getItem(pendingKey('B')),null);
+ assert.ok(JSON.parse(store.getItem(quarantineKey('B'))).includes('malformed pending'));
+});
+
+test('guest recovery erasure failure is local-only and explicit retry uses the same marker',async()=>{
+ const store=memStore(),b=multiBackend({},null),h=harness(b,store);h.sync.start();h.capture(actualGuest);
+ const recovery=guestKey+':recovery';store.setItem(recovery,'malformed guest recovery');const remove=store.removeItem;
+ store.removeItem=k=>{if(k!==recovery)remove(k);};
+ assert.equal(await h.sync.eraseGuestProgress(h.generation()),false);
+ assert.equal(h.sync.status(),'guest-erase-pending');assert.ok(store.getItem(guestKey+':erase'));
+ assert.equal(store.getItem(recovery),'malformed guest recovery');assert.deepEqual(b.attempts,[]);
+ store.removeItem=remove;await h.sync.retry();
+ assert.equal(store.getItem(recovery),null);assert.equal(store.getItem(guestKey+':erase'),null);
+ assert.equal(h.sync.status(),'signed-out');assert.deepEqual(b.attempts,[]);
+});
+
+test('lost erase ACK then failed keep-marker removal cannot erase canonical quarantine on restart',async()=>{
+ const store=memStore(),cloud=record(accountB,3),b=multiBackend({B:cloud},'B'),h=harness(b,store);
+ const stop=h.sync.start();await settle();
+ const original=JSON.stringify(['exact canonical recovery']);store.setItem(quarantineKey('B'),original);
+ const gate=Promise.withResolvers(),transact=b.transact;
+ b.transact=async(...args)=>{const out=await transact(...args);await gate.promise;return out;};
+ const erasing=h.sync.eraseProgress(h.generation());await waitUntil(()=>b.docs.get('B').deleted===true,'erase committed');
+ gate.reject(Error('lost ACK'));await erasing;
+ const remove=store.removeItem;store.removeItem=k=>{if(k!==erasureKey('B'))remove(k);};
+ await h.sync.abandonEraseIntent(h.generation(),h.sync.eraseIntentToken());
+ assert.equal(store.getItem(quarantineKey('B')),original);
+ assert.ok(store.getItem(erasureKey('B')+':abandon'));assert.equal(h.sync.status(),'erase-keep-pending');
+ stop();const restarted=harness(b,store);restarted.sync.start();await settle();
+ assert.equal(restarted.sync.status(),'erase-keep-pending');assert.equal(store.getItem(quarantineKey('B')),original);
+ assert.deepEqual(b.attempts,['B']);
+ store.removeItem=remove;await restarted.sync.abandonEraseIntent(restarted.generation(),restarted.sync.eraseIntentToken());
+ assert.equal(store.getItem(erasureKey('B')),null);assert.equal(store.getItem(erasureKey('B')+':abandon'),null);
+ assert.equal(store.getItem(quarantineKey('B')),original);assert.deepEqual(b.attempts,['B']);
+});
+test('ordinary delete delayed ACK cannot clear a new epoch pending copy after explicit erase',async()=>{
+ const store=memStore(),b=multiBackend({B:record(accountB,3)},'B'),old=harness(b,store);
+ old.sync.start();await settle();const gate=Promise.withResolvers(),transact=b.transact;
+ let first=true;b.transact=async(...args)=>{const out=await transact(...args);if(first){first=false;await gate.promise;}return out;};
+ const deleting=old.sync.deleteProgress();await waitUntil(()=>b.docs.get('B').deleted===true,'ordinary tombstone committed');
+ const timers=manualTimers(),fresh=harness(b,store,accountB,timers);fresh.sync.start();await settle();
+ await fresh.sync.eraseProgress(fresh.generation());fresh.capture(copyWith('New play after explicit erase'));
+ const raw=store.getItem(pendingKey('B'));assert.ok(raw);
+ gate.resolve();await deleting;await settle();
+ assert.equal(store.getItem(pendingKey('B')),raw,'stale ACK cannot clear newer pending');
+ assert.deepEqual(b.attempts,['B']);
+ timers.fire();await fresh.sync.flush();await settle();assert.match(b.docs.get('B').payload,/New play after explicit erase/);
+});
+test('Keep mine delayed load cannot rebase or erase newer epoch local intent',async()=>{
+ const store=memStore(),b=multiBackend({B:record(accountB,3)},'B'),old=harness(b,store);
+ store.setItem(pendingKey('B'),JSON.stringify({payload:record(copyWith('Old conflict')).payload,base:2}));
+ old.sync.start();await settle();assert.equal(old.sync.status(),'conflict');
+ const gate=deferred();let first=true;b.loadHook=()=>{if(first){first=false;return gate.promise;}};
+ const keeping=old.sync.keepMine();await settle();
+ const timers=manualTimers(),fresh=harness(b,store,accountB,timers);fresh.sync.start();await settle();
+ await fresh.sync.eraseProgress(fresh.generation());fresh.capture(copyWith('New epoch play'));const raw=store.getItem(pendingKey('B'));assert.ok(raw);
+ gate.resolve();await keeping;await settle();
+ assert.equal(store.getItem(pendingKey('B')),raw);assert.deepEqual(b.attempts,['B']);
+});
+test('interrupted Expo pending transition never auto-replays older valid pending on reload',async()=>{
+ const store=memStore(),b=multiBackend({B:record(accountB,3)},'B'),timers=manualTimers(),h=harness(b,store,accountB,timers);
+ const stop=h.sync.start();await settle();h.capture(copyWith('Older queued play'));
+ const pending=pendingKey('B'),older=store.getItem(pending),fence='playalong:cloud-pending-transition:B',set=store.setItem;
+ store.setItem=(k,v)=>{if(k===pending)throw Error('quota');set(k,v);};
+ h.capture(copyWith('Newer edit that cannot be stored'));
+ assert.equal(store.getItem(pending),older);assert.ok(store.getItem(fence));assert.deepEqual(b.attempts,[]);
+ store.setItem=set;stop();const restarted=harness(b,store);restarted.sync.start();await settle();
+ assert.equal(restarted.sync.status(),'pending-review');assert.deepEqual(b.attempts,[]);
+ const generation=restarted.generation();assert.equal(restarted.sync.viewReady(generation),true);assert.equal(restarted.sync.ready(generation),false);
+ const sessionCalls=[],fetchCalls=[];
+ const adapter=createAssistantChatModel({apiBase:'',guestId:'expo-fictional-1234567890',getSession:()=>restarted.visible().session,
+   canRun:()=>restarted.sync.ready(generation),onSession:v=>sessionCalls.push(v),sleepFn:async()=>{},fetchFn:async(...args)=>{fetchCalls.push(args);throw Error('must not dispatch');}});
+ for await(const _ of adapter.run({messages:[{id:'blocked',role:'user',content:'Another game please'}],abortSignal:new AbortController().signal,runConfig:{},context:{}})){}
+ restarted.sync.capture(copyWith('Unconfirmed new turn'),generation);await restarted.sync.flush();
+ assert.deepEqual(fetchCalls,[]);assert.deepEqual(sessionCalls,[]);assert.deepEqual(b.attempts,[]);assert.equal(store.getItem(pending),older);
+ await restarted.sync.keepMine();await settle();
+ assert.equal(store.getItem(fence),null);assert.deepEqual(b.attempts,['B']);assert.match(b.docs.get('B').payload,/Older queued play/);
+});
+test('explicit complete erase is available even if malformed local recovery blocks startup',async()=>{
+ const store=memStore(),b=multiBackend({B:record(accountB,3)},'B'),h=harness(b,store);
+ seedErase(store);h.sync.start();await settle();
+ assert.equal(h.sync.status(),'failed');assert.equal(h.sync.ready(h.generation()),false);
+ assert.equal(h.sync.canEraseProgress(),true);await h.sync.eraseProgress(h.generation());
+ assert.equal(b.docs.get('B').deleted,true);assert.equal(store.getItem(quarantineKey('B')),null);
+});

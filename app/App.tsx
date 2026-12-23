@@ -9,7 +9,7 @@ import {
 import { createAssistantChatModel } from './src/assistantAdapter';
 import { QUICK_REPLIES, type GameCardData, type Session } from './src/transport';
 import { GameCard } from './src/GameCard';
-import { CHILD_TAPS, childTap, enterChildMode, exitChildMode, loadGuestId, hydrateNativeSession, saveSession, parseShareLink, DEFAULT_SESSION, shareMessage, shareBaseUrl, resetAll, resetTap, thinkingLabel, retainConversationTitles, saveNativeConversation, type NativeBootstrap, type ChildState, type Row, createResilientStore, type KV } from './src/state';
+import { CHILD_TAPS, childTap, enterChildMode, exitChildMode, loadGuestId, hydrateNativeSession, saveSession, parseShareLink, DEFAULT_SESSION, shareMessage, shareBaseUrl, resetTap, thinkingLabel, retainConversationTitles, saveNativeConversation, type NativeBootstrap, type ChildState, type Row, createResilientStore, type KV } from './src/state';
 import { createCloudSync, CLOUD_STATUS_TEXT, type CloudStatus, type CloudSync, type LocalCopy } from './src/cloudSync';
 
 const API_BASE = process.env.EXPO_PUBLIC_API_BASE ?? (Platform.OS === 'web' ? '' : 'https://playalong-nuf24ayg7a-uc.a.run.app');
@@ -23,6 +23,7 @@ interface WebSession {
   view: WebView;
   status: CloudStatus;
   current: () => boolean;
+  canPlay: () => boolean;
   capture: (copy: LocalCopy) => void;
   action: (fn: (sync: CloudSync) => void) => void;
 }
@@ -35,6 +36,7 @@ const makeGuestId = () => 'expo-' + Math.random().toString(36).slice(2) + Date.n
 
 function NativePlayAlong() {
   const [attempt, setAttempt] = useState(0);
+  const [generation,setGeneration] = useState(0);
   const [result, setResult] = useState<NativeBootstrap | null | undefined>(undefined);
   const request = useRef<{ attempt: number; promise: Promise<NativeBootstrap | null> } | null>(null);
   useEffect(() => {
@@ -58,7 +60,9 @@ function NativePlayAlong() {
       ) : null}
     </SafeAreaView>
   );
-  return <PlaySession native={result} />;
+  return <PlaySession key={generation} native={result} onNativeResetComplete={()=>{
+    setResult({guestId:result.guestId,session:{...DEFAULT_SESSION},conversation:[]});setGeneration(n=>n+1);
+  }} />;
 }
 
 function WebPlayAlong() {
@@ -89,20 +93,38 @@ function WebPlayAlong() {
     }).catch(() => { if (live) setCloudStatus('failed'); });
     return () => { live = false; activeMount.current++; stop?.(); cloudRef.current = null; };
   }, []);
+  useEffect(()=>{
+    if(typeof window==='undefined'||typeof document==='undefined')return;
+    const refresh=()=>cloudRef.current?.refreshEraseScope();
+    window.addEventListener('storage',refresh);document.addEventListener('visibilitychange',refresh);
+    return ()=>{window.removeEventListener('storage',refresh);document.removeEventListener('visibilitychange',refresh);};
+  },[]);
   const current = () => activeMount.current === view.mountId;
-  const scopeReady = () => current() && cloudRef.current?.ready(view.generation) === true;
+  const scopeReady = () => current() && cloudRef.current?.viewReady(view.generation) === true;
+  const canPlay = () => current() && cloudRef.current?.ready(view.generation) === true;
   // Do not mount a playable runtime while identity/restore is unknown.
   // The synchronous predicate also fences stale callbacks before React remounts.
   if (!scopeReady()) return (
     <SafeAreaView style={{ flex: 1, padding: 24, gap: 12 }}>
       <Text accessibilityLiveRegion="polite">{cloudStatus === 'failed'
         ? 'Could not check your saved progress. Wait to play until it is restored.'
-        : CLOUD_STATUS_TEXT.checking}</Text>
-      {cloudStatus === 'failed' && cloudRef.current ? (
+        : CLOUD_STATUS_TEXT[cloudStatus]}</Text>
+      {['failed','erase-refresh','erase-pending','erase-local-pending','guest-erase-pending'].includes(cloudStatus) && cloudRef.current ? (
         <Pressable accessibilityRole="button" onPress={() => { if (current()) void cloudRef.current?.retry(); }}>
           <Text>Retry</Text>
         </Pressable>
       ) : null}
+      {['erase-pending','erase-local-pending','guest-erase-pending','erase-keep-pending'].includes(cloudStatus)&&cloudRef.current?(
+        <Pressable accessibilityRole="button" onPress={()=>{const token=cloudRef.current?.eraseIntentToken();if(token&&typeof confirm==='function'&&confirm('Keep remaining local recovery copies and abandon this erase request? Then reload the current saved play.'))void cloudRef.current?.abandonEraseIntent(view.generation,token);}}>
+          <Text>Keep recovery and reload</Text>
+        </Pressable>
+      ):null}
+      {cloudStatus==='failed'&&cloudRef.current?.canEraseProgress()?(
+        <Pressable accessibilityRole="button" onPress={()=>{if(typeof confirm==='function'&&confirm('Erase this account’s saved play and all local recovery copies? Other accounts stay unchanged.'))void cloudRef.current?.eraseProgress(view.generation);}}><Text>Erase saved play and local recovery</Text></Pressable>
+      ):null}
+      {cloudStatus==='failed'&&cloudRef.current&&!cloudRef.current.signedIn()?(
+        <Pressable accessibilityRole="button" onPress={()=>{if(typeof confirm==='function'&&confirm('Erase guest saved play and recovery in this browser? Your guest identity stays the same.'))void cloudRef.current?.eraseGuestProgress(view.generation);}}><Text>Erase guest saved play</Text></Pressable>
+      ):null}
       {cloudRef.current?.signedIn() ? (
         <Pressable accessibilityRole="button" onPress={() => { if (current()) void cloudRef.current?.signOut(); }}>
           <Text>Sign out</Text>
@@ -111,17 +133,19 @@ function WebPlayAlong() {
     </SafeAreaView>
   );
   return <PlaySession key={view.mountId} web={{
-    view, status: cloudStatus, current: scopeReady,
-    capture: copy => { if (scopeReady()) cloudRef.current?.capture(copy, view.generation); },
+    view, status: cloudStatus, current: scopeReady, canPlay,
+    capture: copy => { if (canPlay()) cloudRef.current?.capture(copy, view.generation); },
     action: fn => { if (scopeReady() && cloudRef.current) fn(cloudRef.current); },
   }} />;
 }
 
-function PlaySession({ web, native }: { web?: WebSession; native?: NativeBootstrap }) {
+function PlaySession({ web, native, onNativeResetComplete }: { web?: WebSession; native?: NativeBootstrap; onNativeResetComplete?: () => void }) {
   // Web never reads generic legacy session keys: they may hold a previous
   // account. The controller supplies only verified guest or current UID data.
   const session = useRef<Session>(web ? web.view.copy?.session ?? { ...DEFAULT_SESSION } : native!.session);
-  const active = () => !web || web.current();
+  const nativeResetGuard = useRef<'idle' | 'working' | 'failed'>('idle');
+  const [nativeReset, setNativeReset] = useState<'idle' | 'working' | 'failed'>('idle');
+  const active = () => web ? web.canPlay() : nativeResetGuard.current === 'idle';
   const rowsRef = useRef<Row[]>(web?.view.copy?.conversation ?? native?.conversation ?? []);
   const capture = () => {
     if (active()) web?.capture({ session: session.current, conversation: rowsRef.current });
@@ -137,8 +161,8 @@ function PlaySession({ web, native }: { web?: WebSession; native?: NativeBootstr
       streamingSupported: Platform.OS === 'web',
       getSession: () => session.current,
       canRun: active,
-      fetchFn: web ? (input, init) => active()
-        ? fetch(input, init) : Promise.reject(new Error('inactive account scope')) : undefined,
+      fetchFn: (input, init) => active()
+        ? fetch(input, init) : Promise.reject(new Error('inactive play scope')),
       onSession: s => {
         if (!active()) return;
         session.current = s;
@@ -150,7 +174,7 @@ function PlaySession({ web, native }: { web?: WebSession; native?: NativeBootstr
   );
   const runtime = useLocalRuntime(adapter);
   useEffect(() => {
-    if (!active()) return;
+    if (web && !web.current()) return;
     // Mount restored rows into this generation's new runtime before
     // ChatScreen can capture them; old runtime messages are detached.
     runtime.thread.reset(rowsRef.current.map(r => ({ role: r.role, content: [{ type: 'text' as const, text: r.text }] })));
@@ -162,16 +186,28 @@ function PlaySession({ web, native }: { web?: WebSession; native?: NativeBootstr
   const cloudStatus = web?.status ?? 'signed-out';
   const [shareNote, setShareNote] = useState('');
   const [resetArmedAt, setResetArmedAt] = useState<number | null>(null);
-  const onStartOver = () => {
-    if (!active()) return;
-    const r = resetTap(resetArmedAt, Date.now());
-    setResetArmedAt(r.armedAt);
-    if (!r.confirmed || !active()) return;
+  const onStartOver = async () => {
+    if (web && !active() || !web && nativeResetGuard.current === 'working') return;
+    if (web || nativeResetGuard.current === 'idle') {
+      const r = resetTap(resetArmedAt, Date.now());
+      setResetArmedAt(r.armedAt);
+      if (!r.confirmed || !active()) return;
+    }
     if (web) web.action(sync => sync.resetRecovery(web.view.generation));
-    session.current = web ? { ...DEFAULT_SESSION } : resetAll(store);
-    lastCard.current = null; setHasCard(true);
+    else {
+      nativeResetGuard.current = 'working';setNativeReset('working');
+      if (!await nativeStore!.resetProgress()) {
+        nativeResetGuard.current = 'failed';setNativeReset('failed');return;
+      }
+      // Remount only after verified durable reset. The old adapter's guard
+      // stays closed forever, so any late callback cannot repopulate storage.
+      onNativeResetComplete?.();return;
+    }
+    session.current = { ...DEFAULT_SESSION };
+    lastCard.current = null; setHasCard(false);
+    rowsRef.current = [];
     runtime.thread.reset();
-    rowsRef.current = []; capture();
+    capture();
     setShareNote('Started over — tell me your child\'s age and what they love.');
   };
   const onShare = async () => {
@@ -215,7 +251,7 @@ function PlaySession({ web, native }: { web?: WebSession; native?: NativeBootstr
     <AssistantRuntimeProvider runtime={runtime}>
       <SafeAreaView style={{ flex: 1 }}>
         <ChatScreen
-          shareNote={shareNote} resetArmedAt={resetArmedAt}
+          shareNote={shareNote} resetArmedAt={resetArmedAt} nativeReset={nativeReset}
           onShare={onShare} onStartOver={onStartOver}
           onChild={() => { if (active()) setChild(enterChildMode(session.current.interest,
             lastCard.current ? `${lastCard.current.title}\n${lastCard.current.play}\nSay this: ${lastCard.current.script}` : undefined)); }}
@@ -224,6 +260,11 @@ function PlaySession({ web, native }: { web?: WebSession; native?: NativeBootstr
           onCloudSignIn={() => web?.action(sync => void sync.signIn())}
           onCloudSignOut={() => web?.action(sync => void sync.signOut())}
           onCloudDelete={() => { if (typeof confirm === 'undefined' || confirm('Delete your saved progress from your Google account backup? This does not delete your Google account.')) web?.action(sync => void sync.deleteProgress()); }}
+          onEraseAccount={() => web&&web.action(sync=>{
+            if(!sync.canEraseProgress()){alert('Wait for the current save to finish or reload saved play before erasing.');return;}
+            if(typeof confirm==='function'&&confirm('Erase this account’s saved play and all its local recovery copies in this browser? Other accounts and your Google account will not be deleted.'))void sync.eraseProgress(web.view.generation);
+          })}
+          onEraseGuest={() => { if(web&&typeof confirm==='function'&&confirm('Erase guest saved play and all guest recovery copies in this browser? Your guest identity and other accounts are unchanged.')) web.action(sync=>{void sync.eraseGuestProgress(web.view.generation);}); }}
           onCloudLoad={() => web?.action(sync => void sync.loadCloud())}
           onCloudKeepMine={() => web?.action(sync => void sync.keepMine())}
           onCloudRetry={() => web?.action(sync => void sync.retry())}
@@ -246,16 +287,18 @@ function PlaySession({ web, native }: { web?: WebSession; native?: NativeBootstr
 }
 
 function ChatScreen(props: {
-  shareNote: string; resetArmedAt: number | null;
+  shareNote: string; resetArmedAt: number | null; nativeReset: 'idle' | 'working' | 'failed';
   onShare: () => void; onStartOver: () => void; onChild: () => void;
   onDictate: (text: string) => void;
   cloudStatus: CloudStatus;
   onCloudSignIn: () => void; onCloudSignOut: () => void; onCloudDelete: () => void;
   onCloudLoad: () => void; onCloudKeepMine: () => void; onCloudRetry: () => void;
+  onEraseAccount: () => void; onEraseGuest: () => void;
   onRows: (rows: Row[]) => void;
   hasCard: boolean;
 }) {
   const dark = useColorScheme() === 'dark';
+  const pendingReview = props.cloudStatus === 'pending-review';
   const turns = useAuiState(s => s.thread.messages.filter(m => m.role === 'user').length);
   const isRunning = useAuiState(s => s.thread.isRunning);
   const messages = useAuiState(s => s.thread.messages);
@@ -279,7 +322,7 @@ function ChatScreen(props: {
   }, [isRunning]);
   const listRef = useRef<FlatList<ThreadMessage>>(null);
   useEffect(() => { if (!isRunning) setPicked(null); }, [isRunning, turns]);
-  const banner = isRunning ? thinkingLabel(thinkingMs)
+  const banner = props.nativeReset === 'working' ? 'Confirming that saved play is cleared…' : props.nativeReset === 'failed' ? 'Could not confirm that saved play was cleared. Retry start over before playing.' : isRunning ? thinkingLabel(thinkingMs)
     : turns > 0 && props.hasCard ? '✓ Next game ready below — play it, then tap what happened.'
     : turns > 0 ? 'Type anything when you are ready — no rush.'
     : props.shareNote;
@@ -289,10 +332,10 @@ function ChatScreen(props: {
         <Text accessibilityLiveRegion="polite" numberOfLines={1} style={[styles.progress, dark && styles.textDark]}>
           {turns > 0 ? `PlayAlong · ${turns} turn${turns === 1 ? '' : 's'} played` : 'PlayAlong'}
         </Text>
-        <Pressable accessibilityRole="button" accessibilityLabel="Share this round" onPress={props.onShare} style={styles.headerBtn}>
+        <Pressable accessibilityRole="button" accessibilityLabel="Share this round" disabled={pendingReview || props.nativeReset!=='idle'} onPress={props.onShare} style={styles.headerBtn}>
           <Text style={dark && styles.textDark}>Share</Text>
         </Pressable>
-        <Pressable accessibilityRole="button" onPress={props.onChild} style={styles.headerBtn}>
+        <Pressable accessibilityRole="button" disabled={pendingReview || props.nativeReset!=='idle'} onPress={props.onChild} style={styles.headerBtn}>
           <Text style={dark && styles.textDark}>Child mode</Text>
         </Pressable>
       </View>
@@ -306,7 +349,7 @@ function ChatScreen(props: {
         {Platform.OS === 'web' && props.cloudStatus === 'signed-out' ? (
           <Pressable accessibilityRole="button" onPress={props.onCloudSignIn} style={styles.headerBtn}><Text style={dark && styles.textDark}>Sign in</Text></Pressable>
         ) : null}
-        {Platform.OS === 'web' && props.cloudStatus === 'conflict' ? (<>
+        {Platform.OS === 'web' && (props.cloudStatus === 'conflict'||props.cloudStatus==='pending-review') ? (<>
           <Pressable accessibilityRole="button" onPress={props.onCloudLoad} style={styles.headerBtn}><Text style={dark && styles.textDark}>Load cloud</Text></Pressable>
           <Pressable accessibilityRole="button" onPress={props.onCloudKeepMine} style={styles.headerBtn}><Text style={dark && styles.textDark}>Keep mine</Text></Pressable>
         </>) : null}
@@ -314,15 +357,17 @@ function ChatScreen(props: {
           <Pressable accessibilityRole="button" onPress={props.onCloudRetry} style={styles.headerBtn}><Text style={dark && styles.textDark}>Retry</Text></Pressable>
         ) : null}
         {Platform.OS === 'web' && props.cloudStatus !== 'signed-out' && props.cloudStatus !== 'checking' ? (<>
-          <Pressable accessibilityRole="button" onPress={props.onCloudDelete} style={styles.headerBtn}><Text style={dark && styles.textDark}>Delete saved</Text></Pressable>
+          {!pendingReview?<Pressable accessibilityRole="button" onPress={props.onCloudDelete} style={styles.headerBtn}><Text style={dark && styles.textDark}>Delete saved</Text></Pressable>:null}
           <Pressable accessibilityRole="button" onPress={props.onCloudSignOut} style={styles.headerBtn}><Text style={dark && styles.textDark}>Sign out</Text></Pressable>
         </>) : null}
       </View>
       <View style={styles.startOverRow}>
-        {turns > 0 ? (
-          <Pressable accessibilityRole="button" accessibilityLabel="Start over" onPress={props.onStartOver}>
+        {Platform.OS === 'web' && props.cloudStatus === 'signed-out' ? <Pressable accessibilityRole="button" onPress={props.onEraseGuest}><Text style={[styles.startOver,dark&&styles.textDark]}>Erase guest saved play</Text></Pressable> : null}
+        {Platform.OS === 'web' && props.cloudStatus !== 'signed-out' && props.cloudStatus !== 'checking' ? <Pressable accessibilityRole="button" onPress={props.onEraseAccount}><Text style={[styles.startOver,dark&&styles.textDark]}>Erase saved play and local recovery</Text></Pressable> : null}
+        {turns > 0 || props.nativeReset !== 'idle' ? (
+          <Pressable accessibilityRole="button" accessibilityLabel="Start over" disabled={isRunning || props.nativeReset === 'working' || pendingReview} onPress={props.onStartOver}>
             <Text style={[styles.startOver, dark && styles.textDark]}>
-              {props.resetArmedAt ? 'Tap again to start over — clears age, interests, and this chat' : 'Start over'}
+              {props.nativeReset === 'failed' ? 'Retry start over' : props.nativeReset === 'working' ? 'Clearing saved play…' : props.resetArmedAt ? 'Tap again to start over — clears age, interests, and this chat' : 'Start over'}
             </Text>
           </Pressable>
         ) : null}
@@ -335,7 +380,7 @@ function ChatScreen(props: {
           </Text>
           <View style={styles.suggestions}>
             {SUGGESTIONS.map(s => (
-              <ThreadPrimitive.Suggestion key={s} prompt={s} send style={[styles.chip, dark && styles.chipDark]}>
+              <ThreadPrimitive.Suggestion key={s} prompt={s} send disabled={props.nativeReset !== 'idle' || pendingReview} style={[styles.chip, dark && styles.chipDark]}>
                 <Text style={dark && styles.textDark}>{s}</Text>
               </ThreadPrimitive.Suggestion>
             ))}
@@ -367,7 +412,7 @@ function ChatScreen(props: {
       <View style={styles.decisionRow}>
         {turns > 0 && props.hasCard ? QUICK_REPLIES.map(({ id, label }) => (
           <ThreadPrimitive.Suggestion
-            key={id} prompt={label} custom={{ playAlongOutcome: id }} send disabled={isRunning}
+            key={id} prompt={label} custom={{ playAlongOutcome: id }} send disabled={isRunning || props.nativeReset !== 'idle' || pendingReview}
             accessibilityLabel={label}
             onPressIn={() => setPicked(label)}
             style={[styles.decision, picked === label && styles.decisionPicked, isRunning && styles.decisionDisabled]}
@@ -378,7 +423,7 @@ function ChatScreen(props: {
           </ThreadPrimitive.Suggestion>
         )) : null}
       </View>
-      <ComposerPrimitive.Root style={[styles.composer, dark && styles.composerDark]}>
+      {props.nativeReset === 'idle' && !pendingReview ? <ComposerPrimitive.Root style={[styles.composer, dark && styles.composerDark]}>
         <ComposerPrimitive.Input
           placeholder="Type anything…"
           multiline submitMode="enter"
@@ -394,7 +439,7 @@ function ChatScreen(props: {
             <Text style={styles.sendText}>Send</Text>
           </ComposerPrimitive.Send>
         )}
-      </ComposerPrimitive.Root>
+      </ComposerPrimitive.Root> : null}
     </ThreadPrimitive.Root>
   );
 }
