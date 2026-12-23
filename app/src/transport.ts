@@ -80,7 +80,7 @@ export function buildAsk(messages: readonly Msg[], s: Session, turnId: string) {
     rung: Math.min(6, Math.max(1, s.rung)),
     ...(s.interest ? { interest: s.interest.slice(0, 120) } : {}),
     ...(s.note ? { note: s.note.slice(0, 240) } : {}), history,
-    previous_cards: previousCards(messages),
+    previous_cards: previousCards(kept), // same privacy boundary as text history
     ...((s.constraints || s.materials) ? { constraints: [s.constraints, s.materials ? 'only have ' + s.materials : ''].filter(Boolean).join('; ').slice(0, 160) } : {}),
     ...(outcome ? { outcome } : {}),
   };

@@ -565,3 +565,80 @@ test('stale retry cannot replace B after account switch; only verified current r
   assert.equal(calls.filter(x => x === 'POST').length, 1);
   assert.deepEqual(b.writes, []);
 });
+
+
+test('local-only derived facts never update durable account or next provider turn; explicit play still saves', async () => {
+  const original = { session: { ageMonths:12, ageKnown:true, track:'social_pretend', rung:3, interest:'blocks' }, conversation:[] };
+  const b = multiBackend({ B: record(original) }, 'B');
+  const timers = manualTimers();
+  const h = harness(b, memStore(), original, timers);
+  h.sync.start(); await settle();
+  let current = h.visible().session;
+  const restored = {...current};
+  const token = h.generation();
+  const messages = [], requests = [], saves = [];
+  const model = createAssistantChatModel({
+    apiBase:'', guestId:'privacy-fixture-12345',
+    getSession: () => current,
+    onSession: next => {
+      current = next; saves.push({...next});
+      h.sync.capture({session:current,conversation:[]}, token);
+    },
+    sleepFn:async()=>{},
+    fetchFn:async(url,init)=>{
+      requests.push({url,body:JSON.parse(init.body)});
+      return new Response(JSON.stringify({reply:'Try a quiet game.',card:{title:'Quiet block nest',play:'Build a nest.',watch_for:'Placing a block.'}}),{status:200});
+    },
+  });
+  async function run(id, text, action) {
+    messages.push({id,role:'user',content:[{type:'text',text}],...(action ? {metadata:{custom:{playAlongOutcome:action}}} : {})});
+    let final;
+    for await (const item of model.run({messages,abortSignal:new AbortController().signal,runConfig:{},context:{}})) final = item;
+    assert.ok(final?.content[0]?.text);
+    if (id === 'no-variations') assert.ok(!final.content.some(p => p.type === 'tool-call'));
+    messages.push({id:'reply-'+id,role:'assistant',content:final.content});
+    // Mirror settled-row capture; the existing privacy filter must reject
+    // the raw local row as well as the derived session facts above.
+    h.sync.capture({session:current,conversation:messages.map(m=>({role:m.role,text:m.content[0].text}))},token);
+    return final.content[0].text;
+  }
+  const excluded = [
+    ['fever','My 36-month-old has a fever.',/pediatrician/i],
+    ['safety','My 36-month-old put beads in her mouth.',/Poison Control/i],
+    ['privacy','My 36-month-old: should I tell you her full name?',/name|privacy/i],
+    ['concern',"My 36-month-old is not talking yet.",/developmental screening/i],
+    ['disengaged','My 36-month-old walked away.',/stop|done/i],
+    ['no-variations','My 36-month-old: no variations.',/^Okay, no variations\.$/],
+    ['bedtime','My 36-month-old has bedtime wiggles.',/bedtime|sleep/i],
+  ];
+  for(const [id,text,reply] of excluded){
+    assert.match(await run(id,text),reply);
+    assert.deepEqual(current, restored, id + ' cannot change age, pronouns, materials, constraints or rung');
+    assert.deepEqual(saves, [], id + ' cannot invoke durable session callback');
+    assert.deepEqual(requests, [], id + ' cannot send a model request');
+    assert.equal(h.store.getItem(pendingKey('B')), null, id + ' cannot create pending cloud write');
+    timers.fire(); await settle();
+    assert.deepEqual(b.attempts, []);
+    assert.deepEqual(b.docs.get('B'), record(original));
+  }
+  assert.ok(messages.some(m => m.role === 'assistant' && m.content.some(p => p.type === 'tool-call')), 'local-only cards actually exist');
+  await run('ordinary','Could you suggest a quick game?');
+  assert.equal(requests[0].url,'/api/chat');
+  assert.equal(requests[0].body.age_months,12);
+  assert.deepEqual(requests[0].body.previous_cards, [], 'excluded local-only card titles cannot become provider context');
+  assert.doesNotMatch(JSON.stringify(requests[0].body),/36.month.old|fever|beads|full name|not talking|walked away|no variations/i);
+  assert.equal(current.ageMonths,12);
+  await run('age','My 24-month-old loves blocks.');
+  assert.equal(current.ageMonths,24);
+  assert.equal(requests.at(-1).body.age_months,24);
+  assert.deepEqual(requests.at(-1).body.previous_cards, ['Quiet block nest'], 'allowed prior game remains in provider history');
+  await run('explicit','Not interested / unsure','unknown');
+  assert.equal(current.rung,2);
+  assert.deepEqual(current.outcomeReceiptIds,['explicit']);
+  const savedCount=saves.length;
+  await run('explicit','Not interested / unsure','unknown');
+  assert.equal(saves.length,savedCount,'explicit receipt dedupe preserved');
+  timers.fire(); await settle();
+  assert.ok(b.docs.get('B').payload.includes('"ageMonths":24'));
+  assert.ok(!b.docs.get('B').payload.includes('fever'));
+});

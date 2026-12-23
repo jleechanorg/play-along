@@ -9,7 +9,7 @@
 // SDK, no Uniwind/Tailwind: the primitives are unstyled and we style
 // them with plain RN styles.
 import type { ChatModelAdapter, ChatModelRunResult, ThreadAssistantMessagePart } from '@assistant-ui/react-native';
-import { localTurn, flexibleGame, localTurnSignal, disengagedSignal, cleanInterest, explicitMechanicMaterialSignal, guaranteeSignal, freezeCushionSignal, developmentalConcern, fixPronounGrammar, repairTruncatedPlay, playIsTruncated, contextAck, mirrorPronouns, statedPronoun } from './logic.ts';
+import { localTurn, flexibleGame, localTurnSignal, noVariationsSignal, disengagedSignal, cleanInterest, explicitMechanicMaterialSignal, guaranteeSignal, freezeCushionSignal, developmentalConcern, fixPronounGrammar, repairTruncatedPlay, playIsTruncated, contextAck, mirrorPronouns, statedPronoun } from './logic.ts';
 import { buildAsk, guestHeaders, msgParts, msgText, outcomeOf, parseAnswer, previousCards, updateSession, type Answer, type GameCardData, OUTCOME_RECEIPT_LIMIT, type Msg, type Outcome, type Session } from './transport.ts';
 import { runStreamingTurn } from './streaming.ts';
 
@@ -363,8 +363,11 @@ export function createAssistantChatModel(opts: {
       // message ids can be short, so sanitize + pad deterministically.
       const rawId = String(lastUser?.id ?? Date.now().toString(36)).replace(/[^A-Za-z0-9_-]/g, '-');
       const turnId = ('turn-' + rawId).padEnd(20, '0').slice(0, 64);
-      // A concern is answered locally, but even parsing its age, pronouns,
-      // or "not yet" prefix into the session would persist sensitive context.
+      // The persistence/history filters already exclude these local-only
+      // messages. Their derived age, pronouns, materials and constraints
+      // likewise cannot enter the durable session. A validated button
+      // outcome is an explicit practice action, not an untyped private note.
+      const excluded = !outcome && localTurnSignal(text);
       const session = { ...opts.getSession() };
       const receiptId = outcome ? lastUser?.id : undefined;
       if (receiptId && (recordedOutcomes.has(receiptId) || session.outcomeReceiptIds?.includes(receiptId))) {
@@ -377,7 +380,7 @@ export function createAssistantChatModel(opts: {
           recordedOutcomes.add(receiptId);
           session.outcomeReceiptIds = [...(session.outcomeReceiptIds ?? []), receiptId].slice(-OUTCOME_RECEIPT_LIMIT);
         }
-        opts.onSession?.(session);
+        if (!excluded) opts.onSession?.(session);
       }
 
       let answer: Answer;
@@ -398,6 +401,11 @@ export function createAssistantChatModel(opts: {
       if (local) {
         isLocalAnswer = true;
         answer = { reply: local.reply, card: local.card };
+      } else if (excluded) {
+        // A privacy-excluded signal without a specialized reply must not
+        // fall through to age intake, a new card, or a provider request.
+        isLocalAnswer = true;
+        answer = { reply: noVariationsSignal(text) ? 'Okay, no variations.' : 'We can pause here.', card: null };
       } else if (session.ageKnown === false) {
         // Age unknown: ask ONCE while still handing over an age-flexible
         // game (interest-led when known). Never repeat the identical age
