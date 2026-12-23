@@ -649,6 +649,110 @@ for(const signedIn of [false,true]){
 }
 console.log('private local safety / mixed intake and signed-in persistence controls OK');
 
+// Old unmarked local and cloud copies must be cleaned before a restore can
+// turn them into the next request, linked share, or backup. Original bytes stay local.
+for(const mode of ['guest','cloud','pending','guest-derived','cloud-derived','scoped-local']){
+ const guest=mode.startsWith('guest'),derived=mode.endsWith('derived');
+ const uid='fictional-legacy-privacy',scoped=KEY+':google:'+uid,key=guest?KEY:scoped;
+ const clean={start:2,track:0,nextId:2,history:[{id:1,track:0,rung:2,variant:0,result:'alone',note:''}],
+  intake:{stage:'play',months:24,interest:'cats',turns:[]},conversation:[{role:'user',text:'Cats and peekaboo'},{role:'assistant',text:'Try a cat game.'}]};
+ const historic={...clean,...(derived?{intake:{...clean.intake,interest:'Fictional Sentinel'}}:{}),history:[{...clean.history[0],note:'Her full name is Fictional Sentinel.'}],
+  conversation:[...clean.conversation,{role:'user',text:'My toddler has a fever. Her full name is Fictional Sentinel.'},{role:'assistant',text:'Fictional Sentinel has a fever.',gameTitle:'Fictional Sentinel'}],
+  override:{track:0,r:2,variant:0,title:'Fictional Sentinel',prompt:'Try a lap game.',script:'Hello',watch:'A look.',why:'Local response.'}};
+ const raw=JSON.stringify(historic,null,mode.startsWith('cloud')||mode==='scoped-local'?2:0),pendingRaw=JSON.stringify({payload:raw,base:3});
+ const st=new Map(guest?[[KEY,raw]]:mode==='pending'?[[scoped+':pending',pendingRaw]]:mode==='scoped-local'?[[scoped,raw]]:[]);
+ const ui=boot(st),writes=[];
+ let record={revision:3,payload:mode.startsWith('cloud')?raw:JSON.stringify(clean),deleted:false},notifyAuth;
+ const fakeAuth={currentUser:{uid,getIdToken:async()=> 'synthetic-test-token'}};
+ const snapshot=()=>({exists:()=>true,data:()=>({...record})});
+ if(!guest){
+  Object.assign(ui.sandbox,{initializeApp:()=>({}),getAuth:()=>fakeAuth,getFirestore:()=>({}),doc:()=>uid,
+   onAuthStateChanged:(_,cb)=>{notifyAuth=cb;},getDocFromServer:async()=>snapshot(),
+   runTransaction:async(_,cb)=>cb({get:async()=>snapshot(),set:(_,value)=>{record={...value};writes.push(record.payload);}}),readRecord,applyRecord});
+  vm.runInContext('(()=>{'+cloudSource+'\n})()',ui.sandbox,{filename:'dist/cloud.mjs'});
+  notifyAuth(fakeAuth.currentUser);
+ }
+ await new Promise(setImmediate);
+ const privateDetails=/fictional sentinel|fever/i;
+ assert.doesNotMatch(st.get(key),privateDetails,'historical unmarked private rows must be omitted from restored save');
+ assert.doesNotMatch(ui.aiHistory.textContent,privateDetails);
+ const saved=JSON.parse(st.get(key));
+ assert.equal(saved.intake.months,24);assert.equal(saved.intake.interest,derived?null:'cats');
+ assert.equal(saved.history.length,1);assert.equal(saved.history[0].result,'alone');assert.equal(saved.history[0].note,'');
+ assert.deepEqual(JSON.parse(st.get(key+':private-quarantine')),[mode==='pending'?pendingRaw:raw]);
+ assert.deepEqual(writes,[],'no startup sanitization silently replaces cloud');
+ await ui.byId['share-play'].onclick();
+ assert.doesNotMatch(ui.copied.at(-1),privateDetails);if(!derived)assert.match(ui.copied.at(-1),/interest=cats/);
+ ui.submit('We smiled and clapped with the toy');await new Promise(setImmediate);
+ assert.equal(chatCount(ui),1);
+ assert.doesNotMatch(JSON.stringify(ui.fetches.filter(f=>f.url==='/api/chat').at(-1).body),privateDetails);
+ if(!guest){assert.ok(writes.length);assert.doesNotMatch(JSON.stringify(writes),privateDetails);}
+}
+
+{
+ const old=JSON.stringify({start:2,track:0,nextId:1,history:[],intake:{stage:'play',months:18,
+  interest:'Fictional Sentinel',turns:[{role:'assistant',text:'What do they like?'},{role:'user',text:'Her full name is Fictional Sentinel.'}]},
+  override:{track:0,r:2,variant:0,title:'Fictional Sentinel',prompt:'Try a lap game.',script:'Hello',watch:'A look.',why:'Local response.'},
+  conversation:[]});
+ const st=new Map([[KEY,old]]),ui=boot(st);
+ assert.equal(JSON.parse(st.get(KEY)).intake.months,18);
+ assert.doesNotMatch(st.get(KEY),/fictional sentinel/i,'derived intake interest cannot survive private source');
+ assert.deepEqual(JSON.parse(st.get(KEY+':private-quarantine')),[old]);
+ await ui.byId['share-play'].onclick();assert.doesNotMatch(ui.copied.at(-1),/fictional sentinel/i);
+ class FullQuarantineStore extends Map{
+  set(k,v){if(String(k).endsWith(':private-quarantine'))throw new Error('storage full');return super.set(k,v);}
+ }
+ const full=new FullQuarantineStore([[KEY,old]]),blocked=boot(full);
+ assert.equal(full.get(KEY),old,'failed quarantine must not overwrite original');
+ assert.doesNotMatch(blocked.aiHistory.textContent,/fictional sentinel/i);
+ blocked.submit('We smiled and clapped together');await new Promise(setImmediate);
+ assert.equal(full.get(KEY),old);
+ assert.doesNotMatch(JSON.stringify(blocked.fetches.filter(f=>f.url==='/api/chat')),/fictional sentinel/i);
+}
+
+
+for(const kind of ['null-payload','malformed-wrapper','unknown-field','unknown-nested','newer-tombstone']){
+ const uid='fictional-legacy-replay',key=KEY+':google:'+uid;
+ const safe={start:2,track:0,nextId:1,history:[],intake:{stage:'play',months:24,interest:'cats',turns:[]},conversation:[]};
+ const original=kind==='null-payload'?JSON.stringify({payload:'null',base:3}):
+  kind==='malformed-wrapper'?'not-json':kind==='unknown-field'?JSON.stringify({payload:JSON.stringify({...safe,extra:'Her full name is Fictional Sentinel'}),base:3}):
+  kind==='unknown-nested'?JSON.stringify({payload:JSON.stringify({...safe,intake:{...safe.intake,extra:'Her full name is Fictional Sentinel'}}),base:3}):JSON.stringify({payload:JSON.stringify(safe),base:2});
+ const st=new Map([[key+':pending',original]]),ui=boot(st),writes=[];
+ let record=kind==='newer-tombstone'?{revision:3,payload:'',deleted:true}:{revision:3,payload:JSON.stringify(safe),deleted:false};
+ const initial={...record},fakeAuth={currentUser:{uid,getIdToken:async()=> 'synthetic-test-token'}};
+ const snapshot=()=>({exists:()=>true,data:()=>({...record})});let notifyAuth;
+ Object.assign(ui.sandbox,{initializeApp:()=>({}),getAuth:()=>fakeAuth,getFirestore:()=>({}),doc:()=>uid,
+   onAuthStateChanged:(_,cb)=>{notifyAuth=cb;},getDocFromServer:async()=>snapshot(),
+   runTransaction:async(_,cb)=>cb({get:async()=>snapshot(),set:(_,value)=>{record={...value};writes.push(record.payload);}}),readRecord,applyRecord});
+ vm.runInContext('(()=>{'+cloudSource+'\n})()',ui.sandbox,{filename:'dist/cloud.mjs'});notifyAuth(fakeAuth.currentUser);
+ await new Promise(setImmediate);await new Promise(setImmediate);
+ assert.deepEqual(writes,[],'malformed or stale web pending must never transact');
+ assert.deepEqual(record,initial);
+ assert.deepEqual(JSON.parse(st.get(key+':private-quarantine')),[original]);
+ assert.equal(st.get(key+':pending'),undefined);
+ assert.equal(JSON.parse(st.get(key)).intake.stage,kind==='newer-tombstone'?'age':'play');
+}
+
+
+for(const original of [JSON.stringify({start:2,track:0,nextId:1,history:[],intake:{stage:'play',months:18,interest:'Fictional Sentinel',turns:[{role:'user',text:'Her full name is Fictional Sentinel.'}]},conversation:[]},null,2),'invalid-json']){
+ const uid='fictional-failed-quarantine',key=KEY+':google:'+uid;
+ class FullScopedStore extends Map{set(k,v){if(String(k).endsWith(':private-quarantine'))throw new Error('storage full');return super.set(k,v);}}
+ const st=new FullScopedStore([[key,original]]),ui=boot(st);let loads=0,writes=0,notifyAuth;
+ const fakeAuth={currentUser:{uid,getIdToken:async()=> 'synthetic-test-token'}};
+ Object.assign(ui.sandbox,{initializeApp:()=>({}),getAuth:()=>fakeAuth,getFirestore:()=>({}),doc:()=>uid,
+   onAuthStateChanged:(_,cb)=>{notifyAuth=cb;},getDocFromServer:async()=>{loads++;return {exists:()=>false,data:()=>null};},
+   runTransaction:async()=>{writes++;throw new Error('unexpected backup');},readRecord,applyRecord});
+ vm.runInContext('(()=>{'+cloudSource+'\n})()',ui.sandbox,{filename:'dist/cloud.mjs'});notifyAuth(fakeAuth.currentUser);
+ await new Promise(setImmediate);
+ assert.equal(loads,0,'failed scoped quarantine must not let cloud restore overwrite original');
+ assert.equal(writes,0);assert.equal(st.get(key),original);
+ assert.doesNotMatch(ui.aiHistory.textContent,/fictional sentinel/i);
+ assert.match(ui.byId['cloud-status'].textContent,/Original local copy kept/);
+}
+
+console.log('historical guest/cloud/pending privacy restore controls OK');
+
+
 
 // 1+2 Different/What-next local, distinct, reply/card agreement
 let st12=seed(),u12=boot(st12);await new Promise(r=>setTimeout(r,10));

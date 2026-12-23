@@ -15,21 +15,51 @@ let active=null,epoch=0,suppress=false;
 const setStatus=text=>{D('cloud-status').textContent=text;};
 const scope=uid=>'play-trails-fictional-v1:google:'+uid;
 const readLocal=key=>{try{return JSON.parse(localStorage.getItem(key));}catch{return null;}};
+function replaceLocal(key){
+  let raw;try{raw=localStorage.getItem(key);}catch{return replace(key,null,undefined,true);}
+  try{return replace(key,JSON.parse(raw),raw);}catch{return replace(key,null,undefined,raw!==null&&!ui.quarantineHistorical(key,raw));}
+}
 function saveLocal(key,value){try{localStorage.setItem(key,JSON.stringify(value));return true;}catch{return false;}}
 function removeLocal(key){try{localStorage.removeItem(key);}catch{}}
 const current=c=>active===c&&epoch===c.epoch&&auth.currentUser?.uid===c.uid;
-function replace(key,content){suppress=true;try{ui.switchCopy(key,content);}finally{suppress=false;}}
+function replace(key,content,raw,blocked=false){suppress=true;try{return ui.switchCopy(key,content,raw,blocked);}finally{suppress=false;}}
+function eligiblePayload(payload){
+  try{
+    if(typeof payload!=='string'||payload.length>80000)return false;
+    const copy=JSON.parse(payload);
+    return ui.validGuestCopy(copy)&&JSON.stringify(copy)===payload&&!ui.inspectHistoricalCopy(copy).changed;
+  }catch{return false;}
+}
+function quarantinePending(c,raw){
+  const key=c.key+':pending';
+  if(!ui.quarantineHistorical(c.key,raw)||localStorage.getItem(key)!==raw)throw new Error('privacy quarantine failed');
+  localStorage.removeItem(key);
+  if(localStorage.getItem(key)!==null)throw new Error('privacy quarantine failed');
+}
+function readPending(c){
+  const key=c.key+':pending',raw=localStorage.getItem(key);if(raw===null)return {pending:null,quarantined:false};
+  try{
+    const pending=JSON.parse(raw);
+    if(pending&&Object.keys(pending).length===2&&Number.isSafeInteger(pending.base)&&pending.base>=0
+      &&eligiblePayload(pending.payload))return {pending,raw,quarantined:false};
+  }catch{}
+  quarantinePending(c,raw);
+  return {pending:null,quarantined:true};
+}
 function visible(logged){
   D('google-in').hidden=logged;D('google-out').hidden=!logged;D('cloud-delete').hidden=!logged;
   D('cloud-retry').hidden=true;D('cloud-load').hidden=true;
 }
 async function load(c,discard=false){
   D('game-area').inert=true;
+  let confirmed=null;
   try{
     const snapshot=await getDocFromServer(c.ref);
     if(!current(c))return;
-    const cloud=readRecord(snapshot.exists()?snapshot.data():null),pending=discard?null:readLocal(c.key+':pending');
+    const cloud=readRecord(snapshot.exists()?snapshot.data():null);confirmed=cloud;
+    const restored=readPending(c);let pending=discard?null:restored.pending;
     c.revision=cloud.revision;c.saved=cloud.payload;c.conflict=false;
+    if(cloud.deleted&&pending&&pending.base<cloud.revision){quarantinePending(c,restored.raw);restored.quarantined=true;pending=null;}
     if(!pending||pending.payload===cloud.payload||discard)removeLocal(c.key+':pending');
     if(pending&&pending.payload!==cloud.payload){
       replace(c.key,JSON.parse(pending.payload));
@@ -45,18 +75,20 @@ async function load(c,discard=false){
         setStatus(ui.hasGuestReadFailure()?'Browser storage could not be read. Reload before saving or importing this browser copy.':'This browser’s demo progress could not be imported safely. The original local copy was kept.');
         return;
       }
-      replace(c.key,cloud.payload?JSON.parse(cloud.payload):guest);
-      if(first){setStatus('Google is connected. Backing up your demo progress.');const v=readLocal(c.key);if(v)capture(v);}
+      const view=replace(c.key,cloud.payload?JSON.parse(cloud.payload):guest,cloud.payload||undefined);
+      if(view?.blocked){c.conflict=true;setStatus('Original local copy kept. Backup is blocked until it can be preserved safely.');return;}
+      if(restored.quarantined||view?.changed){setStatus('Private details in an old copy were kept only in this browser. They will not be backed up or sent.');}
+      else if(first){setStatus('Google is connected. Backing up your demo progress.');const v=readLocal(c.key);if(v)capture(v);}
       else setStatus(cloud.deleted?'Saved progress was deleted. Start a fresh round or sign out.':'Restored from Firestore.');
     }
   }catch(e){if(current(c)){
-    replace(c.key,readLocal(c.key));c.conflict=true;D('cloud-load').hidden=false;
-    setStatus('Could not read Firestore. Edits stay in this browser; use Load cloud copy to reconnect.');
+    if(confirmed?.deleted)replace(c.key,null);else replaceLocal(c.key);c.conflict=true;D('cloud-load').hidden=false;
+    setStatus(e?.message==='privacy quarantine failed'?'Original local copy kept. Backup is blocked until it can be preserved safely.':'Could not read Firestore. Edits stay in this browser; use Load cloud copy to reconnect.');
   }}finally{if(current(c))D('game-area').inert=false;}
 }
 function capture(state){
-  const c=active;if(suppress||!c||!current(c)||c.deleting)return;
-  let payload;try{payload=JSON.stringify(state);}catch{return;}
+  const c=active;if(suppress||!c||!current(c)||c.deleting||ui.hasQuarantineBlocked())return;
+  let payload;try{payload=JSON.stringify(state);if(!eligiblePayload(payload)){ui.quarantineHistorical(c.key,payload);setStatus('This copy cannot be backed up safely.');return;}}catch{return;}
   if(payload===c.saved&&!c.running)return;
   c.latest=payload;
   saveLocal(c.key+':pending',{payload,base:c.revision});
@@ -74,7 +106,14 @@ async function flush(c){
   c.running=true;
   try{
     while(current(c)&&!c.deleting&&c.latest&&c.latest!==c.saved){
-      const value=c.latest,base=c.revision;setStatus('Saving to Firestore…');
+      const value=c.latest,base=c.revision;
+      const replay=readPending(c);
+      if(replay.quarantined||!eligiblePayload(value)){
+        if(!replay.quarantined&&!ui.quarantineHistorical(c.key,JSON.stringify({payload:value,base})))throw new Error('privacy quarantine failed');
+        c.latest=null;c.conflict=true;setStatus('Private old copy kept on this device; backup blocked.');return;
+      }
+      if(replay.pending&&(replay.pending.payload!==value||replay.pending.base!==base))throw new Error('pending changed before backup');
+      setStatus('Saving to Firestore…');
       const out=await runTransaction(db,async tx=>{
         if(!current(c))throw new Error('Obsolete account scope');
         const snap=await tx.get(c.ref);
@@ -130,6 +169,8 @@ onAuthStateChanged(auth,u=>{
   visible(!!u);
   if(!u){D('game-area').inert=false;replace(null,ui.browserCopy());setStatus(ui.hasGuestReadFailure()?'Browser storage could not be read. Reload before saving or importing this browser copy.':ui.hasGuestRecovery()?'Original demo progress was kept for recovery. New signed-out changes won’t be saved.':'Saved in this browser. Sign in with Google for cloud backup.');return;}
   const c={epoch:generation,uid:u.uid,ref:doc(db,'demoKid',u.uid),key:scope(u.uid),revision:0};
-  active=c;replace(c.key,readLocal(c.key));setStatus('Checking your saved progress…');void load(c);
+  active=c;const local=replaceLocal(c.key);
+  if(local?.blocked){c.conflict=true;D('game-area').inert=false;setStatus('Original local copy kept. Backup is blocked until it can be preserved safely.');return;}
+  setStatus('Checking your saved progress…');void load(c);
 });
 D('google-in').disabled=false;

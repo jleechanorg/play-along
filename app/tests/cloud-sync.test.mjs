@@ -3,7 +3,8 @@ import assert from 'node:assert/strict';
 import { createCloudSync, filterSyncRows } from '../src/cloudSync.ts';
 import { createAssistantChatModel } from '../src/assistantAdapter.ts';
 import { encodePayload } from '../src/cloudRecord.ts';
-import { DEFAULT_SESSION, SESSION_KEY, CONVERSATION_KEY } from '../src/state.ts';
+import { DEFAULT_SESSION, SESSION_KEY, CONVERSATION_KEY, shareMessage } from '../src/state.ts';
+import { buildAsk } from '../src/transport.ts';
 const guestKey = 'playalong:verified-guest:v1';
 
 const session = { ageMonths: 30, track: 'social_pretend', rung: 3, interest: 'trains' };
@@ -641,4 +642,86 @@ test('local-only derived facts never update durable account or next provider tur
   timers.fire(); await settle();
   assert.ok(b.docs.get('B').payload.includes('"ageMonths":24'));
   assert.ok(!b.docs.get('B').payload.includes('fever'));
+});
+
+test('unsafe or noncanonical same-UID pending is quarantined byte-for-byte, never replayed or rendered', async () => {
+  for (const variant of ['history','profile','malformed','uncertain']) {
+    const store=memStore(), cloud=record(accountB,2);
+    const parsed=JSON.parse(record(accountA).payload);
+    parsed.conversation.push({role:'user',text:'My toddler has a fever. Her full name is Fictional Sentinel.'},{role:'assistant',text:'Sensitive response Fictional Sentinel'});
+    if (variant==='profile') { parsed.conversation=rows; parsed.session.interest='Her full name is Fictional Sentinel'; }
+    if (variant==='uncertain') { parsed.conversation=rows; parsed.extra='unrecognized field'; }
+    const payload=variant==='malformed'?'not-json':JSON.stringify(parsed);
+    const original=JSON.stringify({payload,base:2});
+    store.setItem(pendingKey('B'),original);
+    const foreign=JSON.stringify({payload:record(accountA).payload,base:1});
+    store.setItem(pendingKey('A'),foreign);
+    const b=multiBackend({ B:cloud },'B'),h=harness(b,store);
+    h.sync.start();await settle();
+    assert.deepEqual(b.attempts,[],'unsafe pending must never transact');
+    assert.deepEqual(b.docs.get('B'),cloud);
+    assert.equal(h.sync.status(),'quarantined');
+    assert.equal(h.visible().session.interest,accountB.session.interest);
+    assert.doesNotMatch(JSON.stringify(h.visible()),/fictional sentinel|fever/i);
+    assert.doesNotMatch(JSON.stringify(shareMessage(h.visible().session,'https://example.test/')),/fictional sentinel|fever/i);
+    const messages=h.visible().conversation.map(row=>({role:row.role,content:row.text}));
+    messages.push({role:'user',content:'We smiled and clapped.'});
+    assert.doesNotMatch(JSON.stringify(buildAsk(messages,h.visible().session,'fixture-turn')),/fictional sentinel|fever/i);
+    assert.equal(store.getItem(pendingKey('B')),null);
+    assert.deepEqual(JSON.parse(store.getItem('playalong:cloud-quarantine:B')),[original]);
+    assert.equal(store.getItem(pendingKey('A')),foreign);
+    assert.equal(store.getItem('playalong:cloud-quarantine:A'),null);
+    await h.sync.keepMine();await h.sync.flush();
+    assert.deepEqual(b.attempts,[]);
+  }
+});
+
+test('quarantine storage failure leaves original pending and blocks upload', async () => {
+  const store=memStore(), original=JSON.stringify({payload:'not-json',base:1});
+  store.setItem(pendingKey('B'),original);
+  const set=store.setItem;
+  store.setItem=(key,value)=>{ if(key==='playalong:cloud-quarantine:B')throw new Error('quota');set(key,value); };
+  const b=multiBackend({ B:record(accountB) },'B'),h=harness(b,store);
+  h.sync.start();await settle();
+  assert.equal(h.sync.status(),'failed');assert.equal(h.visible(),null);
+  assert.equal(store.getItem(pendingKey('B')),original);assert.deepEqual(b.attempts,[]);
+});
+
+test('Keep mine rechecks current pending eligibility and newer deletion wins', async () => {
+  for (const tombstone of [false,true]) {
+    const store=memStore(),b=multiBackend({B:record(accountB,2)},'B');
+    store.setItem(pendingKey('B'),JSON.stringify({payload:record(accountA).payload,base:1}));
+    const h=harness(b,store);h.sync.start();await settle();assert.equal(h.sync.status(),'conflict');
+    if(tombstone)b.docs.set('B',{revision:3,payload:'',deleted:true});
+    else {
+      const parsed=JSON.parse(record(accountA).payload);parsed.session.note='My toddler has a fever. Her full name is Fictional Sentinel.';
+      store.setItem(pendingKey('B'),JSON.stringify({payload:JSON.stringify(parsed),base:1}));
+    }
+    const original=store.getItem(pendingKey('B'));
+    await h.sync.keepMine();await settle();
+    assert.deepEqual(b.attempts,[]);
+    if(tombstone){assert.equal(h.sync.status(),'deleted');assert.equal(h.visible(),null);assert.equal(b.docs.get('B').deleted,true);}
+    else {assert.equal(h.sync.status(),'quarantined');assert.doesNotMatch(JSON.stringify(h.visible()),/fictional sentinel|fever/i);assert.deepEqual(JSON.parse(store.getItem('playalong:cloud-quarantine:B')),[original]);}
+  }
+});
+
+test('authoritative cloud repeating an already quarantined pending copy stays private across restart', async () => {
+ const store=memStore(), parsed=JSON.parse(record(accountA).payload);
+ parsed.session.interest='Fictional Sentinel';parsed.session.note='Her full name is Fictional Sentinel.';
+ parsed.conversation.push({role:'user',text:'Her full name is Fictional Sentinel and she has a fever.'},{role:'assistant',text:'Fictional Sentinel has a fever.'});
+ const unsafe=JSON.stringify(parsed),original=JSON.stringify({payload:unsafe,base:3});
+ store.setItem(pendingKey('B'),original);
+ const b=multiBackend({B:{revision:3,payload:unsafe,deleted:false}},'B');
+ for(let restart=0;restart<2;restart++){
+   const h=harness(b,store);const stop=h.sync.start();await settle();
+   assert.equal(h.sync.status(),'quarantined');
+   assert.doesNotMatch(JSON.stringify(h.visible()),/fictional sentinel|fever/i);
+   assert.equal(h.visible().session.ageMonths,session.ageMonths);assert.equal(h.visible().session.rung,session.rung);
+   assert.doesNotMatch(JSON.stringify(shareMessage(h.visible().session,'https://example.test/')),/fictional sentinel|fever/i);
+   h.capture(h.visible());await h.sync.flush();await settle();
+   assert.deepEqual(b.attempts,[],'sanitized view mount must not overwrite authoritative cloud');
+   assert.equal(b.docs.get('B').payload,unsafe);
+   assert.deepEqual(JSON.parse(store.getItem('playalong:cloud-quarantine:B')),[original]);
+   stop();
+ }
 });

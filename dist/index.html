@@ -585,13 +585,13 @@ function validGuestCopy(state){
   if(state.conversation!=null&&(!Array.isArray(state.conversation)||state.conversation.length>MAX_CHAT_ROWS))return false;
   return true;
 }
-let guestRecovery=false,guestReadFailed=false,bootstrapGuestRaw=null;
+let guestRecovery=false,guestReadFailed=false,bootstrapGuestRaw=null,copyQuarantineBlocked=false;
 try{
   const raw=localStorage.getItem(key);bootstrapGuestRaw=raw;
   if(raw!==null){
     guestRecovery=true;
     const saved=JSON.parse(raw);
-    if(validGuestCopy(saved)){s=saved.intake?saved:{...saved,intake:{stage:'age',turns:[]}};composerDraft=typeof s.draftNote==='string'?s.draftNote.slice(0,240):'';s={...s,draftNote:'',awaitingSetup:false,conversation:conversation(s)};guestRecovery=false;}
+    if(validGuestCopy(saved)){const restored=restoreHistoricalCopy(key,saved,raw);s=restored.copy.intake?restored.copy:{...restored.copy,intake:{stage:'age',turns:[]}};composerDraft=typeof s.draftNote==='string'?s.draftNote.slice(0,240):'';s={...s,draftNote:'',awaitingSetup:false,conversation:conversation(s)};copyQuarantineBlocked=restored.blocked;guestRecovery=restored.blocked;}
   }
 }catch{if(!guestRecovery){guestRecovery=true;guestReadFailed=true;}}
 if(guestReadFailed)D('cloud-status').textContent='Browser storage could not be read. Reload before saving or importing this browser copy.';
@@ -695,7 +695,7 @@ function render({persist=true}={}){
   D('journal').replaceChildren();for(const a of s.history.slice(-10).reverse()){
     const li=document.createElement('li');li.textContent=catalog[a.track][0]+' · '+labels[a.result]+(a.note?' — '+a.note:'');D('journal').append(li);
   }
-  if(persist){
+  if(persist&&!copyQuarantineBlocked){
     if(copyKey!==key||!guestRecovery){try{localStorage.setItem(copyKey,JSON.stringify(s));}catch{}}
     if(typeof window!=='undefined')window.playCloudChange?.(s);
   }
@@ -733,6 +733,109 @@ function currentGame(state){
 function cleanCard(card){
  if(!card||!['title','play','watch_for'].every(k=>typeof card[k]==='string'&&card[k].trim()))return null;
  return {title:fixPronounGrammar(card.title).slice(0,100),play:repairTruncatedPlay(card.play).slice(0,400),watch_for:repairTruncatedPlay(card.watch_for).slice(0,300)};
+}
+function historicalPrivateText(text,assistant=false){
+  if(typeof text!=='string')return false;
+  const category=privateTurnCategory(text);
+  return !!category&&(!assistant||category!=='Development question'||/\b(?:developmental|milestones?|speech|talking|walking|words?|diagnos\w*|autism|pediatrician)\b/i.test(text))
+    ||/\b(?:poison control|developmental screening|beads away|both hazards|small pieces are put away|not safe play materials|medicine dose)\b/i.test(text);
+}
+function historicalPrivateValue(value,assistant=false){
+  if(typeof value==='string')return historicalPrivateText(value,assistant);
+  if(value&&typeof value==='object')return Object.values(value).some(v=>historicalPrivateValue(v,assistant));
+  return false;
+}
+function historicalRows(rows){
+  if(!Array.isArray(rows))return {rows:[],changed:false};
+  let changed=false;const clean=[];
+  for(let i=0;i<rows.length;i++){
+    const row=rows[i],next=rows[i+1];
+    if(!row){clean.push(row);continue;}
+    const unsafe=historicalPrivateValue(row,row.role==='assistant');
+    const paired=row.role==='user'&&next?.role==='assistant'&&historicalPrivateValue(next,true);
+    if(!unsafe&&!paired){clean.push(row);continue;}
+    changed=true;
+    const label=row.role==='user'&&Object.values(labels).find(v=>row.text===v||String(row.text).startsWith(v+'. Parent observed: '));
+    if(row.role==='user'){
+      clean.push({role:'user',text:label||'Private details omitted',privateTurn:true});
+      if(next?.role==='assistant'){i++;clean.push({role:'assistant',text:(label?'✓ Recorded: '+label+'. ':'')+'Private reply omitted.',privateTurn:true});}
+    }else clean.push({role:'assistant',text:'Private reply omitted.',privateTurn:true});
+  }
+  return {rows:clean,changed};
+}
+// Only fields actually written by the legacy app belong in its durable copy.
+// Unknown or non-scalar extras remain in the quarantined original, never backup.
+function historicalShape(value){
+  const numeric=new Set(['start','track','nextId','probe','storyVariant','againVariant','id','rung','r','variant','cycle','months','minutes']);
+  const booleans=new Set(['awaitingSetup','privateTurn']);
+  const scalars=(o,keys)=>{
+    if(!o||typeof o!=='object'||Array.isArray(o))return {};
+    return Object.fromEntries(Object.entries(o).filter(([k,v])=>keys.includes(k)&&(v==null||(numeric.has(k)?Number.isSafeInteger(v):booleans.has(k)?typeof v==='boolean':typeof v==='string'))));
+  };
+  const flex=o=>{const f=scalars(o,['minutes','energy','materials','mode','months','interest']);if(f.mode!=null&&f.mode!=='no-toy')delete f.mode;if(f.energy!=null&&!['calm','big'].includes(f.energy))delete f.energy;return f;};
+  const row=o=>{
+    const out=scalars(o,['role','text','gameTitle','privateTurn']);
+    if(o?.card!=null)out.card=scalars(o.card,['title','play','watch_for']);
+    if(o?.cardSnapshot!=null)out.cardSnapshot=scalars(o.cardSnapshot,['title','setup','script']);
+    return out;
+  };
+  const out=scalars(value,['start','track','nextId','probe','draftNote','awaitingSetup','context','childStory','storyVariant','againVariant']);
+  if(out.probe!=null&&!Number.isSafeInteger(out.probe))delete out.probe;
+  if(Array.isArray(value.history))out.history=value.history.map(v=>scalars(v,['id','track','rung','variant','result','note']));
+  if(value.intake!=null){out.intake=scalars(value.intake,['stage','months','interest','error']);if(Array.isArray(value.intake.turns))out.intake.turns=value.intake.turns.map(v=>scalars(v,['role','text','privateTurn']));}
+  if(value.override!=null){out.override=scalars(value.override,['track','r','variant','cycle','title','prompt','script','watch','why']);if(value.override.flex!=null)out.override.flex=flex(value.override.flex);}
+  else if(value.override===null)out.override=null;
+  if(value.flex!=null)out.flex=flex(value.flex);
+  if(Array.isArray(value.conversation))out.conversation=value.conversation.map(row);
+  // Keep ordinary insertion order; omission of unknown fields is the only
+  // reason equal JSON contents should differ here.
+  const ordered=Object.fromEntries(Object.keys(value).filter(k=>Object.hasOwn(out,k)).map(k=>[k,out[k]]));
+  return ordered;
+}
+function inspectHistoricalCopy(original){
+  if(!original||typeof original!=='object')return {copy:original,changed:false};
+  const value=historicalShape(original);
+  const sortedJson=v=>JSON.stringify(v,(_key,item)=>item&&typeof item==='object'&&!Array.isArray(item)?Object.fromEntries(Object.keys(item).sort().map(k=>[k,item[k]])):item);
+  const shapeChanged=sortedJson(value)!==sortedJson(original);
+  if(!validGuestCopy(value))return {copy:fresh(),changed:true};
+  const chat=historicalRows(value.conversation),intake=historicalRows(value.intake?.turns);
+  const hasPrivate=chat.changed||intake.changed||historicalPrivateText(value.intake?.interest)||(Array.isArray(value.history)&&value.history.some(row=>historicalPrivateText(row?.note)));
+  let changed=hasPrivate||shapeChanged;const copy={...value};
+  if(chat.changed)copy.conversation=chat.rows;
+  if(value.intake){
+    const interest=String(value.intake.interest||'').trim().toLowerCase();
+    const derived=!!interest&&Array.isArray(value.conversation)&&value.conversation.some(row=>row?.role==='user'&&historicalPrivateValue(row)&&String(row.text||'').toLowerCase().includes(interest));
+    const privateInterest=intake.changed||derived||historicalPrivateText(value.intake.interest);
+    if(intake.changed||privateInterest){
+      copy.intake={...value.intake,turns:intake.rows,...(privateInterest?{interest:null}:{})};changed=true;
+    }
+  }
+  if(Array.isArray(value.history))copy.history=value.history.map(row=>{
+    if(!historicalPrivateText(row.note))return row;
+    changed=true;return {...row,note:''};
+  });
+  // Old derived cards and context may contain a shortened fragment of a
+  // sensitive turn. Drop these suggestions, never the explicit practice receipt.
+  for(const k of ['override','flex','context','childStory','draftNote']){
+    if(Object.hasOwn(copy,k)&&(historicalPrivateValue(copy[k])||hasPrivate)){
+      delete copy[k];changed=true;
+    }
+  }
+  return {copy:changed?copy:original,changed};
+}
+function quarantineHistorical(scope,raw){
+  const q=scope+':private-quarantine';
+  try{
+    const existing=JSON.parse(localStorage.getItem(q)||'[]');
+    if(!Array.isArray(existing)||!existing.every(v=>typeof v==='string'))return false;
+    const saved=JSON.stringify(existing.includes(raw)?existing:[...existing,raw]);
+    localStorage.setItem(q,saved);
+    return localStorage.getItem(q)===saved;
+  }catch{return false;}
+}
+function restoreHistoricalCopy(scope,value,raw=JSON.stringify(value)){
+  const safe=inspectHistoricalCopy(value);
+  return {...safe,blocked:safe.changed&&!quarantineHistorical(scope,raw)};
 }
 function conversation(state,display=false){
  if(!Array.isArray(state.conversation))return [];
@@ -1057,7 +1160,7 @@ function coachTurn(message,fallback,context=s,isOutcome=false,localOnly=false,ad
  const rows=persistConversation([...(s.conversation??[]),{role:'user',text:message},assistant]);
  if(!localByRule&&!quotaPaused&&rows.includes(assistant)){
   const game=currentGame(context);
-  const history=rows.filter(row=>row!==assistant&&row.privateTurn!==true).slice(-7,-1).map(row=>({role:row.role,text:String(row.text).slice(0,280)}));
+  const history=historicalRows(rows).rows.filter(row=>row!==assistant&&row.privateTurn!==true).slice(-7,-1).map(row=>({role:row.role,text:String(row.text).slice(0,280)}));
   coachQueue.push({generation:scopeEpoch,guest:copyKey===key,age:context.flex?.months??context.intake.months,
    track:COACH_TRACKS[context.override?.track??context.track],rung:game.rung,message,assistant,isOutcome,
    advance:advance?{title:game.title,variation:overrideGame(context,'different').title}:null,interest:(context.intake?.interest||'').slice(0,120)||null,
@@ -1295,8 +1398,9 @@ const sharedRoundStarted=applyShareLink();
 render();
 if(sharedRoundStarted){try{if(localStorage.getItem(key)===JSON.stringify(s))consumeShareLink();}catch{}}
 if(typeof window!=='undefined')window.playTrails={
-  switchCopy(scopedKey,value){resetCoachScope();copyKey=scopedKey||key;s=value||fresh();composerDraft=typeof s.draftNote==='string'?s.draftNote.slice(0,240):'';s={...s,draftNote:'',awaitingSetup:false,conversation:conversation(s)};D('note').value='';refreshGuestRecovery();render();},
-  browserCopy(){if(guestRecovery)return null;try{return JSON.parse(localStorage.getItem(key))||fresh();}catch{return fresh();}},
+  switchCopy(scopedKey,value,raw,blocked=false){resetCoachScope();copyKey=scopedKey||key;const restored=restoreHistoricalCopy(copyKey,value||fresh(),raw);s=restored.copy;copyQuarantineBlocked=blocked||restored.blocked;composerDraft=typeof s.draftNote==='string'?s.draftNote.slice(0,240):'';s={...s,draftNote:'',awaitingSetup:false,conversation:conversation(s)};D('note').value='';refreshGuestRecovery();render();return {changed:restored.changed,blocked:copyQuarantineBlocked};},
+  browserCopy(){if(guestRecovery)return null;try{const raw=localStorage.getItem(key),restored=restoreHistoricalCopy(key,JSON.parse(raw)||fresh(),raw);return restored.blocked?null:restored.copy;}catch{return fresh();}},
+  inspectHistoricalCopy,quarantineHistorical,hasQuarantineBlocked:()=>copyQuarantineBlocked,
   hasGuestRecovery:()=>guestRecovery,showToast,hideToast,
   hasGuestReadFailure:()=>guestReadFailed,
   validGuestCopy,

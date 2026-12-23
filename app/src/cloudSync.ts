@@ -9,7 +9,7 @@
 // through applyRecord, and delete is a tombstone. Local-only safety /
 // concern / disengaged turns never enter the payload.
 import { applyRecord, decodePayload, encodePayload, readRecord, type ApplyResult, type CloudRecord } from './cloudRecord.ts';
-import { localTurnSignal, sensitiveReplySignal } from './logic.ts';
+import { localTurnSignal, sensitiveReplySignal, medicalSignal, developmentalConcern, privacySignal, emergencySignal, dangerousMaterial, physicalDangerSignal, safetyMouthSignal, faceCoveringSignal, windowFallSignal } from './logic.ts';
 import { DEFAULT_SESSION, type KV, type Row } from './state.ts';
 import type { Session } from './transport.ts';
 
@@ -22,7 +22,7 @@ export interface CloudBackend {
 }
 
 export type CloudStatus =
-  | 'signed-out' | 'checking' | 'ready' | 'saved' | 'saving' | 'conflict' | 'failed' | 'deleted';
+  | 'signed-out' | 'checking' | 'ready' | 'saved' | 'saving' | 'conflict' | 'failed' | 'deleted' | 'quarantined';
 
 export const CLOUD_STATUS_TEXT: Record<CloudStatus, string> = {
   'signed-out': 'Saved in this browser. Sign in with Google to back up your progress.',
@@ -33,6 +33,7 @@ export const CLOUD_STATUS_TEXT: Record<CloudStatus, string> = {
   conflict: 'Another device changed your progress. Your unsynced copy is still in this browser.',
   failed: 'Cloud save failed. Your progress is still in this browser.',
   deleted: 'Deleted your saved progress.',
+  quarantined: 'An old unsynced copy could not be backed up safely. Its original is kept only in this browser.',
 };
 
 export interface LocalCopy { session: Session; conversation: Row[] }
@@ -55,6 +56,7 @@ export function filterSyncRows(rows: readonly Row[]): Row[] {
 }
 
 const pendingKey = (uid: string) => `playalong:cloud-pending:${uid}`;
+const quarantineKey = (uid: string) => `playalong:cloud-quarantine:${uid}`;
 // Never interpret the old generic session/conversation keys as guest data:
 // previous Expo versions also wrote cloud restores there.
 export const VERIFIED_GUEST_KEY = 'playalong:verified-guest:v1';
@@ -95,6 +97,7 @@ export function createCloudSync(opts: {
   let accountReady = false;
   let revision = 0;
   let saved = '';
+  let safeRestoreProjection: string | null = null; // a sanitized restore alone is never a write
   let latest: string | null = null;
   let running = false;
   let uncertain = false; // an attempted save may have committed without acknowledgement
@@ -106,12 +109,62 @@ export function createCloudSync(opts: {
   const setStatus = (s: CloudStatus) => { status = s; opts.onStatus?.(s); };
   const current = (e: number, u: string) => epoch === e && uid === u;
   const ready = (g: number) => authKnown && generation === g && (uid === null || accountReady);
-  const readPending = (u: string): { payload: string; base: number } | null => {
+  // A pending payload is replayable only if it is the exact current canonical
+  // encoding, with no recognized private free-text in its saved fields.
+  const privateText = (text: string, assistant = false): boolean => medicalSignal(text)
+    || (developmentalConcern(text) && (!assistant || /\b(?:developmental|milestones?|speech|talking|walking|words?|diagnos\w*|autism|pediatrician)\b/i.test(text))) || privacySignal(text)
+    || emergencySignal(text) || !!dangerousMaterial(text) || physicalDangerSignal(text)
+    || safetyMouthSignal(text) || faceCoveringSignal(text) || windowFallSignal(text) || sensitiveReplySignal(text)
+    || /\b(?:full name|home address|(?:his|her|their|my child(?:'s)?) name is|phone number|email address|date of birth)\b/i.test(text);
+  const eligiblePayload = (payload: string): boolean => {
     try {
-      const raw = JSON.parse(opts.store.getItem(pendingKey(u)) ?? 'null') as { payload?: unknown; base?: unknown } | null;
-      return raw && typeof raw.payload === 'string' && Number.isSafeInteger(raw.base)
-        ? { payload: raw.payload, base: raw.base as number } : null;
-    } catch { return null; }
+      const copy = decode(payload);
+      if (!copy || encode(copy) !== payload) return false;
+      const { interest, materials, note, constraints } = copy.session;
+      return ![interest, materials, note, constraints].some(v => typeof v === 'string' && privateText(v))
+        && !copy.conversation.some(row => privateText(row.text, row.role === 'assistant') || (row.gameTitle && privateText(row.gameTitle, true)));
+    } catch { return false; }
+  };
+  // Preserve exact original bytes in a UID-bound local-only list, then
+  // remove the active slot only after verified storage readback. Neither
+  // a failed write nor a changed original can become a silent discard.
+  const quarantineRaw = (u: string, raw: string) => {
+    const key = quarantineKey(u);
+    const existing = JSON.parse(opts.store.getItem(key) ?? '[]') as unknown;
+    if (!Array.isArray(existing) || !existing.every(v => typeof v === 'string')) throw new Error('invalid quarantine storage');
+    const next = JSON.stringify(existing.includes(raw) ? existing : [...existing, raw]);
+    opts.store.setItem(key, next);
+    if (opts.store.getItem(key) !== next) throw new Error('quarantine write unconfirmed');
+    if (opts.store.getItem(pendingKey(u)) === raw) {
+      opts.store.removeItem(pendingKey(u));
+      if (opts.store.getItem(pendingKey(u)) !== null) throw new Error('pending changed during quarantine');
+    }
+  };
+  const quarantinedCloudMatch = (u: string, payload: string): boolean => {
+    if (!payload) return false;
+    try {
+      const originals = JSON.parse(opts.store.getItem(quarantineKey(u)) ?? '[]');
+      return Array.isArray(originals) && originals.some(raw => {
+        try {
+          const prior = JSON.parse(raw);
+          return prior?.payload === payload || (typeof prior?.payload === 'string'
+            && JSON.stringify(JSON.parse(prior.payload)) === JSON.stringify(JSON.parse(payload)));
+        } catch { return false; }
+      });
+    } catch { return false; }
+  };
+  const readPending = (u: string): { pending: { payload: string; base: number } | null; quarantined: boolean } => {
+    const raw = opts.store.getItem(pendingKey(u));
+    if (raw === null) return { pending: null, quarantined: false };
+    try {
+      const value = JSON.parse(raw) as { payload?: unknown; base?: unknown } | null;
+      if (value && Object.keys(value).length === 2 && typeof value.payload === 'string'
+        && Number.isSafeInteger(value.base) && (value.base as number) >= 0 && eligiblePayload(value.payload))
+        return { pending: { payload: value.payload, base: value.base as number }, quarantined: false };
+    } catch { /* uncertain bytes stay local */ }
+    quarantineRaw(u, raw);
+    if (opts.store.getItem(pendingKey(u)) !== null) throw new Error('pending changed during quarantine');
+    return { pending: null, quarantined: true };
   };
   const writePending = (u: string, payload: string, base: number) => {
     try { opts.store.setItem(pendingKey(u), JSON.stringify({ payload, base })); } catch { /* best-effort */ }
@@ -120,6 +173,33 @@ export function createCloudSync(opts: {
   const encode = (copy: LocalCopy) => encodePayload(copy.session, filterSyncRows(copy.conversation));
   const empty = encode({ session: DEFAULT_SESSION, conversation: [] });
   const decode = (payload: string) => decodePayload({ revision: 0, payload, deleted: false });
+  // If a quarantined pending copy has already reached the cloud, don't
+  // resurrect private fields through a restore (or auto-upload the cleanup).
+  const restoreView = (cloud: CloudRecord, quarantined: boolean): LocalCopy | null => {
+    const copy = decodePayload(cloud);
+    safeRestoreProjection = null;
+    if (!copy || !quarantined || eligiblePayload(cloud.payload)) return copy;
+    const raw = JSON.parse(cloud.payload) as { conversation?: Row[] };
+    const sources = Array.isArray(raw.conversation) ? raw.conversation.filter(r => r?.role === 'user' && typeof r.text === 'string' && (localTurnSignal(r.text) || privateText(r.text))).map(r => r.text.toLowerCase()) : [];
+    const unsafe = (text: string | undefined) => !!text && (privateText(text) || sources.some(source => source.includes(text.toLowerCase())));
+    const session = { ...copy.session };
+    if (unsafe(session.interest)) session.interest = DEFAULT_SESSION.interest;
+    if (unsafe(session.materials)) delete session.materials;
+    if (unsafe(session.note)) delete session.note;
+    if (unsafe(session.constraints)) delete session.constraints;
+    const rows: Row[] = [];
+    for (let i = 0; i < copy.conversation.length; i++) {
+      const row = copy.conversation[i];
+      if (privateText(row.text, row.role === 'assistant') || unsafe(row.gameTitle)) {
+        if (row.role === 'user' && copy.conversation[i + 1]?.role === 'assistant') i++;
+        continue;
+      }
+      rows.push(row);
+    }
+    const visible = { session, conversation: rows };
+    safeRestoreProjection = encode(visible);
+    return visible;
+  };
   const canonicalGuest = (payload: string): string | null => {
     try {
       const copy = decode(payload);
@@ -155,6 +235,14 @@ export function createCloudSync(opts: {
     try {
       while (current(e, u) && !deleting && latest && (latest !== saved || uncertain)) {
         const value = latest; const base = revision;
+        const replay = readPending(u);
+        if (replay.quarantined || !eligiblePayload(value)) {
+          if (!replay.quarantined) quarantineRaw(u, JSON.stringify({ payload: value, base }));
+          latest = null; uncertain = false;
+          setStatus('quarantined'); return;
+        }
+        if (replay.pending && (replay.pending.payload !== value || replay.pending.base !== base))
+          throw new Error('pending copy changed before flush');
         uncertain = true;
         setStatus('saving');
         const out = await opts.backend.transact(u, old => {
@@ -162,7 +250,7 @@ export function createCloudSync(opts: {
           return applyRecord(old, { revision: base, payload: value, deleteProgress: false });
         });
         if (!current(e, u)) return;
-        revision = out.revision; saved = out.payload;
+        revision = out.revision; saved = out.payload; safeRestoreProjection = null;
         uncertain = false;
         if (latest === saved) { latest = null; clearPending(u); }
         else if (latest !== null) writePending(u, latest, revision);
@@ -184,10 +272,11 @@ export function createCloudSync(opts: {
       if (!current(e, u)) return;
       revision = cloud.revision; saved = cloud.payload;
       uncertain = false;
-      let pending = discardPending ? null : readPending(u);
+      const restored = readPending(u);
+      let pending = discardPending ? null : restored.pending;
       // A newer deletion is authoritative over older pending content.
-      if (cloud.deleted && pending && pending.base < cloud.revision) pending = null;
-      if (!pending || pending.payload === cloud.payload || discardPending) clearPending(u);
+      if (cloud.deleted && pending && pending.base < cloud.revision) { clearPending(u); pending = null; }
+      if (pending?.payload === cloud.payload || (discardPending && restored.pending)) clearPending(u);
       if (pending && pending.payload !== cloud.payload) {
         // Unsynced local copy: keep it visible, never silently overwrite.
         latest = pending.payload;
@@ -199,7 +288,7 @@ export function createCloudSync(opts: {
         return;
       }
       latest = null;
-      if (cloud.revision === 0 && guestImport && !discardPending) {
+      if (cloud.revision === 0 && guestImport && !discardPending && !restored.quarantined) {
         // Only an observed guest -> account transition can import this
         // previously captured guest payload; startup/account A -> B cannot.
         replaceView(decode(guestImport), false);
@@ -209,9 +298,10 @@ export function createCloudSync(opts: {
         await flush();
         return;
       }
-      replaceView(decodePayload(cloud), false);
+      const quarantined = restored.quarantined || quarantinedCloudMatch(u, cloud.payload);
+      replaceView(restoreView(cloud, quarantined), false);
       accountReady = true;
-      setStatus(cloud.deleted ? 'deleted' : cloud.revision === 0 ? 'ready' : 'saved');
+      setStatus(quarantined ? 'quarantined' : cloud.deleted ? 'deleted' : cloud.revision === 0 ? 'ready' : 'saved');
     } catch {
       if (current(e, u)) setStatus('failed');
     }
@@ -235,7 +325,7 @@ export function createCloudSync(opts: {
         if (authKnown && next === uid) return;
         const guestImport = authKnown && uid === null ? guestPayload : null;
         authKnown = true;
-        epoch++; uid = next; revision = 0; saved = ''; latest = null;
+        epoch++; uid = next; revision = 0; saved = ''; latest = null; safeRestoreProjection = null;
         running = false; uncertain = false; restoreIntent = null;
         deleting = false; resolving = false; accountReady = false;
         if (timer != null) { clearTimer(timer); timer = null; }
@@ -273,7 +363,7 @@ export function createCloudSync(opts: {
       if (!accountReady || deleting || resolving || status === 'conflict' || status === 'checking') return;
       let payload: string;
       try { payload = encode(copy); } catch { return; }
-      const matchesSaved = payload === saved || (payload === empty && saved === '');
+      const matchesSaved = payload === saved || payload === safeRestoreProjection || (payload === empty && saved === '');
       if (matchesSaved && !running && !uncertain) {
         // A proven-unsent edit reverted to the confirmed cloud: cancel
         // its pending copy and debounce, not merely the last capture.
@@ -295,7 +385,8 @@ export function createCloudSync(opts: {
     flush,
     async loadCloud() {
       const u = uid; if (!u || running || deleting || resolving || status === 'checking') return;
-      clearPending(u); latest = null;
+      try { readPending(u); clearPending(u); latest = null; }
+      catch { setStatus('failed'); return; }
       await load(u, epoch, true);
     },
     async keepMine() {
@@ -308,6 +399,17 @@ export function createCloudSync(opts: {
       try {
         const cloud = readRecord(await opts.backend.load(u));
         if (!current(e, u) || !latest) return;
+        const restored = readPending(u);
+        if (restored.quarantined || !eligiblePayload(latest)) {
+          if (!restored.quarantined) quarantineRaw(u, JSON.stringify({ payload: latest, base: revision }));
+          latest = null; uncertain = false; revision = cloud.revision; saved = cloud.payload;
+          replaceView(restoreView(cloud, true), false); setStatus('quarantined'); return;
+        }
+        if (!restored.pending || restored.pending.payload !== latest) throw new Error('pending copy changed before rebase');
+        if (cloud.deleted && cloud.revision > restored.pending.base) {
+          revision = cloud.revision; saved = ''; latest = null; uncertain = false;
+          clearPending(u); replaceView(null, false); setStatus('deleted'); return;
+        }
         revision = cloud.revision; saved = cloud.payload;
         uncertain = false;
         writePending(u, latest, revision);
@@ -328,7 +430,7 @@ export function createCloudSync(opts: {
           return applyRecord(old, { revision: base, payload: '', deleteProgress: true });
         });
         if (!current(e, u)) return;
-        revision = out.revision; saved = ''; latest = null; uncertain = false;
+        revision = out.revision; saved = ''; latest = null; uncertain = false; safeRestoreProjection = null;
         clearPending(u);
         replaceView(null, false);
         setStatus('deleted');
