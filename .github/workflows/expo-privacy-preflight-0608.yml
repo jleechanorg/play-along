@@ -1,0 +1,38 @@
+name: PlayAlong Expo local-only privacy proof
+
+on:
+  push:
+    branches: [test/jlc-wa-pa-privacy-0608]
+
+permissions:
+  contents: read
+
+jobs:
+  expo-privacy-proof:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+          fetch-depth: 2
+      - name: Verify exact candidate and proof-only delta
+        run: |
+          test "$(git rev-parse HEAD^)" = "d6c60b10799fa44a17264426e8d8b9559aebaf6a"
+          test "$(git diff --name-only HEAD^ HEAD)" = ".github/workflows/expo-privacy-preflight-0608.yml"
+          test "$(git rev-parse HEAD^:app/src/assistantAdapter.ts)" = "c230a321c327ea605022a3033b93e7d0ec288c0f"
+          test "$(git rev-parse HEAD^:app/src/transport.ts)" = "44935392534dbc05b25010cfb591ea10f0844cbe"
+          test "$(git rev-parse HEAD^:app/tests/cloud-sync.test.mjs)" = "8f820c5ed74c39420db79db958c18dfdfd5a2797"
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: 22.14.0
+      - run: node scripts/check.mjs
+      - run: node scripts/harness.mjs
+      - run: npm ci --ignore-scripts --no-audit --no-fund
+        working-directory: app
+      - run: npm test
+        working-directory: app
+      - run: npm run typecheck
+        working-directory: app
+      - run: cargo test --locked
+        working-directory: rust-backend
