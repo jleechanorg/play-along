@@ -1,0 +1,31 @@
+name: PlayAlong isolated two-account web proof
+
+on:
+  push:
+    branches: [test/jlc-wa-pa-webscope-0438]
+
+permissions:
+  contents: read
+
+jobs:
+  web-scope-proof:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+          fetch-depth: 2
+      - name: Verify exact candidate and proof-only delta
+        run: |
+          test "$(git rev-parse HEAD^)" = "7e1f398d005b6f07b1b610c0e1b708e49bcec396"
+          test "$(git diff --name-only HEAD^ HEAD)" = ".github/workflows/webscope-preflight-0438.yml"
+          test "$(git rev-parse HEAD^:dist/cloud.mjs)" = "d0c9e760d70b9428eee0caaada0e80981b3749e2"
+          test "$(git rev-parse HEAD^:scripts/harness.mjs)" = "dee23cee35e2de9e447ea7b1fc13adc421e31d47"
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: 22.14.0
+      - run: node scripts/check.mjs
+      - run: node scripts/harness.mjs
+      - run: cargo test --locked
+        working-directory: rust-backend
