@@ -4,6 +4,7 @@ import {readFileSync} from 'node:fs';
 import vm from 'node:vm';
 import assert from 'node:assert';
 import {readRecord,applyRecord} from '../dist/persistence.mjs';
+import {prepareErase,readEraseReceipt,eraseAcknowledged,finishErase,readEraseEpoch,abandonErase,abandonMarkerKey} from '../dist/erasure.mjs';
 
 const html=readFileSync(new URL('../dist/index.html',import.meta.url),'utf8');
 const script=[...html.matchAll(/<script>([\s\S]*?)<\/script>/g)][0][1];
@@ -65,7 +66,7 @@ function boot(storage,search='',opts={}){
    const rem=opts.quotaRemaining??9;
    return Promise.resolve({ok:true,json:async()=>({service:'playalong-rust',live_ai:true,live_ai_guest:true,
     quota:{used:10-rem,limit:10,remaining:rem,scope:'browser',service_remaining:119}})});},
-  crypto,AbortSignal,URL,Blob};
+  crypto,AbortSignal,URL,Blob,prepareErase,readEraseReceipt,eraseAcknowledged,finishErase,readEraseEpoch,abandonErase,abandonMarkerKey};
  vm.createContext(sandbox);vm.runInContext(script,sandbox);
  return {sandbox,byId,body,gameArea,aiHistory,gameCard,childTaps,quick,copied,fetches,window,location,outcomes:()=>walk(gameCard).filter(e=>'result' in e.dataset),
   submit(text){byId['note'].value=text;
@@ -192,9 +193,9 @@ const raceARecord={revision:3,payload:JSON.stringify(raceState('dinosaurs',senti
 const raceTick=()=>new Promise(setImmediate);
 function raceFixture(opts={}){
  const guest=raceState('trains','Independent guest round');
- const storage=new Map([[KEY,opts.guestRaw??JSON.stringify(guest)]]);
+ const storage=opts.storage??new Map([[KEY,opts.guestRaw??JSON.stringify(guest)]]);
  const page=boot(storage,'',{chatResponse:opts.chatResponse});
- const docs=new Map([[raceA,{...raceARecord}],[raceB,{...raceTombstone}]]);
+ const docs=opts.docs??new Map([[raceA,{...raceARecord}],[raceB,{...raceTombstone}]]);
  const writes=[],transactions=[];
  const auth={currentUser:null};let notify;
  const snap=uid=>{const value=docs.get(uid);return {exists:()=>!!value,data:()=>({...value})};};
@@ -500,6 +501,282 @@ for(const action of ['switch','reset','delete']){
  assert.deepEqual(JSON.parse(f.storage.get(key)),[unknown,future,noncanonical],'explicit '+action+' prunes only verified exact duplicate');
  assert.deepEqual(JSON.parse(f.storage.get(other)),[duplicate]);
 }
+// A newer failed queue write supersedes the older queued intent in this
+// controller even if an already-committed save's acknowledgement arrives.
+{
+ const gate=Promise.withResolvers(),f=raceFixture({commitGate:()=>gate.promise});
+ f.emit(raceA);await raceTick();
+ f.page.byId.track.onchange({target:{value:1}});await raceTick();
+ assert.deepEqual(f.transactions,[raceA]);
+ f.page.byId.track.onchange({target:{value:2}});
+ const pendingKey=raceKey(raceA)+':pending',queued=f.storage.get(pendingKey);
+ assert.equal(JSON.parse(JSON.parse(queued).payload).track,2);
+ const set=f.storage.set.bind(f.storage);
+ f.storage.set=(k,v)=>{if(k===pendingKey)throw new Error('simulated quota');return set(k,v);};
+ f.page.byId.track.onchange({target:{value:3}});
+ assert.equal(f.storage.get(pendingKey),queued,'failed update preserves old pending bytes');
+ f.storage.set=set;
+ gate.resolve();await raceTick();await raceTick();
+ f.page.byId['cloud-retry'].click();await raceTick();
+ assert.deepEqual(f.transactions,[raceA],'older acknowledgement cannot dispatch superseded queued state');
+ assert.equal(f.storage.get(pendingKey),queued,'older acknowledgement cannot rewrite superseded pending state');
+ assert.equal(JSON.parse(f.docs.get(raceA).payload).track,1);
+ assert.match(f.page.byId['cloud-status'].textContent,/latest change could not be queued/);
+ f.page.byId.track.onchange({target:{value:3}});await raceTick();await raceTick();
+ assert.deepEqual(f.transactions,[raceA,raceA],'new verified user intent may recover');
+ assert.equal(JSON.parse(f.docs.get(raceA).payload).track,3);
+ assert.equal(f.storage.has(pendingKey),false);
+}
+{
+ const gate=Promise.withResolvers(),f=raceFixture({txGate:()=>gate.promise});
+ f.emit(raceA);await raceTick();
+ f.page.byId.track.onchange({target:{value:1}});await raceTick();
+ f.page.byId.track.onchange({target:{value:2}});
+ const key=raceKey(raceA)+':pending',older=f.storage.get(key),set=f.storage.set.bind(f.storage);
+ f.storage.set=(k,v)=>{if(k===key)throw Error('quota');return set(k,v);};
+ f.page.byId.track.onchange({target:{value:3}});
+ f.storage.set=set;gate.resolve();await raceTick();await raceTick();
+ assert.deepEqual(f.transactions,[raceA]);assert.deepEqual(f.writes,[],'failed newer intent aborts older transaction before set');
+ assert.equal(f.storage.get(key),older);
+}
+{
+ const f=raceFixture();f.emit(raceA);await raceTick();
+ const key=raceKey(raceA)+':pending',raw=JSON.stringify({payload:raceARecord.payload,base:3});f.storage.set(key,raw);
+ const remove=f.storage.delete.bind(f.storage);
+ f.storage.delete=k=>k===key?false:remove(k);
+ f.page.window.playCloudChange(JSON.parse(raceARecord.payload));await raceTick();
+ assert.equal(f.storage.get(key),raw,'failed pending removal keeps old bytes');
+ assert.deepEqual(f.transactions,[]);assert.match(f.page.byId['cloud-status'].textContent,/latest change could not be queued/);
+}
+const waitUntil=async(predicate,label)=>{
+ for(let i=0;i<1000;i++){if(predicate())return;await new Promise(r=>setTimeout(r,1));}
+ assert.fail('Timed out: '+label);
+};
+const accountEraseKeys=uid=>[raceKey(uid),raceKey(uid)+':pending',raceKey(uid)+':private-quarantine'];
+const seedErase=(f)=>{
+ const [active,pending,quarantine]=accountEraseKeys(raceA);
+ f.storage.set(active,'malformed active');f.storage.set(pending,'malformed pending');f.storage.set(quarantine,'malformed recovery');
+ for(const k of accountEraseKeys(raceB))f.storage.set(k,'foreign exact original');
+ return accountEraseKeys(raceA);
+};
+{
+ const f=raceFixture();f.emit(raceA);await raceTick();
+ const keys=seedErase(f),guest=f.storage.get(KEY),guestId=f.storage.get('playalong-guest-quota-id');
+ await f.page.byId['cloud-erase'].onclick();
+ assert.equal(f.docs.get(raceA).deleted,true,'explicit erase must establish tombstone');
+ assert.deepEqual(f.transactions,[raceA]);assert.ok(keys.every(k=>!f.storage.has(k)));
+ assert.equal(f.storage.has(raceKey(raceA)+':erase'),false);assert.equal(f.storage.get(KEY),guest);
+ assert.equal(f.storage.get('playalong-guest-quota-id'),guestId);
+ assert.ok(accountEraseKeys(raceB).every(k=>f.storage.get(k)==='foreign exact original'));
+ assert.match(f.page.byId['cloud-status'].textContent,/Erased saved play and local recovery/);
+}
+{
+ const gate=Promise.withResolvers(),f=raceFixture({commitGate:()=>gate.promise});
+ f.emit(raceA);await raceTick();const keys=seedErase(f);
+ const erasing=f.page.byId['cloud-erase'].onclick();
+ await waitUntil(()=>f.writes.length===1,'erase commit before acknowledgement');
+ gate.reject(Error('simulated lost acknowledgement'));await erasing;
+ assert.ok(keys.every(k=>f.storage.has(k)),'no local removal before acknowledged tombstone');
+ assert.ok(f.storage.has(raceKey(raceA)+':erase'));
+ const restarted=raceFixture({storage:f.storage,docs:f.docs});restarted.emit(raceA);
+ await waitUntil(()=>!f.storage.has(raceKey(raceA)+':erase'),'reload exact tombstone local completion');
+ assert.ok(keys.every(k=>!f.storage.has(k)));assert.deepEqual(restarted.transactions,[]);
+}
+{
+ const f=raceFixture();f.emit(raceA);await raceTick();const keys=seedErase(f);
+ const remove=f.storage.delete.bind(f.storage);f.storage.delete=k=>k===keys[1]?false:remove(k);
+ await f.page.byId['cloud-erase'].onclick();
+ assert.equal(f.docs.get(raceA).deleted,true);assert.match(f.page.byId['cloud-status'].textContent,/Local erasure is not confirmed/);
+ assert.equal(f.storage.get(keys[1]),'malformed pending');
+ f.storage.delete=remove;f.page.byId['cloud-retry'].click();
+ await waitUntil(()=>!f.storage.has(raceKey(raceA)+':erase'),'same revision cleanup retry');
+ assert.ok(keys.every(k=>!f.storage.has(k)));assert.deepEqual(f.transactions,[raceA]);
+}
+{
+ const gate=Promise.withResolvers(),f=raceFixture({commitGate:()=>gate.promise});
+ f.emit(raceA);await raceTick();const keys=seedErase(f);
+ const erasing=f.page.byId['cloud-erase'].onclick();await waitUntil(()=>f.writes.length===1,'erase awaiting acknowledgement');
+ f.storage.set(keys[1],'new unreviewed original');gate.resolve();await erasing;
+ assert.equal(f.storage.get(keys[1]),'new unreviewed original');assert.ok(keys.every(k=>f.storage.has(k)));
+ assert.match(f.page.byId['cloud-status'].textContent,/Local erasure is not confirmed/);
+}
+{
+ const gate=Promise.withResolvers(),f=raceFixture({txGate:()=>gate.promise});
+ f.emit(raceA);await raceTick();const keys=seedErase(f);
+ const erasing=f.page.byId['cloud-erase'].onclick();await waitUntil(()=>f.transactions.length===1,'erase awaiting read');
+ // Use a clean B scope to distinguish UI authority from A's preserved marker.
+ for(const k of accountEraseKeys(raceB))f.storage.delete(k);
+ f.emit(raceB);await raceTick();gate.resolve();await erasing;
+ assert.equal(f.docs.get(raceA).deleted,false);assert.deepEqual(f.docs.get(raceB),raceTombstone);
+ assert.ok(keys.every(k=>f.storage.has(k)));assert.ok(f.storage.has(raceKey(raceA)+':erase'));
+}
+{
+ const f=raceFixture();f.emit(null);await raceTick();
+ const guestId=f.storage.get('playalong-guest-quota-id'),keys=[KEY,KEY+':pending',KEY+':private-quarantine'];
+ f.storage.set(keys[1],'guest pending');f.storage.set(keys[2],'guest recovery');
+ const foreign=raceKey(raceA)+':private-quarantine';f.storage.set(foreign,'foreign original');
+ await f.page.byId['guest-erase'].onclick();
+ assert.ok(keys.every(k=>!f.storage.has(k)));assert.equal(f.storage.get(foreign),'foreign original');
+ assert.equal(f.storage.get('playalong-guest-quota-id'),guestId);assert.deepEqual(f.transactions,[]);
+}
+{
+ const reply=Promise.withResolvers(),f=raceFixture({chatResponse:()=>reply.promise});
+ f.emit(raceA);await raceTick();
+ f.page.submit('Another ordinary play idea please');
+ await waitUntil(()=>f.page.fetches.some(x=>x.url==='/api/chat')&&f.writes.length>0,'old coach pending and local backup settled');
+ await raceTick();await raceTick();
+ await f.page.byId['cloud-erase'].onclick();
+ assert.equal(f.docs.get(raceA).deleted,true,'erase while previously dispatched coach is waiting');
+ const before=f.writes.length;
+ reply.resolve({ok:true,json:async()=>({reply:'Old synthetic reply',card:null,quota:{used:2,limit:10,remaining:8}})});
+ await raceTick();await raceTick();
+ assert.equal(f.writes.length,before,'old coach completion cannot recreate erased progress');
+ assert.ok(accountEraseKeys(raceA).every(k=>!f.storage.has(k)));
+ assert.doesNotMatch(f.page.aiHistory.textContent,/Old synthetic reply/);
+}
+{
+ const f=raceFixture();f.emit(raceA);await raceTick();
+ const second=raceFixture({storage:f.storage,docs:f.docs});second.emit(raceA);await raceTick();
+ const keys=seedErase(second);await second.page.byId['cloud-erase'].onclick();
+ assert.equal(second.docs.get(raceA).deleted,true);
+ assert.equal(f.storage.get(raceKey(raceA)+':erase:epoch'),'1');
+ f.page.submit('Stale tab must not recreate saved play');await raceTick();await raceTick();
+ assert.ok(keys.every(k=>!f.storage.has(k)));assert.deepEqual(f.transactions,[]);
+ assert.equal(f.page.fetches.filter(x=>x.url==='/api/chat').length,0);
+}
+{
+ const f=raceFixture();f.emit(null);await raceTick();
+ const second=raceFixture({storage:f.storage,docs:f.docs});second.emit(null);await raceTick();
+ await second.page.byId['guest-erase'].onclick();
+ assert.equal(f.storage.get(KEY+':erase:epoch'),'1');
+ f.page.submit('Old guest edit');await raceTick();
+ assert.equal(f.storage.has(KEY),false);assert.deepEqual(f.transactions,[]);
+}
+{
+ const gate=Promise.withResolvers(),f=raceFixture({commitGate:()=>gate.promise});
+ f.emit(raceA);await raceTick();const keys=seedErase(f);
+ const erasing=f.page.byId['cloud-erase'].onclick();await waitUntil(()=>f.writes.length===1,'erase commit before conflict');
+ f.storage.set(keys[1],'new exact original');gate.resolve();await erasing;
+ await f.page.byId['erase-abandon'].onclick();
+ assert.equal(f.storage.has(raceKey(raceA)+':erase'),false);
+ const saved=JSON.parse(f.storage.get(keys[2]));
+ assert.ok(saved.includes('malformed active'));assert.ok(saved.includes('malformed recovery'));assert.ok(saved.includes('new exact original'));
+ assert.equal(f.storage.has(keys[1]),false);assert.deepEqual(f.transactions,[raceA]);
+ await f.page.byId['cloud-erase'].onclick();assert.ok(keys.every(k=>!f.storage.has(k)));
+}
+{
+ const gate=Promise.withResolvers(),f=raceFixture({tokenGate:()=>gate.promise});
+ f.emit(raceA);await raceTick();f.page.submit('Another ordinary play idea please');await raceTick();await raceTick();
+ assert.ok(f.writes.length>0);assert.equal(f.page.fetches.filter(x=>x.url==='/api/chat').length,0);
+ const erasing=f.page.byId['cloud-erase'].onclick();gate.resolve('old synthetic token');await erasing;await raceTick();
+ assert.equal(f.page.fetches.filter(x=>x.url==='/api/chat').length,0,'delayed token cannot dispatch during erase preparation');
+ assert.equal(f.docs.get(raceA).deleted,true);
+}
+{
+ const gate=Promise.withResolvers(),f=raceFixture({txGate:()=>gate.promise});
+ f.emit(raceA);await raceTick();f.page.byId.track.onchange({target:{value:1}});await raceTick();
+ let confirmations=0;f.page.window.confirm=()=>{confirmations++;return true;};
+ await f.page.byId['cloud-erase'].onclick();assert.equal(confirmations,0,'busy save cannot present an ignored erase confirmation');
+ assert.match(f.page.byId['cloud-status'].textContent,/Wait for the current save/);
+ gate.resolve();await raceTick();
+}
+{
+ const f=raceFixture();f.emit(raceA);await raceTick();
+ const k=raceKey(raceA),local=JSON.stringify(raceState('cats','Latest local play')),older=JSON.stringify(raceState('trains','Older queued play'));
+ f.storage.set(k,local);const raw=JSON.stringify({payload:older,base:3});f.storage.set(k+':pending',raw);
+ const restarted=raceFixture({storage:f.storage,docs:f.docs});restarted.emit(raceA);await raceTick();await raceTick();
+ assert.deepEqual(restarted.transactions,[],'restart cannot auto-replay older pending against differing durable local intent');
+ assert.ok(JSON.parse(f.storage.get(k+':private-quarantine')).includes(raw));
+ assert.equal(restarted.page.byId['cloud-keep-local'].hidden,false);
+ restarted.page.byId['cloud-keep-local'].click();await raceTick();await raceTick();
+ assert.deepEqual(restarted.transactions,[raceA]);assert.match(restarted.docs.get(raceA).payload,/Latest local play/);
+}
+for(const changed of ['marker','epoch']){
+ const gate=Promise.withResolvers(),f=raceFixture({txGate:()=>gate.promise});f.emit(raceA);await raceTick();
+ const keys=seedErase(f),marker=raceKey(raceA)+':erase';
+ const erasing=f.page.byId['cloud-erase'].onclick();await waitUntil(()=>f.transactions.length===1,'erase awaiting tamper control');
+ f.storage.set(marker+(changed==='epoch'?':epoch':''),changed==='epoch'?'1':'changed marker');
+ gate.resolve();await erasing;
+ assert.equal(f.docs.get(raceA).deleted,false);assert.ok(keys.every(k=>f.storage.has(k)));
+}
+{
+ const gate=Promise.withResolvers(),f=raceFixture({txGate:()=>gate.promise});f.emit(raceA);await raceTick();
+ const keys=seedErase(f),marker=raceKey(raceA)+':erase';
+ const erasing=f.page.byId['cloud-erase'].onclick();await waitUntil(()=>f.transactions.length===1,'erase before uncommitted failure');
+ gate.reject(Error('not committed'));await erasing;
+ assert.equal(f.docs.get(raceA).deleted,false);
+ const remove=f.storage.delete.bind(f.storage);f.storage.delete=k=>k===keys[1]?false:remove(k);
+ await f.page.byId['erase-abandon'].onclick();
+ assert.equal(f.storage.get(marker+':epoch'),'1');assert.ok(f.storage.has(marker));
+ f.page.byId['cloud-retry'].click();await raceTick();await raceTick();
+ assert.deepEqual(f.transactions,[raceA]);assert.equal(f.docs.get(raceA).deleted,false);
+ f.storage.delete=remove;await f.page.byId['erase-abandon'].onclick();
+ assert.equal(f.storage.has(marker),false);assert.ok(JSON.parse(f.storage.get(keys[2])).includes('malformed pending'));
+}
+{
+ const gate=Promise.withResolvers(),f=raceFixture({commitGate:()=>gate.promise});f.emit(raceA);await raceTick();
+ const key=raceKey(raceA),marker=key+':erase',original=JSON.stringify(['exact canonical recovery']);
+ f.storage.delete(key);f.storage.delete(key+':pending');f.storage.set(key+':private-quarantine',original);
+ const erasing=f.page.byId['cloud-erase'].onclick();await waitUntil(()=>f.writes.length===1,'erase committed');
+ gate.reject(Error('lost ACK'));await erasing;
+ const remove=f.storage.delete.bind(f.storage);f.storage.delete=k=>k===marker?false:remove(k);
+ await f.page.byId['erase-abandon'].onclick();
+ assert.ok(f.storage.has(marker+':abandon'));assert.equal(f.storage.get(key+':private-quarantine'),original);
+ const restarted=raceFixture({storage:f.storage,docs:f.docs});restarted.emit(raceA);await raceTick();await raceTick();
+ assert.match(restarted.page.byId['cloud-status'].textContent,/Keeping recovery was not confirmed/);
+ assert.equal(f.storage.get(key+':private-quarantine'),original);assert.deepEqual(restarted.transactions,[]);
+ f.storage.delete=remove;await restarted.page.byId['erase-abandon'].onclick();
+ assert.equal(f.storage.has(marker),false);assert.equal(f.storage.has(marker+':abandon'),false);
+ assert.equal(f.storage.get(key+':private-quarantine'),original);
+}
+{
+ const gate=Promise.withResolvers(),f=raceFixture({commitGate:()=>gate.promise});f.emit(raceA);await raceTick();
+ const deleting=f.page.byId['cloud-delete'].onclick();await waitUntil(()=>f.writes.length===1,'ordinary delete commit');
+ const freshGate=Promise.withResolvers(),fresh=raceFixture({storage:f.storage,docs:f.docs,txGate:()=>freshGate.promise});
+ fresh.emit(raceA);await raceTick();await fresh.page.byId['cloud-erase'].onclick();
+ fresh.page.submit('One year');await waitUntil(()=>fresh.transactions.length===1,'fresh epoch pending');
+ const key=raceKey(raceA),active=f.storage.get(key),pending=f.storage.get(key+':pending');
+ assert.ok(active&&pending);gate.resolve();await deleting;
+ assert.equal(f.storage.get(key),active,'old delete ACK cannot clear new active copy');
+ assert.equal(f.storage.get(key+':pending'),pending,'old delete ACK cannot clear new pending copy');
+ freshGate.resolve();await raceTick();await raceTick();
+}
+{
+ const f=raceFixture();f.emit(null);await raceTick();
+ const newer=JSON.stringify(raceState('cats','new guest after prior erase'));
+ f.page.window.confirm=()=>{f.storage.set(KEY+':erase:epoch','1');f.storage.set(KEY,newer);return true;};
+ await f.page.byId['guest-erase'].onclick();
+ assert.equal(f.storage.get(KEY),newer,'old modal cannot erase a new guest era');
+ assert.equal(f.storage.has(KEY+':erase'),false);
+}
+{
+ const f=raceFixture();f.emit(raceA);await raceTick();
+ const k=raceKey(raceA),local=JSON.stringify(raceState('cats','Displayed local play')),older=JSON.stringify(raceState('trains','Older queued play'));
+ f.storage.set(k,local);f.storage.set(k+':pending',JSON.stringify({payload:older,base:3}));
+ const restarted=raceFixture({storage:f.storage,docs:f.docs});restarted.emit(raceA);await raceTick();await raceTick();
+ const changed=JSON.stringify(raceState('balls','Different unseen play'));
+ restarted.page.window.confirm=()=>{f.storage.set(k,changed);return true;};
+ restarted.page.byId['cloud-keep-local'].click();await raceTick();
+ assert.deepEqual(restarted.transactions,[]);assert.equal(f.storage.get(k),changed,'confirmation cannot back up unseen changed local copy');
+}
+{
+ const gate=Promise.withResolvers(),f=raceFixture({commitGate:()=>gate.promise});f.emit(raceA);await raceTick();
+ const key=raceKey(raceA),marker=key+':erase',original=JSON.stringify(['only exact recovery']);
+ f.storage.delete(key);f.storage.delete(key+':pending');f.storage.set(key+':private-quarantine',original);
+ const erasing=f.page.byId['cloud-erase'].onclick();await waitUntil(()=>f.writes.length===1,'erase committed');
+ gate.reject(Error('lost ACK'));await erasing;
+ const remove=f.storage.delete.bind(f.storage);f.storage.delete=k=>k===marker+':abandon'?false:remove(k);
+ await f.page.byId['erase-abandon'].onclick();
+ assert.equal(f.storage.has(marker),false);assert.ok(f.storage.has(marker+':abandon'));
+ const restarted=raceFixture({storage:f.storage,docs:f.docs});restarted.emit(raceA);await raceTick();await raceTick();
+ assert.equal(restarted.page.byId['erase-abandon'].hidden,false,'remaining KEEP phase has accessible recovery control');
+ assert.equal(restarted.page.byId['cloud-retry'].hidden,true,'KEEP phase must not retry erase');
+ assert.equal(f.storage.get(key+':private-quarantine'),original);
+ f.storage.delete=remove;await restarted.page.byId['erase-abandon'].onclick();
+ assert.equal(f.storage.has(marker+':abandon'),false);assert.equal(f.storage.get(key+':private-quarantine'),original);
+ assert.deepEqual(restarted.transactions,[]);
+}
+console.log('explicit scoped erase and superseded cloud intent controls OK');
 console.log('reset scope and exact late pending recovery controls OK');
 
 
@@ -943,17 +1220,22 @@ for(const kind of ['null-payload','malformed-wrapper','unknown-field','unknown-n
 for(const original of [JSON.stringify({start:2,track:0,nextId:1,history:[],intake:{stage:'play',months:18,interest:'Fictional Sentinel',turns:[{role:'user',text:'Her full name is Fictional Sentinel.'}]},conversation:[]},null,2),'invalid-json']){
  const uid='fictional-failed-quarantine',key=KEY+':google:'+uid;
  class FullScopedStore extends Map{set(k,v){if(String(k).endsWith(':private-quarantine'))throw new Error('storage full');return super.set(k,v);}}
- const st=new FullScopedStore([[key,original]]),ui=boot(st);let loads=0,writes=0,notifyAuth;
+ const st=new FullScopedStore([[key,original]]),ui=boot(st);let loads=0,writes=0,notifyAuth,record=null;
  const fakeAuth={currentUser:{uid,getIdToken:async()=> 'synthetic-test-token'}};
  Object.assign(ui.sandbox,{initializeApp:()=>({}),getAuth:()=>fakeAuth,getFirestore:()=>({}),doc:()=>uid,
-   onAuthStateChanged:(_,cb)=>{notifyAuth=cb;},getDocFromServer:async()=>{loads++;return {exists:()=>false,data:()=>null};},
-   runTransaction:async()=>{writes++;throw new Error('unexpected backup');},readRecord,applyRecord});
+   onAuthStateChanged:(_,cb)=>{notifyAuth=cb;},getDocFromServer:async()=>{loads++;return {exists:()=>!!record,data:()=>record};},
+   runTransaction:async(_,cb)=>cb({get:async()=>({exists:()=>!!record,data:()=>record}),set:(_,value)=>{writes++;record=value;}}),readRecord,applyRecord});
  vm.runInContext('(()=>{'+cloudSource+'\n})()',ui.sandbox,{filename:'dist/cloud.mjs'});notifyAuth(fakeAuth.currentUser);
  await new Promise(setImmediate);
  assert.equal(loads,0,'failed scoped quarantine must not let cloud restore overwrite original');
  assert.equal(writes,0);assert.equal(st.get(key),original);
  assert.doesNotMatch(ui.aiHistory.textContent,/fictional sentinel/i);
  assert.match(ui.byId['cloud-status'].textContent,/Original local copy kept/);
+ // Explicit complete erasure, unlike ordinary blocked restoration, verifies
+ // the exact signed-in revision before any destructive account operation.
+ ui.window.confirm=()=>true;await ui.byId['cloud-erase'].onclick();
+ assert.equal(loads,1,'only explicit erase may verify the cloud revision');
+ assert.equal(writes,1);assert.equal(record.deleted,true);assert.equal(st.has(key),false);
 }
 
 console.log('historical guest/cloud/pending privacy restore controls OK');
