@@ -254,6 +254,65 @@ pub fn map_batch_get(got: &Value, svc_name: &str, prin_name: &str) -> (Option<Va
     (svc, prin)
 }
 
+/// A refund may be confirmed only by an exact result for each requested
+/// document. Missing/duplicate/malformed results are not absent turn IDs.
+fn exact_batch_result<'a>(got: &'a Value, name: &str) -> Option<Option<&'a Value>> {
+    let mut result = None;
+    for entry in got.as_array()? {
+        let found = entry.get("found").filter(|doc|
+            doc.get("name").and_then(Value::as_str) == Some(name));
+        let missing = entry.get("missing").and_then(Value::as_str) == Some(name);
+        if found.is_some() || missing {
+            if result.is_some()
+                || (found.is_some() && entry.get("missing").is_some())
+                || (missing && entry.get("found").is_some()) {
+                return None;
+            }
+            result = Some(found);
+        }
+    }
+    result
+}
+
+fn exact_field_value<'a>(value: &'a Value, tag: &str) -> Option<&'a Value> {
+    let obj = value.as_object()?;
+    if obj.len() != 1 { return None; }
+    obj.get(tag)
+}
+
+fn verified_refund_state(got: &Value, svc_name: &str, prin_name: &str)
+    -> Option<(usize, usize, Vec<String>)> {
+    let service = exact_batch_result(got, svc_name)?;
+    let principal = exact_batch_result(got, prin_name)?;
+    let (used, distinct) = match service {
+        Some(doc) => (
+            exact_field_value(doc.pointer("/fields/service_used")?, "integerValue")?.as_str()?.parse::<usize>().ok()?,
+            exact_field_value(doc.pointer("/fields/distinct_principals")?, "integerValue")?.as_str()?.parse::<usize>().ok()?,
+        ),
+        None => (0, 0),
+    };
+    let ids = match principal {
+        Some(doc) => {
+            // Protobuf JSON may omit values for an empty array, but the
+            // arrayValue field itself must exist and be well-formed.
+            let array = exact_field_value(doc.pointer("/fields/turn_ids")?, "arrayValue")?.as_object()?;
+            if array.keys().any(|k| k != "values") { return None; }
+            match array.get("values") {
+                None => Vec::new(),
+                Some(values) => values.as_array()?.iter().map(|value|
+                    exact_field_value(value, "stringValue")?.as_str().filter(|s| !s.is_empty()).map(str::to_owned))
+                    .collect::<Option<Vec<_>>>()?,
+            }
+        }
+        None => Vec::new(),
+    };
+    if used < ids.len() || (principal.is_some() && (service.is_none() || distinct == 0))
+        || ids.iter().collect::<std::collections::HashSet<_>>().len() != ids.len() {
+        return None;
+    }
+    Some((used, distinct, ids))
+}
+
 struct CachedToken { url: String, deadline: Instant, token: String }
 fn token_cache() -> &'static Mutex<Option<CachedToken>> {
     static CACHE: OnceLock<Mutex<Option<CachedToken>>> = OnceLock::new();
@@ -392,13 +451,22 @@ impl FirestoreQuota {
         let (svc_owned, prin_owned) = map_batch_get(&got, &svc, &prin);
         let svc_doc = svc_owned.as_ref();
         let prin_doc = prin_owned.as_ref();
-        let service_used = int_field(svc_doc, "service_used");
-        let distinct = int_field(svc_doc, "distinct_principals");
+        let (service_used, distinct, refund_ids) = if refund {
+            match verified_refund_state(&got, &svc, &prin) {
+                Some(observed) => observed,
+                None => {
+                    self.log_failure("refund_readback", attempt, refund, Some(code), None);
+                    self.rollback(token, &txn).await;
+                    return TxnOutcome::Fatal(QuotaError::Unavailable);
+                }
+            }
+        } else {
+            (int_field(svc_doc, "service_used"), int_field(svc_doc, "distinct_principals"), Vec::new())
+        };
         let expire = expire_rfc3339(day);
         let kind = if guest { "guest" } else { "parent" };
         let (new_service, new_distinct, ids) = if refund {
-            let cur = turn_ids(prin_doc).unwrap_or_default();
-            match plan_refund(service_used, &cur, turn_id) {
+            match plan_refund(service_used, &refund_ids, turn_id) {
                 RefundPlan::Commit { service_used: s, turn_ids: ids } => (s, distinct, ids),
                 RefundPlan::Noop { used, service_used: s } => {
                     self.rollback(token, &txn).await;
@@ -478,8 +546,8 @@ impl FirestoreQuota {
     pub async fn reserve(&self, day: u64, uid: &str, limit: usize, turn_id: &str) -> Result<Value, QuotaError> {
         self.run(day, uid, limit, turn_id, false).await
     }
-    pub async fn refund(&self, day: u64, uid: &str, limit: usize, turn_id: &str) {
-        let _ = self.run(day, uid, limit, turn_id, true).await;
+    pub async fn refund(&self, day: u64, uid: &str, limit: usize, turn_id: &str) -> Result<Value, QuotaError> {
+        self.run(day, uid, limit, turn_id, true).await
     }
     pub async fn status(&self, day: u64, uid: &str, limit: usize) -> Result<Value, QuotaError> {
         // Non-transactional read: takes no locks, single attempt, bounded
@@ -645,6 +713,7 @@ mod tests {
         begins: usize, batch_gets: usize, commits: usize, rollbacks: usize,
         token_fetches: usize, commit_script: VecDeque<CommitBehavior>,
         begin_delay_ms: u64,
+        malformed_batch_get: bool,
     }
 
     fn spawn_fake(fake: Fake) -> (String, Arc<Mutex<Fake>>) {
@@ -710,6 +779,7 @@ mod tests {
         }
         if path.ends_with(":batchGet") {
             f.batch_gets += 1;
+            if f.malformed_batch_get { return (200, json!([])); }
             let docs = body.get("documents").and_then(|d| d.as_array()).cloned().unwrap_or_default();
             let svc_name = docs.first().and_then(|d| d.as_str()).unwrap_or("svc").to_owned();
             let prin_name = docs.get(1).and_then(|d| d.as_str()).unwrap_or("prin").to_owned();
@@ -856,7 +926,8 @@ mod tests {
     async fn refund_absent_commits_nothing_and_rolls_back() {
         let (base, state) = spawn_fake(Fake::default());
         let q = fake_quota(&base);
-        q.refund(19, "guest:fake-guest-0005", 10, "turn-5").await;
+        let result = q.refund(19, "guest:fake-guest-0005", 10, "turn-5").await.unwrap();
+        assert_eq!(result["used"], 0);
         let f = state.lock().unwrap();
         assert_eq!(f.commits, 0, "no empty principal doc write");
         assert_eq!(f.rollbacks, 1);
@@ -869,10 +940,83 @@ mod tests {
             service_used: 3, distinct: 1, turn_ids: vec!["turn-6".into()],
             service_exists: true, principal_exists: true, ..Default::default() });
         let q = fake_quota(&base);
-        q.refund(19, "guest:fake-guest-0006", 10, "turn-6").await;
-        q.refund(19, "guest:fake-guest-0006", 10, "turn-6").await;
+        let first = q.refund(19, "guest:fake-guest-0006", 10, "turn-6").await.unwrap();
+        let again = q.refund(19, "guest:fake-guest-0006", 10, "turn-6").await.unwrap();
+        assert_eq!(first["used"], 0);
+        assert_eq!(first, again);
         let f = state.lock().unwrap();
         assert_eq!(f.service_used, 2, "second refund is a no-op");
         assert!(f.turn_ids.is_empty());
+    }
+
+    #[tokio::test]
+    async fn refund_failed_commits_are_not_confirmed() {
+        let (base, state) = spawn_fake(Fake {
+            service_used: 3, distinct: 1, turn_ids: vec!["turn-8".into()],
+            service_exists: true, principal_exists: true,
+            commit_script: VecDeque::from([CommitBehavior::Fail500, CommitBehavior::Fail500, CommitBehavior::Fail500]),
+            ..Default::default() });
+        let q = fake_quota(&base);
+        assert_eq!(q.refund(19, "guest:fake-guest-0008", 10, "turn-8").await, Err(QuotaError::Unavailable));
+        let f = state.lock().unwrap();
+        assert_eq!(f.commits, 3);
+        assert_eq!(f.service_used, 3);
+        assert_eq!(f.turn_ids, vec!["turn-8".to_string()]);
+    }
+
+    #[tokio::test]
+    async fn refund_malformed_read_does_not_confirm_absence() {
+        let (base, state) = spawn_fake(Fake {
+            service_used: 3, distinct: 1, turn_ids: vec!["turn-9".into()],
+            service_exists: true, principal_exists: true, malformed_batch_get: true,
+            ..Default::default() });
+        let q = fake_quota(&base);
+        assert_eq!(q.refund(19, "guest:fake-guest-0009", 10, "turn-9").await, Err(QuotaError::Unavailable));
+        let f = state.lock().unwrap();
+        assert_eq!(f.commits, 0);
+        assert_eq!(f.rollbacks, 1);
+        assert_eq!(f.turn_ids, vec!["turn-9".to_string()]);
+    }
+
+    #[tokio::test]
+    async fn refund_unknown_commit_reconciles_absence_once() {
+        let (base, state) = spawn_fake(Fake {
+            service_used: 3, distinct: 1, turn_ids: vec!["turn-10".into()],
+            service_exists: true, principal_exists: true,
+            commit_script: VecDeque::from([CommitBehavior::ApplyAfterDelayMs(900)]),
+            ..Default::default() });
+        let mut q = fake_quota(&base);
+        q.request_timeout = Duration::from_millis(250);
+        q.budget = Duration::from_secs(5);
+        let result = q.refund(19, "guest:fake-guest-0010", 10, "turn-10").await.unwrap();
+        assert_eq!(result["used"], 0);
+        assert_eq!(result["service_remaining"], 118);
+        let f = state.lock().unwrap();
+        assert_eq!(f.commits, 1, "reconciled absence is not a second decrement");
+        assert_eq!(f.service_used, 2);
+        assert!(f.rollbacks >= 1);
+    }
+
+    #[test]
+    fn refund_requires_exact_and_well_formed_documents() {
+        let service = json!({"found":{"name":"svc","fields":{
+            "service_used":{"integerValue":"3"},"distinct_principals":{"integerValue":"1"}}}});
+        let principal = json!({"found":{"name":"prin","fields":{"turn_ids":{"arrayValue":{}}}}});
+        assert_eq!(verified_refund_state(&json!([service, principal]), "svc", "prin"), Some((3, 1, vec![])));
+        assert_eq!(verified_refund_state(&json!([{"missing":"svc"},{"missing":"prin"}]), "svc", "prin"), Some((0, 0, vec![])));
+        for invalid in [
+            json!([service]),
+            json!([service, principal, {"missing":"prin"}]),
+            json!([service, {"found":{"name":"prin","fields":{}}}]),
+            json!([service, {"found":{"name":"prin","fields":{"turn_ids":{"arrayValue":{"values":[{"integerValue":"1"}]}}}}}]),
+            json!([service, {"found":{"name":"prin","fields":{"turn_ids":{"arrayValue":{"bogus":true}}}}}]),
+            json!([service, {"found":{"name":"prin","fields":{"turn_ids":{"arrayValue":{},"stringValue":"t1"}}}}]),
+            json!([service, {"found":{"name":"prin","fields":{"turn_ids":{"arrayValue":{"values":[{"stringValue":"t1","integerValue":"1"}]}}}}}]),
+            json!([{"found":{"name":"svc","fields":{"service_used":{"integerValue":"3","stringValue":"3"},"distinct_principals":{"integerValue":"1"}}}}, principal]),
+            json!([{"found":{"name":"svc","fields":{"service_used":{"integerValue":"3"},"distinct_principals":{"integerValue":"1","nullValue":null}}}}, principal]),
+            json!([{"missing":"svc"}, principal]),
+        ] {
+            assert_eq!(verified_refund_state(&invalid, "svc", "prin"), None, "{invalid}");
+        }
     }
 }

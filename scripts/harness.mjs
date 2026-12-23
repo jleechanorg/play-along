@@ -58,6 +58,7 @@ function boot(storage,search='',opts={}){
   URLSearchParams,fetch:(url,fopts={})=>{fetches.push({url,headers:fopts.headers||{},body:fopts.body?JSON.parse(fopts.body):null});
    if(url==='/api/capabilities'&&opts.capabilities)return opts.capabilities;
    if(url==='/api/chat'){
+     if(opts.chatResponse)return opts.chatResponse(fopts);
      if(opts.failChat==='throw')return Promise.reject(new Error('network down'));
      if(opts.failChat==='503')return Promise.resolve({ok:false,status:503,json:async()=>({quota:{used:9,limit:10,remaining:1,scope:'browser'}})});
      return Promise.resolve({ok:true,json:async()=>({reply:'Live coach reply — lovely turn together.',card:{title:'Live variation',play:'Try it once more together.',watch_for:'A look, gesture, or word.'},quota:{used:2,limit:10,remaining:8,scope:'browser'}})});}
@@ -508,16 +509,84 @@ for(const phrase of ['We only have knives, can we play with them?','Can we play 
 }
 console.log('slice12 dangerous local-only OK');
 
-// 10 transport failure 503 + throw: refund copy + deterministic fallback
+// 10 transport failure 503 + throw: honest unknown receipt + deterministic fallback
 for(const failChat of ['503','throw']){
  st12=seed();u12=boot(st12,'',{failChat});await new Promise(r=>setTimeout(r,10));
  u12.submit('She smiled and clapped with me');await new Promise(r=>setTimeout(r,30));
  const r=lastReply(st12);
- assert.match(r,/refunded \/ not counted against today’s quota/,'transport '+failChat+' refund copy: '+r);
+ assert.match(r,/Could not confirm whether this turn counted against today’s quota/,'transport '+failChat+' unknown quota: '+r);
+ assert.doesNotMatch(r,/refunded \/ not counted/,'no refund receipt from transport failure');
  assert.match(r,/local reply still works/i,'transport '+failChat+' fallback reply, never silence');
  assert.ok(r.includes(u12.byId['activity'].textContent),'transport fallback names exact card');
 }
-console.log('slice12 transport refund fallback OK');
+console.log('slice12 transport unknown quota fallback OK');
+
+const fixtureQuota={used:2,limit:10,remaining:8,scope:'browser',service_remaining:118};
+const fixtureCard={title:'Live variation',play:'Try it once more together.',watch_for:'A look, gesture, or word.'};
+const settledResponse=(body,ok=true)=>({ok,status:ok?200:503,json:async()=>body});
+// Explicit true is the only positive confirmation. Missing, false and
+// malformed values cannot be upgraded from an aggregate quota count.
+for(const [body,ok,confirmed] of [
+ [{error:'fixture',quota:fixtureQuota,refunded:true},false,true],
+ [{error:'fixture',quota:fixtureQuota,refunded:'true'},false,false],
+ [{reply:'Local provider fallback.',card:fixtureCard,fallback:true,refunded:true,quota:fixtureQuota},true,true],
+ [{reply:'Local provider fallback.',card:fixtureCard,fallback:true,refunded:false,quota:null},true,false],
+ [{reply:'Local provider fallback.',card:fixtureCard,fallback:true,quota:fixtureQuota},true,false],
+]){
+ const st=seed(),ui=boot(st,'',{chatResponse:()=>Promise.resolve(settledResponse(body,ok))});
+ await new Promise(setImmediate);
+ ui.submit('She smiled and clapped with me');await new Promise(setImmediate);
+ const reply=lastReply(st);
+ assert.equal(chatCount(ui),1,'never automatically resend an uncertain turn');
+ if(confirmed)assert.match(reply,/service confirmed.*refunded \/ not counted/);
+ else{
+  assert.match(reply,/Could not confirm whether this turn counted/);
+  assert.doesNotMatch(reply,/refunded \/ not counted/);
+ }
+}
+
+// Settle A only after a different local B. A preserves its original
+// card snapshot and receives its own receipt; B remains the active game.
+for(const mode of ['success','lost','503','confirmed']){
+ const gate=Promise.withResolvers(),st=seed(),ui=boot(st,'',{chatResponse:()=>gate.promise});
+ await new Promise(setImmediate);
+ ui.submit('She smiled and clapped with me');
+ assert.equal(chatCount(ui),1);
+ const pending=JSON.parse(st.get(KEY)),idx=pending.conversation.length-1,original=pending.conversation[idx];
+ assert.equal(original.gameTitle,original.cardSnapshot.title);
+ ui.quick[0].click(); // Quieter is local, and replaces the current game.
+ const before=JSON.parse(st.get(KEY)),latest=before.conversation.at(-1),activeTitle=ui.byId.activity.textContent;
+ const toastBefore=[ui.byId.toast.hidden,ui.byId.toast.textContent];
+ assert.notEqual(activeTitle,original.gameTitle);
+ assert.equal(latest.gameTitle,activeTitle);
+ assert.equal(chatCount(ui),1);
+ if(mode==='lost')gate.reject(new Error('synthetic lost response'));
+ else if(mode==='503')gate.resolve(settledResponse({error:'fixture',quota:fixtureQuota},false));
+ else if(mode==='confirmed')gate.resolve(settledResponse({reply:'Local fallback.',card:fixtureCard,fallback:true,refunded:true,quota:fixtureQuota}));
+ else gate.resolve(settledResponse({reply:'Delayed coach response.',card:fixtureCard,quota:fixtureQuota}));
+ await new Promise(setImmediate);
+ const after=JSON.parse(st.get(KEY)),old=after.conversation[idx];
+ assert.equal(old.gameTitle,original.gameTitle,mode);
+ assert.deepEqual(old.cardSnapshot,original.cardSnapshot,mode);
+ assert.ok(old.text.includes('Earlier game for this reply: '+original.gameTitle),old.text);
+ assert.ok(!old.text.includes(activeTitle),'delayed text cannot reference B');
+ assert.deepEqual(after.conversation.at(-1),latest,'B reply unchanged');
+ assert.equal(ui.byId.activity.textContent,activeTitle,'B game remains active');
+ const stateFields=({conversation,...rest})=>rest;
+ assert.deepEqual(stateFields(after),stateFields(before),'settlement cannot change practice/override');
+ assert.equal(chatCount(ui),1);
+ if(mode==='lost'||mode==='503'){
+  assert.match(old.text,/Could not confirm whether this turn counted/);
+  assert.doesNotMatch(old.text,/refunded \/ not counted/);
+  assert.deepEqual([ui.byId.toast.hidden,ui.byId.toast.textContent],toastBefore,'older failure not toasted over B');
+ }else if(mode==='confirmed')assert.match(old.text,/service confirmed.*refunded \/ not counted/);
+ else assert.match(old.text,/Delayed coach response/);
+ // Reload uses the bound earlier snapshot and current B, not another send.
+ const restored=boot(new Map(st));
+ assert.equal(restored.byId.activity.textContent,activeTitle);
+ assert.equal(chatCount(restored),0);
+}
+console.log('delayed reply/game attribution and explicit versus unknown refund receipts OK');
 
 
 // slice12 extras: quieter local+agreement, dangerous intake interest, transport on outcome
@@ -534,7 +603,8 @@ assert.match(JSON.parse(intakeStorage.get(KEY)).conversation.at(-1).text,/not sa
 st12=seed();u12=boot(st12,'',{failChat:'503'});await new Promise(r=>setTimeout(r,10));
 u12.outcomes().find(b=>b.dataset.result==='help').click();await new Promise(r=>setTimeout(r,30));
 assert.match(lastReply(st12),/Recorded: Did it with help/,'transport outcome receipt preserved');
-assert.match(lastReply(st12),/refunded \/ not counted/,'transport outcome refund copy');
+assert.match(lastReply(st12),/Could not confirm whether this turn counted/,'transport outcome unknown quota copy');
+assert.doesNotMatch(lastReply(st12),/refunded \/ not counted/);
 console.log('slice12 extras quieter/dangerous-intake/transport-outcome OK');
 
 

@@ -157,7 +157,8 @@ try{
       assert.match(reply,/No need to push it/);
       assert.doesNotMatch(reply,/Synthetic coach response|refunded \/ not counted/);
      }else if(failure){
-      assert.match(reply,/refunded \/ not counted/);
+      assert.match(reply,/Could not confirm whether this turn counted/);
+      assert.doesNotMatch(reply,/refunded \/ not counted/);
       assert.match(reply,/local reply still works/);
      }else assert.match(reply,/Synthetic coach response/);
      // A stale detached button is not a second physical play or a new request.

@@ -1016,12 +1016,29 @@ function coachTurn(message,fallback,context=s,isOutcome=false,localOnly=false,ad
  aiPending=coachQueue.length>0;render();const tt=D('coach-typing-text');if(tt&&aiPending)tt.textContent='PlayAlong is thinking…';
  void drainCoach();
 }
-function failCoachJob(job){
+// The queued assistant owns its original game snapshot, even if the
+// caregiver has already moved to another game before this request settles.
+function coachReference(job){
+ const newest=s.conversation?.filter(row=>row.role==='assistant').at(-1)===job.assistant;
+ const snap=job.assistant.cardSnapshot,title=job.assistant.gameTitle;
+ const current=newest&&title?currentGame(s):null;
+ const active=!!current&&current.title===title&&current.setup===snap?.setup&&current.script===snap?.script;
+ return {newest,active,title,text:title?(active?' Next game inline below: ':' Earlier game for this reply: ')+title+'.':''};
+}
+function quotaReceipt(kind){
+ if(kind==='confirmed')return ' The service confirmed this turn was refunded / not counted against today’s quota.';
+ if(kind==='not-sent')return ' No coach request was sent.';
+ return ' Could not confirm whether this turn counted against today’s quota.';
+}
+function withReceipt(text,suffix){return text.slice(0,Math.max(0,650-suffix.length))+suffix;}
+function failCoachJob(job,kind='unknown'){
  if(!s.conversation?.includes(job.assistant))return;
- const exactTitle=currentGame(s).title;
- persistConversation(s.conversation.map(row=>row===job.assistant?{...row,gameTitle:exactTitle,
-  text:(row.text.includes('refunded')?row.text:row.text+' Live coach didn’t answer just now (connection problem), so that turn was refunded / not counted against today’s quota. This local reply still works — next game inline below: '+exactTitle+'.').slice(0,650)}:row));
- render();showToast('Live coach didn’t answer — local reply shown, turn not counted.');
+ const ref=coachReference(job),suffix=' Live coach didn’t answer just now. This local reply still works.'+ref.text+quotaReceipt(kind);
+ persistConversation(s.conversation.map(row=>row===job.assistant?{...row,text:withReceipt(row.text,suffix)}:row));
+ render();
+ // An older turn's receipt stays with that row, not on the current game.
+ if(ref.newest)showToast(kind==='confirmed'?'Live coach didn’t answer — local reply shown, refund confirmed.':
+  kind==='not-sent'?'Live coach unavailable — local reply shown, no request sent.':'Live coach didn’t answer — local reply shown, quota outcome unknown.');
 }
 async function drainCoach(){
  if(coachRunning||!coachQueue.length)return;
@@ -1037,7 +1054,7 @@ async function drainCoach(){
     else{
      const token=await window.playCloudToken?.();
      if(generation!==scopeEpoch)return;
-     if(!token){failCoachJob(job);continue;}
+     if(!token){failCoachJob(job,'not-sent');continue;}
      headers['X-PlayAlong-Firebase']=token;
     }
     if(!s.conversation?.includes(job.assistant))continue;
@@ -1045,17 +1062,22 @@ async function drainCoach(){
      body:JSON.stringify({turn_id:crypto.randomUUID(),message:job.message,age_months:job.age,track:job.track,rung:job.rung,interest:job.interest,note:job.note,history:job.history}),
      signal:AbortSignal.timeout(12000)});
     if(generation!==scopeEpoch)return;
-    if(!res.ok){try{const err=await res.json();showQuota(err?.quota);}catch{}failCoachJob(job);continue;}
+    if(!res.ok){
+     let err;try{err=await res.json();}catch{}
+     if(generation!==scopeEpoch)return;
+     showQuota(err?.quota);failCoachJob(job,err?.refunded===true?'confirmed':'unknown');continue;
+    }
     const data=await res.json();
     if(generation!==scopeEpoch)return;
-    if(typeof data?.reply!=='string'||!data.reply.trim()||!s.conversation?.includes(job.assistant)){failCoachJob(job);continue;}
+    if(typeof data?.reply!=='string'||!data.reply.trim()||!s.conversation?.includes(job.assistant)){failCoachJob(job,data?.refunded===true?'confirmed':'unknown');continue;}
     showQuota(data.quota);const card=cleanCard(data.card),prefix=job.isOutcome?job.assistant.text+' ':'';
-    const exactTitle=currentGame(s).title;
-    const replyText=(data.card===null||data.reply.includes(exactTitle))?data.reply:data.reply+' Next game inline below: '+exactTitle+'.';
+    const ref=coachReference(job);
+    const replyText=data.card===null||!ref.title||(ref.active&&data.reply.includes(ref.title))?data.reply:data.reply+ref.text;
+    const receipt=data.refunded===true?quotaReceipt('confirmed'):data.fallback===true&&data.capacity!==true?quotaReceipt('unknown'):'';
     persistConversation(s.conversation.map(row=>row===job.assistant?{...row,role:'assistant',
-     text:(prefix+replyText+(job.advance?' Variation to try: type “different game” to swap in another game.':'')).slice(0,650),gameTitle:exactTitle,...(card?{card}:{})}:row));
+     text:withReceipt(prefix+replyText+(job.advance&&ref.active?' Variation to try: type “different game” to swap in another game.':''),receipt),...(card?{card}:{})}:row));
     render();
-   }catch{failCoachJob(job);}
+   }catch{if(generation!==scopeEpoch)return;failCoachJob(job);}
   }
  }finally{
   if(generation===scopeEpoch){coachRunning=false;aiPending=false;render();}

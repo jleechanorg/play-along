@@ -30,16 +30,19 @@ Firestore rules + server-side Firebase ID-token verification.
   global service cap of 120 live turns/day. One browser cannot
   exhaust the whole demo pool; rotating ids still hits the service cap.
 - Signed-in: 20 turns/day per account, same service cap.
-- Provider failures refund the reserved turn. Suggested games are
+- Provider failures attempt to refund the reserved turn. Suggested games are
   deterministic/local and always work when quota is exhausted.
-- A turn never dead-ends server-side: on any model, validation, or
-  provider failure (before or after a streamed sentence) the server
-  refunds unconditionally and serves a deterministic constraint-aware
-  local fallback answer+card in the normal answer event
-  (`fallback:true, refunded:true`, plus `retract:true` when a sentence
-  was already shown). Errored/retracted turns are never charged and
-  their turn_id is released; only successful model turns keep
-  duplicate turn_id 409 semantics. Ball/object sizing (under 36
+- On any model, validation, or provider failure (before or after a
+  streamed sentence) the server attempts the same reversal and serves
+  a deterministic constraint-aware local fallback answer+card in JSON
+  or the normal answer event (`fallback:true`, plus `retract:true` when
+  a sentence was already shown). `refunded:true` and the quota snapshot
+  mean the reversal completed or the exact turn ID was observed absent.
+  `refunded:false, quota:null` means the reversal could not be confirmed,
+  not proof of a charge or refund. Only confirmed reversals release the
+  turn ID with certainty; no automatic resend or additional quota action
+  is introduced. The browser does not infer a refund from a timeout,
+  generic HTTP error, or aggregate quota count. Ball/object sizing (under 36
   months or mouthing: any ball explicitly large, soft, clean, too big
   to fit in their mouth; no finger-mouthing substitutes) and
   hands-free turns (one hand / voice only / cooking: voice, whisper,

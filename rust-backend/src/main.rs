@@ -7320,12 +7320,14 @@ fn reserve(q: &mut Quotas, day: u64, uid: &str, id: &str) -> Result<(), Error> {
     q.service_used += 1;
     Ok(())
 }
-fn refund(q: &mut Quotas, day: u64, uid: &str, id: &str) {
-    if q.day == day {
-        if let Some(seen) = q.turns.get_mut(uid) {
-            if seen.remove(id) { q.service_used = q.service_used.saturating_sub(1); }
-        }
+fn refund(q: &mut Quotas, day: u64, uid: &str, id: &str) -> bool {
+    // Once memory rolls to a new day we cannot confirm the old turn's
+    // reversal. Within the same day an absent ID is already not counted.
+    if q.day != day { return false; }
+    if let Some(seen) = q.turns.get_mut(uid) {
+        if seen.remove(id) { q.service_used = q.service_used.saturating_sub(1); }
     }
+    true
 }
 fn quota_status(q: &Quotas, uid: &str) -> Value {
     let guest = uid.starts_with("guest:");
@@ -7363,11 +7365,14 @@ async fn reserve_quota(app: &Config, day: u64, uid: &str, turn_id: &str) -> Resu
         reserve(&mut *app.quotas.lock().await, day, uid, turn_id)
     }
 }
-async fn refund_quota(app: &Config, day: u64, uid: &str, turn_id: &str) {
+/// Confirmed reversal status (or observed already-absent turn); never
+/// turn a transport/store error into a fabricated zeroed quota receipt.
+async fn refund_quota(app: &Config, day: u64, uid: &str, turn_id: &str) -> Option<Value> {
     if app.quota_firestore {
-        firestore_quota(app).refund(day, uid, quota_limit(uid), turn_id).await;
+        firestore_quota(app).refund(day, uid, quota_limit(uid), turn_id).await.ok()
     } else {
-        refund(&mut *app.quotas.lock().await, day, uid, turn_id);
+        let mut q = app.quotas.lock().await;
+        if refund(&mut q, day, uid, turn_id) { Some(quota_status(&q, uid)) } else { None }
     }
 }
 /// Post-success quota for the answer payload. A Firestore status failure
@@ -7564,17 +7569,16 @@ async fn ai_chat(State(App(app)): State<App>, headers: HeaderMap, Json(mut a): J
     let (mut answer, served) = match call_model(&app.http, &app.model_endpoint, &key, &a).await {
         Ok(v) => v,
         Err(_) => {
-            // Never dead-end a turn: refund unconditionally and serve
-            // the deterministic constraint-aware local fallback in the
-            // normal answer shape. The turn_id is released, so a retry
-            // is admitted; only successful model turns keep 409
-            // duplicate semantics.
-            refund_quota(&app, day, &uid, &a.turn_id).await;
+            // Never dead-end a turn: attempt the reversal and serve the
+            // deterministic constraint-aware local fallback in the normal
+            // answer shape. Only a confirmed reversal can release the turn_id
+            // with certainty; an unavailable store does not prove a refund.
+            let quota = refund_quota(&app, day, &uid, &a.turn_id).await;
+            let refunded = quota.is_some();
             let (reply, card) = fallback_reply_and_card(&a);
-            let quota = quota_status_now(&app, day, &uid).await;
             return Ok(Json(json!({"reply":reply,"card":card,
                 "model":"local-fallback","quota":quota,
-                "fallback":true,"refunded":true})));
+                "fallback":true,"refunded":refunded})));
         }
     };
     normalize_card(&mut answer, &a);
@@ -8704,7 +8708,7 @@ async fn run_stream(job: StreamJob) {
 
     // Flush headers immediately so no proxy buffers waiting for first text.
     if !send_bounded(&tx, ": open\n\n".to_owned()).await {
-        refund_quota(&app, day, &uid, &ask.turn_id).await;
+        let _ = refund_quota(&app, day, &uid, &ask.turn_id).await;
         return;
     }
     // Immediate deterministic preview (see preview_text): useful early
@@ -8713,7 +8717,7 @@ async fn run_stream(job: StreamJob) {
     // then fails before any partial/sentence is shown.
     let preview = sse_event("preview", &json!({"text": preview_text(&ask)}));
     if !send_bounded(&tx, preview).await {
-        refund_quota(&app, day, &uid, &ask.turn_id).await;
+        let _ = refund_quota(&app, day, &uid, &ask.turn_id).await;
         return;
     }
 
@@ -8955,7 +8959,7 @@ async fn run_stream(job: StreamJob) {
     if disconnected {
         // Unconditional refund, even if a sentence was already shown.
         let _ = should_refund(emitted);
-        refund_quota(&app, day, &uid, &ask.turn_id).await;
+        let _ = refund_quota(&app, day, &uid, &ask.turn_id).await;
         return;
     }
 
@@ -9036,7 +9040,7 @@ async fn run_stream(job: StreamJob) {
                         // Client gone during repair: unconditional
                         // refund, as for any disconnect.
                         if should_refund(emitted) {
-                            refund_quota(&app, day, &uid, &ask.turn_id).await;
+                            let _ = refund_quota(&app, day, &uid, &ask.turn_id).await;
                         }
                         return;
                     }
@@ -9085,7 +9089,7 @@ async fn run_stream(job: StreamJob) {
                 let event = sse_event("sentence", &json!({"text": text, "seq": emitted}));
                 if !send_bounded(&tx, event).await {
                     // Undelivered turn: refund unconditionally.
-                    refund_quota(&app, day, &uid, &ask.turn_id).await;
+                    let _ = refund_quota(&app, day, &uid, &ask.turn_id).await;
                     return;
                 }
                 emitted += 1;
@@ -9099,7 +9103,7 @@ async fn run_stream(job: StreamJob) {
             }));
             if !send_bounded(&tx, event).await {
                 // Answer never delivered: refund unconditionally.
-                refund_quota(&app, day, &uid, &ask.turn_id).await;
+                let _ = refund_quota(&app, day, &uid, &ask.turn_id).await;
                 return;
             }
             eprintln!("playalong_stream_timing first_delta_ms={:?} first_partial_ms={:?} first_sentence_ms={:?} reply_complete_ms={:?} first_key_reply={:?} streamable={} total_ms={} provider_chunks={} delta_events={} max_delta_chars={} emitted={}",
@@ -9112,14 +9116,15 @@ async fn run_stream(job: StreamJob) {
     eprintln!("playalong_provider_failure category={category}");
     eprintln!("playalong_stream_timing first_delta_ms={:?} first_partial_ms={:?} first_sentence_ms={:?} reply_complete_ms={:?} first_key_reply={:?} streamable={} total_ms={} provider_chunks={} delta_events={} max_delta_chars={} emitted={}",
         first_delta_ms, first_partial_ms, first_sentence_ms, reply_complete_ms, extractor.first_key_reply, extractor.streamable, started.elapsed().as_millis(), provider_chunks, delta_events, max_delta_chars, emitted);
-    // Never dead-end a turn: refund unconditionally (even after a
-    // shown sentence, which the fallback answer retracts/replaces)
+    // Never dead-end a turn: attempt the reversal unconditionally (even
+    // after a shown sentence, which the fallback answer retracts/replaces)
     // and serve the deterministic constraint-aware local fallback in
     // the normal answer event, so every turn ends playable.
-    let refunded = should_refund(emitted);
-    refund_quota(&app, day, &uid, &ask.turn_id).await;
+    let quota = if should_refund(emitted) {
+        refund_quota(&app, day, &uid, &ask.turn_id).await
+    } else { None };
+    let refunded = quota.is_some();
     let (reply, card) = fallback_reply_and_card(&ask);
-    let quota = quota_status_now(&app, day, &uid).await;
     let event = sse_event("answer", &json!({
         "reply": reply, "card": card,
         "model": "local-fallback", "quota": quota,
@@ -9475,10 +9480,10 @@ mod tests {
         let mut q = Quotas::default();
         reserve(&mut q, 19, GUEST_OWNER, "turn-refund-123456").unwrap();
         assert_eq!(quota_status(&q, GUEST_OWNER)["remaining"], GUEST_LIMIT - 1);
-        refund(&mut q, 19, GUEST_OWNER, "turn-refund-123456");
+        assert!(refund(&mut q, 19, GUEST_OWNER, "turn-refund-123456"));
         assert_eq!(quota_status(&q, GUEST_OWNER)["remaining"], GUEST_LIMIT);
         assert!(reserve(&mut q, 19, GUEST_OWNER, "turn-refund-123456").is_ok());
-        refund(&mut q, 20, GUEST_OWNER, "turn-refund-123456");
+        assert!(!refund(&mut q, 20, GUEST_OWNER, "turn-refund-123456"));
         assert_eq!(quota_status(&q, GUEST_OWNER)["used"], 1);
     }
     #[test]
@@ -11162,6 +11167,75 @@ assert_eq!(bodies.lock().unwrap().len(), 1);
             "refunded unconditionally");
         api_task.abort();
         provider_task.abort();
+    }
+
+    #[tokio::test]
+    async fn fallback_reports_unknown_refund_when_reserved_day_rolls_over() {
+        // Exact JSON and SSE routes. Provider blocks after admission while
+        // the in-memory store advances day; the old reversal is unknown.
+        // This is a synthetic counter-state loss, not a production clock change.
+        for stream in [false, true] {
+            let entered = Arc::new(tokio::sync::Notify::new());
+            let release = Arc::new(tokio::sync::Notify::new());
+            let calls = Arc::new(AtomicUsize::new(0));
+            let (e, r, c) = (entered.clone(), release.clone(), calls.clone());
+            let provider = Router::new().route("/", post(move || {
+                let (e, r, c) = (e.clone(), r.clone(), c.clone());
+                async move {
+                    c.fetch_add(1, Ordering::SeqCst);
+                    e.notify_one();
+                    r.notified().await;
+                    (StatusCode::SERVICE_UNAVAILABLE, "synthetic provider unavailable")
+                }
+            }));
+            let external = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+            let model_endpoint = format!("http://{}", external.local_addr().unwrap());
+            let provider_task = tokio::spawn(async move { axum::serve(external, provider).await.unwrap() });
+            let http = reqwest::Client::builder().no_proxy().timeout(Duration::from_secs(4))
+                .retry(reqwest::retry::never()).build().unwrap();
+            let config = Arc::new(Config {
+                http: http.clone(), model_endpoint, firebase_project: "fixture".into(),
+                api_key: Some("fixture-only".into()), guest_ai: true, jwks: Mutex::new(None),
+                quotas: Mutex::new(Quotas::default()), quota_firestore: false,
+                concurrent: model_semaphore(),
+            });
+            let api = Router::new().route("/api/chat", post(ai_chat))
+                .route("/api/chat/stream", post(ai_chat_stream)).with_state(App(config.clone()));
+            let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+            let path = if stream { "/api/chat/stream" } else { "/api/chat" };
+            let url = format!("http://{}{path}", listener.local_addr().unwrap());
+            let api_task = tokio::spawn(async move { axum::serve(listener, api).await.unwrap() });
+            let request = tokio::spawn(async move {
+                let response = http.post(url).header(MODE_HEADER, "demo")
+                    .header("sec-fetch-site", "same-origin")
+                    .json(&json!({"turn_id":"unknown-refund-fixture","message":"Continue our current play.",
+                        "age_months":12,"track":"memory","rung":2})).send().await.unwrap();
+                assert_eq!(response.status(), StatusCode::OK);
+                response.text().await.unwrap()
+            });
+            tokio::time::timeout(Duration::from_secs(2), entered.notified()).await.unwrap();
+            {
+                let mut q = config.quotas.lock().await;
+                let next_day = q.day + 1;
+                assert_eq!(q.service_used, 1, "provider entered only after reservation");
+                reserve(&mut q, next_day, GUEST_OWNER, "new-day-fixture-turn").unwrap();
+            }
+            release.notify_one();
+            let raw = tokio::time::timeout(Duration::from_secs(5), request).await.unwrap().unwrap();
+            let body: Value = if stream {
+                let answer = raw.split("\n\n").find(|event| event.starts_with("event: answer\n")).unwrap();
+                serde_json::from_str(answer.lines().find_map(|line| line.strip_prefix("data: ")).unwrap()).unwrap()
+            } else { serde_json::from_str(&raw).unwrap() };
+            assert_eq!(body["fallback"], true, "{body}");
+            assert_eq!(body["refunded"], false, "{body}");
+            assert_eq!(body.get("quota"), Some(&Value::Null), "{body}");
+            assert_eq!(calls.load(Ordering::SeqCst), 1);
+            let q = config.quotas.lock().await;
+            assert_eq!(q.service_used, 1, "unknown old-day reversal must not debit a new day");
+            assert!(q.turns.get(GUEST_OWNER).unwrap().contains("new-day-fixture-turn"));
+            api_task.abort();
+            provider_task.abort();
+        }
     }
 
     #[tokio::test]
