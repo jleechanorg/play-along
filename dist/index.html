@@ -696,7 +696,18 @@ function render({persist=true}={}){
     const li=document.createElement('li');li.textContent=catalog[a.track][0]+' · '+labels[a.result]+(a.note?' — '+a.note:'');D('journal').append(li);
   }
   if(persist&&!copyQuarantineBlocked){
-    if(copyKey!==key||!guestRecovery){try{localStorage.setItem(copyKey,JSON.stringify(s));}catch{}}
+    if(copyKey!==key||!guestRecovery){
+      try{
+        preserveActiveRecovery(copyKey);
+        const raw=JSON.stringify(s);
+        localStorage.setItem(copyKey,raw);
+        if(localStorage.getItem(copyKey)!==raw)throw new Error('local write unconfirmed');
+      }catch{
+        copyQuarantineBlocked=true;
+        D('cloud-status').textContent='Original local copy kept. Backup is blocked until it can be preserved safely.';
+        return;
+      }
+    }
     if(typeof window!=='undefined')window.playCloudChange?.(s);
   }
 }
@@ -705,16 +716,48 @@ D('age').onchange=e=>{const b=Number(e.target.value),months=[8,11,15,21,27,33][b
 function exitChildMode(){document.body.classList.remove('child-mode');D('child-taps').hidden=true;D('child-story').hidden=true;D('child-story').textContent='';hideToast();}
 let resetArmed=false,resetArmTimer=null;
 D('reset').onclick=()=>{
- const hasState=s.history.length||s.conversation?.length||(s.intake?.stage&&s.intake.stage!=='age');
+ const recovering=(copyKey===key&&guestRecovery)||copyQuarantineBlocked;
+ const hasState=recovering||s.history.length||s.conversation?.length||(s.intake?.stage&&s.intake.stage!=='age');
  if(hasState&&!resetArmed){
   resetArmed=true;D('reset').textContent='Tap again to reset demo';
   clearTimeout(resetArmTimer);resetArmTimer=setTimeout(()=>{resetArmed=false;D('reset').textContent='Reset demo';},5000);
   return;
  }
- resetArmed=false;clearTimeout(resetArmTimer);D('reset').textContent='Reset demo';consumeShareLink();
- resetCoachScope();exitChildMode();quotaRemaining=null;hideToast();D('quota-banner').hidden=true;
- try{for(const k of [copyKey,copyKey+':pending',key,key+':pending'])localStorage.removeItem(k);}catch{}
- guestRecovery=false;guestReadFailed=false;refreshGuestRecovery();
+ resetArmed=false;clearTimeout(resetArmTimer);D('reset').textContent='Reset demo';
+ // Reset only this active scope. A recovery original is not ordinary
+ // progress: preserve its exact bytes before making a fresh active copy.
+ try{
+  preserveActiveRecovery(copyKey,recovering);
+  const original=localStorage.getItem(copyKey),pendingKey=copyKey+':pending',pendingRaw=localStorage.getItem(pendingKey);
+  const nextRaw=JSON.stringify(fresh());
+  if(pendingRaw!==null){
+   let safe=false;
+   try{const p=JSON.parse(pendingRaw),copy=JSON.parse(p.payload);
+    safe=Object.keys(p).length===2&&Number.isSafeInteger(p.base)&&p.base>=0&&typeof p.payload==='string'
+      &&validGuestCopy(copy)&&JSON.stringify(copy)===p.payload&&!inspectHistoricalCopy(copy).changed;
+   }catch{}
+   if(!safe&&!quarantineHistorical(copyKey,pendingRaw))throw new Error('recovery');
+   if(localStorage.getItem(pendingKey)!==pendingRaw)throw new Error('recovery');
+  }
+  if(localStorage.getItem(copyKey)!==original)throw new Error('recovery');
+  localStorage.setItem(copyKey,nextRaw);
+  if(localStorage.getItem(copyKey)!==nextRaw)throw new Error('recovery');
+  try{
+   if(localStorage.getItem(pendingKey)!==pendingRaw)throw new Error('recovery');
+   localStorage.removeItem(pendingKey);
+   if(localStorage.getItem(pendingKey)!==null)throw new Error('recovery');
+  }catch(err){
+   // Do not roll back over a concurrent replacement; the old exact bytes
+   // are already quarantined when they were a recovery original.
+   if(localStorage.getItem(copyKey)===nextRaw){
+    if(original===null)localStorage.removeItem(copyKey);else localStorage.setItem(copyKey,original);
+   }
+   throw err;
+  }
+ }catch{D('cloud-status').textContent='Original local copy kept. Reset is blocked until it can be preserved safely.';return;}
+ consumeShareLink();resetCoachScope();exitChildMode();quotaRemaining=null;hideToast();D('quota-banner').hidden=true;
+ if(copyKey===key){guestRecovery=false;guestReadFailed=false;}
+ copyQuarantineBlocked=false;refreshGuestRecovery();
  s=fresh();composerDraft='';D('note').value='';D('settings').open=false;
  D('quota-status').hidden=true;D('quota-status').textContent='';void loadCapabilities();
  render();window.scrollTo({top:0});D('note').focus();
@@ -832,6 +875,17 @@ function quarantineHistorical(scope,raw){
     localStorage.setItem(q,saved);
     return localStorage.getItem(q)===saved;
   }catch{return false;}
+}
+// An active copy may have become unreadable or noncanonical since boot.
+// Never overwrite it before exact-byte preservation; ordinary valid copies
+// still follow the normal replace/reset semantics.
+function preserveActiveRecovery(scope,force=false){
+  const raw=localStorage.getItem(scope);
+  if(raw===null)return;
+  let safe=false;
+  try{const copy=JSON.parse(raw);safe=validGuestCopy(copy)&&!inspectHistoricalCopy(copy).changed;}catch{}
+  if((force||!safe)&&!quarantineHistorical(scope,raw))throw new Error('privacy quarantine failed');
+  if(localStorage.getItem(scope)!==raw)throw new Error('privacy quarantine failed');
 }
 function restoreHistoricalCopy(scope,value,raw=JSON.stringify(value)){
   const safe=inspectHistoricalCopy(value);
@@ -1411,7 +1465,8 @@ if(typeof window!=='undefined')window.playTrails={
   hasGuestReadFailure:()=>guestReadFailed,
   validGuestCopy,
   localKey:key,
-  clearCopy(scopedKey){try{localStorage.removeItem(scopedKey);}catch{}}
+  preserveActiveRecovery(scopedKey){preserveActiveRecovery(scopedKey);},
+  clearCopy(scopedKey){preserveActiveRecovery(scopedKey);localStorage.removeItem(scopedKey);if(localStorage.getItem(scopedKey)!==null)throw new Error('local clear unconfirmed');}
 };
 if(typeof window!=='undefined')void loadCapabilities();
 </script><script type="module" src="./cloud.mjs"></script></html>

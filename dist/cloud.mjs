@@ -19,8 +19,6 @@ function replaceLocal(key){
   let raw;try{raw=localStorage.getItem(key);}catch{return replace(key,null,undefined,true);}
   try{return replace(key,JSON.parse(raw),raw);}catch{return replace(key,null,undefined,raw!==null&&!ui.quarantineHistorical(key,raw));}
 }
-function saveLocal(key,value){try{localStorage.setItem(key,JSON.stringify(value));return true;}catch{return false;}}
-function removeLocal(key){try{localStorage.removeItem(key);}catch{}}
 const current=c=>active===c&&epoch===c.epoch&&auth.currentUser?.uid===c.uid;
 function replace(key,content,raw,blocked=false){suppress=true;try{return ui.switchCopy(key,content,raw,blocked);}finally{suppress=false;}}
 function eligiblePayload(payload){
@@ -46,6 +44,18 @@ function readPending(c){
   quarantinePending(c,raw);
   return {pending:null,quarantined:true};
 }
+function writePending(c,payload,base){
+  readPending(c);
+  const key=c.key+':pending',raw=JSON.stringify({payload,base});
+  localStorage.setItem(key,raw);
+  if(localStorage.getItem(key)!==raw)throw new Error('pending write unconfirmed');
+}
+function clearPending(c){
+  readPending(c);
+  const key=c.key+':pending';
+  localStorage.removeItem(key);
+  if(localStorage.getItem(key)!==null)throw new Error('pending clear unconfirmed');
+}
 function visible(logged){
   D('google-in').hidden=logged;D('google-out').hidden=!logged;D('cloud-delete').hidden=!logged;
   D('cloud-retry').hidden=true;D('cloud-load').hidden=true;
@@ -60,9 +70,11 @@ async function load(c,discard=false){
     const restored=readPending(c);let pending=discard?null:restored.pending;
     c.revision=cloud.revision;c.saved=cloud.payload;c.conflict=false;
     if(cloud.deleted&&pending&&pending.base<cloud.revision){quarantinePending(c,restored.raw);restored.quarantined=true;pending=null;}
-    if(!pending||pending.payload===cloud.payload||discard)removeLocal(c.key+':pending');
+    if(!pending||pending.payload===cloud.payload||discard)clearPending(c);
     if(pending&&pending.payload!==cloud.payload){
-      replace(c.key,JSON.parse(pending.payload));
+      if(replace(c.key,JSON.parse(pending.payload))?.blocked){
+        c.latest=null;c.conflict=true;setStatus('Original local copy kept. Backup is blocked until it can be preserved safely.');return;
+      }
       c.latest=pending.payload;
       if(cloud.revision!==pending.base){c.conflict=true;D('cloud-load').hidden=false;setStatus('Another device changed your progress. Your unsynced copy is still in this browser.');}
       else{setStatus('Found an unsynced save. Resuming cloud backup.');void flush(c);}
@@ -90,8 +102,9 @@ function capture(state){
   const c=active;if(suppress||!c||!current(c)||c.deleting||ui.hasQuarantineBlocked())return;
   let payload;try{payload=JSON.stringify(state);if(!eligiblePayload(payload)){ui.quarantineHistorical(c.key,payload);setStatus('This copy cannot be backed up safely.');return;}}catch{return;}
   if(payload===c.saved&&!c.running)return;
+  try{writePending(c,payload,c.revision);}
+  catch{c.conflict=true;D('cloud-load').hidden=false;setStatus('Original local copy kept. Backup is blocked until it can be preserved safely.');return;}
   c.latest=payload;
-  saveLocal(c.key+':pending',{payload,base:c.revision});
   if(!c.conflict)void flush(c);
 }
 window.playCloudChange=capture;
@@ -102,10 +115,10 @@ window.playCloudToken=async()=>{
   return current(c)?token:null;
 };
 async function flush(c){
-  if(c.running||c.conflict||c.deleting||!current(c)||!c.latest)return;
+  if(c.running||c.conflict||c.deleting||!current(c)||!c.latest||ui.hasQuarantineBlocked())return;
   c.running=true;
   try{
-    while(current(c)&&!c.deleting&&c.latest&&c.latest!==c.saved){
+    while(current(c)&&!c.deleting&&c.latest&&c.latest!==c.saved&&!ui.hasQuarantineBlocked()){
       const value=c.latest,base=c.revision;
       const replay=readPending(c);
       if(replay.quarantined||!eligiblePayload(value)){
@@ -115,9 +128,9 @@ async function flush(c){
       if(replay.pending&&(replay.pending.payload!==value||replay.pending.base!==base))throw new Error('pending changed before backup');
       setStatus('Saving to Firestore…');
       const out=await runTransaction(db,async tx=>{
-        if(!current(c))throw new Error('Obsolete account scope');
+        if(!current(c)||ui.hasQuarantineBlocked())throw new Error('Obsolete or blocked account scope');
         const snap=await tx.get(c.ref);
-        if(!current(c))throw new Error('Obsolete account scope');
+        if(!current(c)||ui.hasQuarantineBlocked())throw new Error('Obsolete or blocked account scope');
         const old=snap.exists()?snap.data():null;
         const next=applyRecord(old,{revision:base,payload:value,deleteProgress:false});
         if(next.changed)tx.set(c.ref,next.record);
@@ -125,8 +138,11 @@ async function flush(c){
       });
       if(!current(c))return;
       c.revision=out.revision;c.saved=out.payload;
-      if(c.latest===c.saved)removeLocal(c.key+':pending');
-      else saveLocal(c.key+':pending',{payload:c.latest,base:c.revision});
+      if(ui.hasQuarantineBlocked()){
+        c.latest=null;c.conflict=true;setStatus('Original local copy kept. Backup is blocked until it can be preserved safely.');return;
+      }
+      if(c.latest===c.saved)clearPending(c);
+      else writePending(c,c.latest,c.revision);
       setStatus('Saved to Firestore.');D('cloud-retry').hidden=true;
     }
   }catch(e){if(current(c)){
@@ -147,7 +163,10 @@ D('cloud-load').onclick=()=>{
 D('cloud-delete').onclick=async()=>{
   const c=active;if(!c||!current(c)||c.running||c.deleting||c.conflict||!window.confirm('Delete this account’s saved Demo Kid progress? This does not delete your Google account.'))return;
   const base=c.revision;c.deleting=true;D('game-area').inert=true;
+  let deletedConfirmed=false;
   try{
+    ui.preserveActiveRecovery(c.key);
+    readPending(c);
     const out=await runTransaction(db,async tx=>{
       if(!current(c))throw new Error('Obsolete account scope');
       const snap=await tx.get(c.ref);
@@ -158,10 +177,17 @@ D('cloud-delete').onclick=async()=>{
       return next.record;
     });
     if(!current(c))return;
+    deletedConfirmed=true;
     c.revision=out.revision;c.saved='';c.latest=null;
-    removeLocal(c.key+':pending');replace(c.key,null);ui.clearCopy(c.key);
+    ui.preserveActiveRecovery(c.key);
+    clearPending(c);
+    if(replace(c.key,null)?.blocked)throw new Error('privacy quarantine failed');
+    ui.clearCopy(c.key);
     setStatus('Deleted saved Demo Kid progress.');
-  }catch(e){if(current(c))setStatus('Could not delete progress. Nothing was cleared from this browser.');}
+  }catch(e){if(current(c)){
+    if(deletedConfirmed){c.conflict=true;D('cloud-load').hidden=false;setStatus('Saved progress was deleted. Original local copy kept; load cloud copy before continuing.');}
+    else setStatus('Could not delete progress. Nothing was cleared from this browser.');
+  }}
   finally{if(current(c))D('game-area').inert=false;c.deleting=false;}
 };
 onAuthStateChanged(auth,u=>{

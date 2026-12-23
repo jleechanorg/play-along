@@ -796,3 +796,84 @@ test('cloud-only restore drops derived interest and note from a private row with
  assert.equal(h.visible().session.ageMonths,accountB.session.ageMonths);
  assert.deepEqual(b.attempts,[]);assert.deepEqual(b.docs.get('B'),cloud);
 });
+
+for(const action of ['replace','revert','delete'])for(const fail of [false,true])
+test('late pending recovery '+action+' quarantine '+(fail?'failure':'success'),async()=>{
+ const store=memStore(),cloud=record(accountB,3),b=multiBackend({B:cloud},'B'),h=harness(b,store);
+ h.sync.start();await settle();
+ const raw=' { "payload": "unrecognized old copy", "base": 3 } ',foreign='foreign pending';
+ store.setItem(pendingKey('B'),raw);store.setItem(pendingKey('A'),foreign);
+ if(fail){const set=store.setItem;store.setItem=(k,v)=>{if(k==='playalong:cloud-quarantine:B')throw new Error('quota');set(k,v);};}
+ if(action==='delete')await h.sync.deleteProgress();
+ else h.capture(action==='replace'?copyWith('New ordinary play'):accountB);
+ await h.sync.flush();await settle();
+ assert.equal(store.getItem(pendingKey('A')),foreign);
+ if(fail){
+  assert.equal(store.getItem(pendingKey('B')),raw,'failed preservation retains exact pending');
+  assert.deepEqual(b.attempts,[],'failed recovery preservation cannot transact');
+  assert.deepEqual(b.docs.get('B'),cloud);assert.equal(h.sync.status(),'failed');
+ }else{
+  assert.deepEqual(JSON.parse(store.getItem('playalong:cloud-quarantine:B')),[raw],'exact late recovery survives active mutation');
+  assert.equal(store.getItem(pendingKey('B')),null);
+  if(action==='revert'){assert.deepEqual(b.attempts,[]);assert.deepEqual(b.docs.get('B'),cloud);}
+  else {assert.deepEqual(b.attempts,['B']);assert.equal(b.docs.get('B').revision,4);assert.equal(b.docs.get('B').deleted,action==='delete');}
+ }
+});
+
+for(const fail of [false,true])test('late pending recovery during in-flight save acknowledgement '+(fail?'failure':'success'),async()=>{
+ const store=memStore(),cloud=record(accountB,3),b=multiBackend({B:cloud},'B'),h=harness(b,store);
+ h.sync.start();await settle();
+ const gate=deferred();b.transactionHook=()=>gate.promise;
+ h.capture(copyWith('New ordinary play'));
+ await settle();assert.deepEqual(b.attempts,['B']);
+ const raw=' { "payload": "new unrecognized old recovery", "base": 3 } ';
+ store.setItem(pendingKey('B'),raw);
+ if(fail){const set=store.setItem;store.setItem=(k,v)=>{if(k==='playalong:cloud-quarantine:B')throw new Error('quota');set(k,v);};}
+ gate.resolve();await settle();await h.sync.flush();
+ assert.deepEqual(b.attempts,['B'],'no second transaction during recovery');
+ assert.equal(b.docs.get('B').revision,4,'already dispatched safe transaction may commit');
+ if(fail){assert.equal(store.getItem(pendingKey('B')),raw);assert.equal(h.sync.status(),'failed');}
+ else {assert.deepEqual(JSON.parse(store.getItem('playalong:cloud-quarantine:B')),[raw]);assert.equal(store.getItem(pendingKey('B')),null);}
+});
+
+test('late pending recovery unreadable slot blocks capture and delete without mutation',async()=>{
+ const store=memStore(),cloud=record(accountB,3),b=multiBackend({B:cloud},'B'),h=harness(b,store);
+ h.sync.start();await settle();
+ const key=pendingKey('B'),raw='unreadable recovery';store.setItem(key,raw);
+ const get=store.getItem;store.getItem=k=>{if(k===key)throw new Error('read denied');return get(k);};
+ h.capture(copyWith('New ordinary play'));await h.sync.flush();await h.sync.deleteProgress();await settle();
+ assert.equal(store.map.get(key),raw);assert.deepEqual(b.attempts,[]);assert.deepEqual(b.docs.get('B'),cloud);assert.equal(h.sync.status(),'failed');
+});
+
+for(const action of ['revert','replace'])test('late pending recovery failed queued '+action+' cannot resend superseded payload',async()=>{
+ const store=memStore(),cloud=record(accountB,3),b=multiBackend({B:cloud},'B'),timers=manualTimers(),h=harness(b,store,accountB,timers);
+ h.sync.start();await settle();
+ h.capture(copyWith('Old queued ordinary play'));
+ const key=pendingKey('B'),original=store.getItem(key),set=store.setItem,remove=store.removeItem;
+ assert.ok(original);assert.deepEqual(b.attempts,[]);
+ if(action==='revert')store.removeItem=k=>{if(k===key)throw new Error('denied');remove(k);};
+ else store.setItem=(k,v)=>{if(k===key)throw new Error('denied');set(k,v);};
+ const intended=action==='revert'?accountB:copyWith('New ordinary play');
+ h.capture(intended);
+ timers.fire();await h.sync.retry();await h.sync.flush();await settle();
+ assert.equal(store.getItem(key),original,'failed transition retains exact old pending');
+ assert.deepEqual(b.attempts,[],'failed newer user intent must not resend superseded queued value');
+ assert.deepEqual(b.docs.get('B'),cloud);assert.equal(h.sync.status(),'failed');
+ store.setItem=set;store.removeItem=remove;h.capture(intended);
+ timers.fire();await h.sync.flush();await settle();
+ assert.equal(store.getItem(key),null);
+ if(action==='revert')assert.deepEqual(b.attempts,[]);
+ else {assert.deepEqual(b.attempts,['B']);assert.equal(b.docs.get('B').payload,record(intended).payload);}
+});
+
+test('late pending recovery after confirmed delete blocks stale visible capture on quarantine failure',async()=>{
+ const store=memStore(),cloud=record(accountB,3),b=multiBackend({B:cloud},'B'),h=harness(b,store);
+ h.sync.start();await settle();const gate=deferred();b.transactionHook=()=>gate.promise;
+ const deleting=h.sync.deleteProgress();await settle();assert.deepEqual(b.attempts,['B']);
+ const key=pendingKey('B'),raw='late recovery during delete';store.setItem(key,raw);
+ const set=store.setItem;store.setItem=(k,v)=>{if(k==='playalong:cloud-quarantine:B')throw new Error('quota');set(k,v);};
+ gate.resolve();await deleting;await settle();
+ assert.equal(b.docs.get('B').deleted,true);assert.equal(store.getItem(key),raw);
+ h.capture(copyWith('Stale visible change'));await h.sync.flush();await settle();
+ assert.deepEqual(b.attempts,['B']);assert.equal(b.docs.get('B').deleted,true);assert.equal(store.getItem(key),raw);
+});

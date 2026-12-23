@@ -99,6 +99,7 @@ export function createCloudSync(opts: {
   let saved = '';
   let safeRestoreProjection: string | null = null; // a sanitized restore alone is never a write
   let latest: string | null = null;
+  let pendingMutationBlocked = false; // failed local transition cannot resend an older queued value
   let running = false;
   let uncertain = false; // an attempted save may have committed without acknowledgement
   let restoreIntent: { discardPending: boolean; guestImport: string | null } | null = null;
@@ -165,10 +166,19 @@ export function createCloudSync(opts: {
     if (opts.store.getItem(pendingKey(u)) !== null) throw new Error('pending changed during quarantine');
     return { pending: null, quarantined: true };
   };
+  // The pending slot can change after restore (another tab or storage
+  // corruption). Quarantine uncertain bytes before any overwrite or clear.
   const writePending = (u: string, payload: string, base: number) => {
-    try { opts.store.setItem(pendingKey(u), JSON.stringify({ payload, base })); } catch { /* best-effort */ }
+    readPending(u);
+    const raw = JSON.stringify({ payload, base });
+    opts.store.setItem(pendingKey(u), raw);
+    if (opts.store.getItem(pendingKey(u)) !== raw) throw new Error('pending write unconfirmed');
   };
-  const clearPending = (u: string) => { try { opts.store.removeItem(pendingKey(u)); } catch { /* noop */ } };
+  const clearPending = (u: string) => {
+    readPending(u);
+    opts.store.removeItem(pendingKey(u));
+    if (opts.store.getItem(pendingKey(u)) !== null) throw new Error('pending clear unconfirmed');
+  };
   const encode = (copy: LocalCopy) => encodePayload(copy.session, filterSyncRows(copy.conversation));
   const empty = encode({ session: DEFAULT_SESSION, conversation: [] });
   const decode = (payload: string) => decodePayload({ revision: 0, payload, deleted: false });
@@ -242,7 +252,7 @@ export function createCloudSync(opts: {
 
   async function flush(): Promise<void> {
     const u = uid; const e = epoch;
-    if (!u || !accountReady || running || deleting || resolving || status === 'conflict' || !latest) return;
+    if (!u || !accountReady || running || deleting || resolving || pendingMutationBlocked || status === 'conflict' || !latest) return;
     running = true;
     try {
       while (current(e, u) && !deleting && latest && (latest !== saved || uncertain)) {
@@ -285,6 +295,7 @@ export function createCloudSync(opts: {
       revision = cloud.revision; saved = cloud.payload;
       uncertain = false;
       const restored = readPending(u);
+      pendingMutationBlocked = false;
       let pending = discardPending ? null : restored.pending;
       // A newer deletion is authoritative over older pending content.
       if (cloud.deleted && pending && pending.base < cloud.revision) { clearPending(u); pending = null; }
@@ -327,7 +338,7 @@ export function createCloudSync(opts: {
     ready,
     async retry() {
       const u = uid; const e = epoch;
-      if (!u || status !== 'failed' || running || deleting || resolving) return;
+      if (!u || status !== 'failed' || running || deleting || resolving || pendingMutationBlocked) return;
       if (!accountReady && restoreIntent) {
         const { discardPending, guestImport } = restoreIntent;
         await load(u, e, discardPending, guestImport);
@@ -338,7 +349,7 @@ export function createCloudSync(opts: {
         if (authKnown && next === uid) return;
         const guestImport = authKnown && uid === null ? guestPayload : null;
         authKnown = true;
-        epoch++; uid = next; revision = 0; saved = ''; latest = null; safeRestoreProjection = null;
+        epoch++; uid = next; revision = 0; saved = ''; latest = null; pendingMutationBlocked = false; safeRestoreProjection = null;
         running = false; uncertain = false; restoreIntent = null;
         deleting = false; resolving = false; accountReady = false;
         if (timer != null) { clearTimer(timer); timer = null; }
@@ -380,15 +391,19 @@ export function createCloudSync(opts: {
       if (matchesSaved && !running && !uncertain) {
         // A proven-unsent edit reverted to the confirmed cloud: cancel
         // its pending copy and debounce, not merely the last capture.
+        try { clearPending(u); }
+        catch { latest = null; pendingMutationBlocked = true; if (timer != null) { clearTimer(timer); timer = null; } setStatus('failed'); return; }
         latest = null;
-        clearPending(u);
+        pendingMutationBlocked = false;
         if (timer != null) { clearTimer(timer); timer = null; }
         return;
       }
       // Inflight or uncertain saves need an ordered correction rather
       // than discarding the user's revert. The revision fence still applies.
+      try { writePending(u, payload, revision); }
+      catch { latest = null; pendingMutationBlocked = true; if (timer != null) { clearTimer(timer); timer = null; } setStatus('failed'); return; }
+      pendingMutationBlocked = false;
       latest = payload;
-      writePending(u, payload, revision);
       if (timer != null) clearTimer(timer);
       timer = setTimer(() => {
         if (!current(e, u) || viewGeneration !== generation) return;
@@ -438,18 +453,25 @@ export function createCloudSync(opts: {
       if (!u || !accountReady || running || deleting || resolving || status === 'conflict' || status === 'checking') return;
       deleting = true;
       const base = revision;
+      let deletedConfirmed = false;
       try {
+        readPending(u);
         const out = await opts.backend.transact(u, old => {
           requireCurrent(e, u);
           return applyRecord(old, { revision: base, payload: '', deleteProgress: true });
         });
         if (!current(e, u)) return;
+        deletedConfirmed = true;
         revision = out.revision; saved = ''; latest = null; uncertain = false; safeRestoreProjection = null;
         clearPending(u);
+        pendingMutationBlocked = false;
         replaceView(null, false);
         setStatus('deleted');
       } catch (err) {
         if (current(e, u)) {
+          // A confirmed tombstone followed by local recovery failure is not
+          // permission to capture the stale visible view as new progress.
+          if (deletedConfirmed) { accountReady = false; restoreIntent = { discardPending: false, guestImport: null }; }
           setStatus((err as { code?: string })?.code === 'progress-conflict' ? 'conflict' : 'failed');
         }
       } finally { if (current(e, u)) deleting = false; }

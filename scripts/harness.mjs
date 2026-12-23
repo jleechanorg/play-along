@@ -192,7 +192,7 @@ const raceARecord={revision:3,payload:JSON.stringify(raceState('dinosaurs',senti
 const raceTick=()=>new Promise(setImmediate);
 function raceFixture(opts={}){
  const guest=raceState('trains','Independent guest round');
- const storage=new Map([[KEY,JSON.stringify(guest)]]);
+ const storage=new Map([[KEY,opts.guestRaw??JSON.stringify(guest)]]);
  const page=boot(storage,'',{chatResponse:opts.chatResponse});
  const docs=new Map([[raceA,{...raceARecord}],[raceB,{...raceTombstone}]]);
  const writes=[],transactions=[];
@@ -327,6 +327,155 @@ async function positiveB(f){
  await positiveB(f);
 }
 console.log('two-account async cloud scope (5 cases): late load/token/coach/transaction read/commit acknowledgement/delete fenced; B tombstone and guest/same-UID recovery OK');
+
+{
+ const original=' { "legacyRecovery": "fictional recovery" } ';
+ const f=raceFixture({guestRaw:original});f.emit(raceA);await raceTick();
+ const unrelated=raceKey(raceB),foreign='other account recovery';
+ f.storage.set(unrelated,foreign);
+ f.page.byId.reset.click();f.page.byId.reset.click();await raceTick();await raceTick();
+ assert.equal(f.storage.get(KEY),original,'signed-in reset must not erase guest recovery');
+ assert.equal(f.storage.get(unrelated),foreign,'signed-in reset must not erase another account');
+ assert.equal(JSON.parse(f.storage.get(raceKey(raceA))).intake.stage,'age');
+ f.emit(null);await raceTick();
+ assert.equal(f.storage.get(KEY),original);
+ assert.equal(f.page.byId['guest-recovery-tools'].hidden,false);
+}
+for(const fail of [false,true]){
+ const original=' { "legacyRecovery": "fictional guest recovery" } ',st=new Map([[KEY,original]]),ui=boot(st);
+ if(fail){const set=st.set.bind(st);st.set=(k,v)=>{if(k===KEY+':private-quarantine')throw new Error('quota');return set(k,v);};}
+ ui.byId.reset.click();
+ assert.equal(st.get(KEY),original,'guest recovery reset must first arm');
+ ui.byId.reset.click();await raceTick();
+ if(fail){
+  assert.equal(st.get(KEY),original,'guest recovery preservation failure must retain bytes');
+  assert.equal(ui.byId['guest-recovery-tools'].hidden,false);
+  assert.match(ui.byId['cloud-status'].textContent,/Reset is blocked/);
+  ui.submit('One year');assert.equal(st.get(KEY),original);
+ }else{
+  assert.deepEqual(JSON.parse(st.get(KEY+':private-quarantine')),[original],'guest reset retains exact recovery');
+  assert.equal(JSON.parse(st.get(KEY)).intake.stage,'age');
+ }
+}
+for(const action of ['replace','reset','delete'])for(const fail of [false,true]){
+ const f=raceFixture();f.emit(raceA);await raceTick();
+ const key=raceKey(raceA)+':pending',raw=' { "payload": "unrecognized old copy", "base": 3 } ';
+ f.storage.set(key,raw);
+ if(fail){const set=f.storage.set.bind(f.storage);f.storage.set=(k,v)=>{if(k===raceKey(raceA)+':private-quarantine')throw new Error('quota');return set(k,v);};}
+ if(action==='replace')f.page.byId.track.onchange({target:{value:1}});
+ else if(action==='reset'){f.page.byId.reset.click();f.page.byId.reset.click();}
+ else await f.page.byId['cloud-delete'].onclick();
+ await raceTick();await raceTick();
+ if(fail){
+  assert.equal(f.storage.get(key),raw,'failed late pending preservation must retain bytes: '+action);
+  assert.deepEqual(f.transactions,[],'failed recovery preservation cannot transact: '+action);
+  assert.deepEqual(f.docs.get(raceA),raceARecord);
+ }else{
+  assert.ok(f.storage.get(raceKey(raceA)+':private-quarantine'),'exact late pending retained: '+action);
+  assert.deepEqual(JSON.parse(f.storage.get(raceKey(raceA)+':private-quarantine')),[raw],'exact late pending retained: '+action);
+  assert.equal(f.storage.has(key),false);
+  assert.equal(f.writes.length,1);
+  assert.equal(f.docs.get(raceA).deleted,action==='delete');
+ }
+}
+for(const fail of [false,true]){
+ const gate=Promise.withResolvers(),f=raceFixture({commitGate:()=>gate.promise});f.emit(raceA);await raceTick();
+ f.page.byId.track.onchange({target:{value:1}});await raceTick();
+ assert.deepEqual(f.transactions,[raceA]);
+ const key=raceKey(raceA)+':pending',raw=' { "payload": "new unrecognized old recovery", "base": 3 } ';
+ f.storage.set(key,raw);
+ if(fail){const set=f.storage.set.bind(f.storage);f.storage.set=(k,v)=>{if(k===raceKey(raceA)+':private-quarantine')throw new Error('quota');return set(k,v);};}
+ gate.resolve();await raceTick();await raceTick();
+ assert.deepEqual(f.transactions,[raceA],'no second transaction during recovery');
+ assert.equal(f.docs.get(raceA).revision,4);
+ if(fail)assert.equal(f.storage.get(key),raw,'in-flight ack must retain recovery on failed preservation');
+ else {assert.deepEqual(JSON.parse(f.storage.get(raceKey(raceA)+':private-quarantine')),[raw]);assert.equal(f.storage.has(key),false);}
+}
+{
+ const f=raceFixture();f.emit(raceA);await raceTick();
+ const key=raceKey(raceA)+':pending',raw='unreadable recovery';f.storage.set(key,raw);
+ const get=f.storage.get.bind(f.storage);f.storage.get=k=>{if(k===key)throw new Error('read denied');return get(k);};
+ f.page.byId.track.onchange({target:{value:1}});await raceTick();
+ f.page.byId.reset.click();f.page.byId.reset.click();await raceTick();
+ assert.equal(get(key),raw,'unreadable pending remains unchanged');
+ assert.deepEqual(f.transactions,[]);assert.deepEqual(f.docs.get(raceA),raceARecord);
+}
+{
+ const f=raceFixture();f.emit(raceA);await raceTick();
+ const key=raceKey(raceA),raw=' { "legacyRecovery": "new scoped recovery" } ';
+ f.storage.set(key,raw);
+ f.page.byId.reset.click();f.page.byId.reset.click();await raceTick();
+ assert.deepEqual(JSON.parse(f.storage.get(key+':private-quarantine')),[raw],'late scoped original survives reset');
+ assert.equal(JSON.parse(f.storage.get(key)).intake.stage,'age');
+}
+for(const action of ['delete','render'])for(const fail of [false,true]){
+ const f=raceFixture();f.emit(raceA);await raceTick();
+ const key=raceKey(raceA),raw=' { "legacyRecovery": "new scoped active copy" } ';
+ f.storage.set(key,raw);
+ if(fail){const set=f.storage.set.bind(f.storage);f.storage.set=(k,v)=>{if(k===key+':private-quarantine')throw new Error('quota');return set(k,v);};}
+ if(action==='delete')await f.page.byId['cloud-delete'].onclick();
+ else f.page.byId.track.onchange({target:{value:1}});
+ await raceTick();await raceTick();
+ if(fail){
+  assert.equal(f.storage.get(key),raw,'failed scoped active recovery retains original: '+action);
+  assert.deepEqual(f.transactions,[],'failed scoped active recovery cannot transact: '+action);
+  assert.deepEqual(f.docs.get(raceA),raceARecord);
+ }else{
+  assert.ok(f.storage.get(key+':private-quarantine'),'late scoped active recovery preserved: '+action);
+  assert.deepEqual(JSON.parse(f.storage.get(key+':private-quarantine')),[raw]);
+  assert.equal(f.writes.length,1);assert.equal(f.docs.get(raceA).deleted,action==='delete');
+ }
+}
+{
+ const raw=' { "legacyRecovery": "guest active write failure" } ',st=new Map([[KEY,raw]]),ui=boot(st);
+ const set=st.set.bind(st);st.set=(k,v)=>{if(k===KEY)throw new Error('quota');return set(k,v);};
+ ui.byId.reset.click();ui.byId.reset.click();await raceTick();
+ assert.equal(st.get(KEY),raw);assert.deepEqual(JSON.parse(st.get(KEY+':private-quarantine')),[raw]);
+ assert.equal(ui.byId['guest-recovery-tools'].hidden,false);
+ assert.match(ui.byId['cloud-status'].textContent,/Reset is blocked/);
+}
+{
+ const gate=Promise.withResolvers(),f=raceFixture({commitGate:()=>gate.promise});f.emit(raceA);await raceTick();
+ const deleting=f.page.byId['cloud-delete'].onclick();await raceTick();assert.deepEqual(f.transactions,[raceA]);
+ const key=raceKey(raceA),raw=' { "legacyRecovery": "late delete recovery" } ';f.storage.set(key,raw);
+ const set=f.storage.set.bind(f.storage);f.storage.set=(k,v)=>{if(k===key+':private-quarantine')throw new Error('quota');return set(k,v);};
+ gate.resolve();await deleting;await raceTick();
+ assert.equal(f.docs.get(raceA).deleted,true);
+ assert.equal(f.storage.get(key),raw,'delete acknowledgement may not erase late raw recovery');
+ assert.match(f.page.byId['cloud-status'].textContent,/Saved progress was deleted/);
+ f.page.byId.track.onchange({target:{value:1}});await raceTick();
+ assert.deepEqual(f.transactions,[raceA]);assert.equal(f.docs.get(raceA).deleted,true);assert.equal(f.storage.get(key),raw);
+}
+{
+ const gate=Promise.withResolvers(),f=raceFixture({loadGate:()=>gate.promise});f.emit(raceA);
+ const key=raceKey(raceA),raw=' { "legacyRecovery": "late restore active copy" } ';
+ const pendingRaw=JSON.stringify({payload:JSON.stringify(raceState('trains','Pending ordinary play')),base:3});
+ f.storage.set(key,raw);f.storage.set(key+':pending',pendingRaw);
+ const set=f.storage.set.bind(f.storage);f.storage.set=(k,v)=>{if(k===key+':private-quarantine')throw new Error('quota');return set(k,v);};
+ gate.resolve();await raceTick();await raceTick();
+ f.page.byId['cloud-retry'].onclick();await raceTick();
+ assert.equal(f.storage.get(key),raw,'blocked pending restore retains late active recovery');
+ assert.equal(f.storage.get(key+':pending'),pendingRaw,'blocked pending restore retains original pending');
+ assert.deepEqual(f.transactions,[],'blocked pending restore/retry cannot transact');
+ assert.deepEqual(f.docs.get(raceA),raceARecord);
+}
+{
+ const gate=Promise.withResolvers(),f=raceFixture({commitGate:()=>gate.promise});f.emit(raceA);await raceTick();
+ f.page.byId.track.onchange({target:{value:1}});await raceTick();
+ assert.deepEqual(f.transactions,[raceA]);
+ const key=raceKey(raceA),original=f.storage.get(key+':pending'),raw=' { "legacyRecovery": "late active copy during save" } ';
+ f.storage.set(key,raw);
+ const set=f.storage.set.bind(f.storage);f.storage.set=(k,v)=>{if(k===key+':private-quarantine')throw new Error('quota');return set(k,v);};
+ f.page.byId.track.onchange({target:{value:2}});
+ gate.resolve();await raceTick();await raceTick();
+ f.page.byId['cloud-retry'].onclick();await raceTick();
+ assert.equal(f.storage.get(key),raw);
+ assert.equal(f.storage.get(key+':pending'),original,'blocked active acknowledgement does not consume pending recovery');
+ assert.deepEqual(f.transactions,[raceA],'already issued safe commit may finish but no follow-on');
+ assert.equal(f.docs.get(raceA).revision,4);
+}
+console.log('reset scope and exact late pending recovery controls OK');
+
 
 
 const storage=new Map([[KEY,JSON.stringify({start:2,track:3,nextId:2,history:[],
