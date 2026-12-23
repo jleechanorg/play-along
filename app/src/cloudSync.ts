@@ -12,7 +12,7 @@ import { applyRecord, decodePayload, encodePayload, readRecord, type ApplyResult
 import { localTurnSignal, sensitiveReplySignal, medicalSignal, developmentalConcern, privacySignal, emergencySignal, dangerousMaterial, physicalDangerSignal, safetyMouthSignal, faceCoveringSignal, windowFallSignal } from './logic.ts';
 import { DEFAULT_SESSION, type KV, type Row } from './state.ts';
 import type { Session } from './transport.ts';
-import { prepareErase,readEraseReceipt,eraseAcknowledged,finishErase,readEraseEpoch,abandonErase,abandonMarkerKey } from './erasure.ts';
+import { prepareErase,readEraseReceipt,eraseAcknowledged,finishErase,readEraseEpoch,abandonErase,abandonMarkerKey,prepareMarkerKey,reserveGuestErase,releaseGuestErase } from './erasure.ts';
 
 export interface CloudBackend {
   onAuth(cb: (uid: string | null) => void): () => void;
@@ -23,7 +23,7 @@ export interface CloudBackend {
 }
 
 export type CloudStatus =
-  | 'signed-out' | 'checking' | 'ready' | 'saved' | 'saving' | 'conflict' | 'failed' | 'deleted' | 'quarantined' | 'erasing' | 'erase-pending' | 'erase-local-pending' | 'erase-failed' | 'erase-refresh' | 'guest-erase-pending' | 'erase-keep-pending' | 'pending-review';
+  | 'signed-out' | 'checking' | 'ready' | 'saved' | 'saving' | 'conflict' | 'failed' | 'deleted' | 'quarantined' | 'erasing' | 'erase-pending' | 'erase-local-pending' | 'erase-failed' | 'erase-refresh' | 'guest-erase-pending' | 'erase-keep-pending' | 'pending-review' | 'guest-erase-reserved';
 
 export const CLOUD_STATUS_TEXT: Record<CloudStatus, string> = {
   'signed-out': 'Saved in this browser. Sign in with Google to back up your progress.',
@@ -37,6 +37,7 @@ export const CLOUD_STATUS_TEXT: Record<CloudStatus, string> = {
   'erase-refresh': 'Saved play changed or could not be verified. Reload the saved copy before playing.',
   'pending-review': 'An older queued copy was kept because a newer local change could not be confirmed. Choose Load cloud or Keep mine before backup.',
   'erase-keep-pending': 'Keeping recovery was not confirmed. Retry before leaving this page; if storage denied the request, the earlier erase may remain pending after reload.',
+  'guest-erase-reserved': 'Guest erase preparation is pending. Keep the original recovery and reload before confirming a new erase.',
   'guest-erase-pending': 'Guest erasure is not confirmed. Retry or keep recovery before playing.',
   'erase-failed': 'Could not prepare erasure. Nothing was erased. Confirm again to retry.',
   erasing: 'Confirming erasure of saved play and local recovery copies…',
@@ -126,7 +127,8 @@ export function createCloudSync(opts: {
   let pendingMutationBlocked = false; // failed local transition cannot resend an older queued value
   let running = false;
   let uncertain = false; // an attempted save may have committed without acknowledgement
-  let restoreIntent: { discardPending: boolean; guestImport: string | null } | null = null;
+  type GuestImport = {payload:string;raw:string;epoch:number};
+  let restoreIntent: { discardPending: boolean; guestImport: GuestImport | null } | null = null;
   let deleting = false;
   let resolving = false;
   let timer: unknown = null;
@@ -138,7 +140,10 @@ export function createCloudSync(opts: {
     try{return !localKeepRequests.has(marker)&&expected!==null&&readEraseEpoch(opts.store,marker)===expected&&opts.store.getItem(marker)===null&&opts.store.getItem(abandonMarkerKey(marker))===null;}
     catch{return false;}
   };
-  const guestLive=()=>scopeLive(GUEST_ERASE_KEY,guestEpoch);
+  const guestPreparing=()=>{try{return opts.store.getItem(prepareMarkerKey(GUEST_ERASE_KEY))!==null;}catch{return true;}};
+  const guestLive=()=>{try{return !guestPreparing()&&scopeLive(GUEST_ERASE_KEY,guestEpoch);}catch{return false;}};
+  const verifiedGuestRaw=(raw:string,payload:string)=>{try{const v=JSON.parse(raw);return v?.provenance==='guest'&&typeof v.payload==='string'&&JSON.stringify({provenance:'guest',payload:v.payload})===raw&&canonicalGuest(v.payload)===payload;}catch{return false;}};
+  const importLive=(intent:GuestImport)=>{try{return guestLive()&&guestEpoch===intent.epoch&&opts.store.getItem(VERIFIED_GUEST_KEY)===intent.raw&&verifiedGuestRaw(intent.raw,intent.payload);}catch{return false;}};
   const accountLive=(u:string)=>scopeLive(eraseKey(u),accountEpoch);
   const viewReady = (g: number) => authKnown && generation === g &&
     (uid === null ? !guestEraseBusy&&!guestReadBlocked&&guestLive() : accountReady&&accountLive(uid));
@@ -322,7 +327,7 @@ export function createCloudSync(opts: {
     guestPayload=null;guestEpoch=null;guestReadBlocked=true;
     try {
       guestEpoch=readEraseEpoch(opts.store,GUEST_ERASE_KEY);
-      if(opts.store.getItem(GUEST_ERASE_KEY)!==null||opts.store.getItem(abandonMarkerKey(GUEST_ERASE_KEY))!==null)return false;
+      if(guestPreparing()||opts.store.getItem(GUEST_ERASE_KEY)!==null||opts.store.getItem(abandonMarkerKey(GUEST_ERASE_KEY))!==null)return false;
       const raw=JSON.parse(opts.store.getItem(VERIFIED_GUEST_KEY)??'null');
       if(raw!==null){
         if(raw?.provenance!=='guest'||typeof raw.payload!=='string'||!decode(raw.payload))return false;
@@ -348,8 +353,8 @@ export function createCloudSync(opts: {
 
   const noEraseIntent = (u: string) => accountLive(u);
   const keepExists=(marker:string)=>{if(localKeepRequests.has(marker))return true;try{return opts.store.getItem(abandonMarkerKey(marker))!==null;}catch{return false;}};
-  const markerExists=(marker:string)=>{try{return opts.store.getItem(marker)!==null||opts.store.getItem(abandonMarkerKey(marker))!==null;}catch{return false;}};
-  const pendingEraseStatus=(marker:string,local=false,guest=false):CloudStatus=>keepExists(marker)?'erase-keep-pending':guest?'guest-erase-pending':local?'erase-local-pending':'erase-pending';
+  const markerExists=(marker:string)=>{try{return opts.store.getItem(marker)!==null||opts.store.getItem(abandonMarkerKey(marker))!==null||(marker===GUEST_ERASE_KEY&&guestPreparing());}catch{return false;}};
+  const pendingEraseStatus=(marker:string,local=false,guest=false):CloudStatus=>keepExists(marker)?'erase-keep-pending':guest&&guestPreparing()?'guest-erase-reserved':guest?'guest-erase-pending':local?'erase-local-pending':'erase-pending';
   const pauseForErase = () => {
     latest=null;accountReady=false;accountVerified=false;safeRestoreProjection=null;
     if(timer!=null){clearTimer(timer);timer=null;}
@@ -361,7 +366,9 @@ export function createCloudSync(opts: {
       if(accountReady&&!accountLive(uid)||(status==='erase-pending'||status==='erase-keep-pending')&&!markerExists(eraseKey(uid))){
         epoch++;running=false;uncertain=false;resolving=false;pauseForErase();
       }
-    }else if(!guestLive()&&status!=='guest-erase-pending'&&status!=='erase-keep-pending'){
+    }else if(status==='guest-erase-reserved'&&!guestPreparing()){
+      restoreGuest();
+    }else if(!guestLive()&&status!=='guest-erase-pending'&&status!=='erase-keep-pending'&&status!=='guest-erase-reserved'){
       guestPayload=null;replaceView(null,true);
       setStatus(markerExists(GUEST_ERASE_KEY)?pendingEraseStatus(GUEST_ERASE_KEY,false,true):'erase-refresh');
     }
@@ -373,10 +380,13 @@ export function createCloudSync(opts: {
   };
   const eraseGuest=async(retry=false):Promise<boolean>=>{
     if(!authKnown||uid!==null||guestEraseBusy||(!retry&&!guestLive()))return false;
-    const e=epoch,check=()=>{if(!authKnown||uid!==null||epoch!==e)throw Error('stale guest scope');};
+    const e=epoch;let reservation:string|null=null;
+    const check=()=>{if(!authKnown||uid!==null||epoch!==e||(reservation!==null&&opts.store.getItem(prepareMarkerKey(GUEST_ERASE_KEY))!==reservation))throw Error('stale guest scope');};
     if(keepExists(GUEST_ERASE_KEY)){setStatus('erase-keep-pending');return false;}
     guestEraseBusy=true;setStatus('erasing');
     try{
+      check();
+      reservation=reserveGuestErase(opts.store,GUEST_ERASE_KEY,retry?readEraseEpoch(opts.store,GUEST_ERASE_KEY):guestEpoch!);
       if(retry&&opts.store.getItem(GUEST_ERASE_KEY)===null){
         if(guestEraseKeys.some(k=>opts.store.getItem(k)!==null))throw Error('Guest erase intent unavailable');
       }else{
@@ -384,9 +394,10 @@ export function createCloudSync(opts: {
         const receipt=await prepareErase(opts.store,GUEST_ERASE_KEY,guestEraseKeys,'guest',0,false,check,expected);
         await finishErase(opts.store,GUEST_ERASE_KEY,guestEraseKeys,receipt,check);
       }
-      check();guestEpoch=readEraseEpoch(opts.store,GUEST_ERASE_KEY);guestPayload=null;guestReadBlocked=false;
+      check();releaseGuestErase(opts.store,GUEST_ERASE_KEY,reservation);reservation=null;guestEpoch=readEraseEpoch(opts.store,GUEST_ERASE_KEY);guestPayload=null;guestReadBlocked=false;
       guestEraseBusy=false;replaceView(null,true);setStatus('signed-out');return true;
     }catch{
+      if(reservation!==null)try{releaseGuestErase(opts.store,GUEST_ERASE_KEY,reservation);}catch{}
       if(authKnown&&uid===null&&epoch===e)setStatus(markerExists(GUEST_ERASE_KEY)?pendingEraseStatus(GUEST_ERASE_KEY,false,true):'erase-refresh');
       return false;
     }finally{if(epoch===e)guestEraseBusy=false;}
@@ -480,7 +491,7 @@ export function createCloudSync(opts: {
     finally {if(current(e,u))deleting=false;}
   }
 
-  async function load(u: string, e: number, discardPending = false, guestImport: string | null = null): Promise<void> {
+  async function load(u: string, e: number, discardPending = false, guestImport: GuestImport | null = null): Promise<void> {
     accountReady = false;accountVerified=false;
     restoreIntent = { discardPending, guestImport };
     setStatus('checking');
@@ -535,14 +546,24 @@ export function createCloudSync(opts: {
         return;
       }
       latest = null;
-      if (cloud.revision === 0 && guestImport && guestLive() && !discardPending && !restored.quarantined) {
-        // Only an observed guest -> account transition can import this
-        // previously captured guest payload; startup/account A -> B cannot.
-        replaceView(decode(guestImport), false);
-        accountReady = true;
-        latest = guestImport;
-        writePending(u, latest, 0);
-        await flush();
+      if (cloud.revision === 0 && guestImport && importLive(guestImport) && eligiblePayload(guestImport.payload) && !discardPending && !restored.quarantined) {
+        // Import directly, with no replayable account pending copy: a guest
+        // erasure reservation can invalidate the source while tx.get awaits.
+        const source=guestImport;
+        setStatus('saving');
+        running=true;
+        let out:CloudRecord;
+        try{out=await opts.backend.transact(u,old=>{
+          requireCurrent(e,u);
+          if(!accountLive(u)||!importLive(source)||transitionRaw(u)!==null||opts.store.getItem(pendingKey(u))!==null)
+            throw Error('Guest import scope changed');
+          return applyRecord(old,{revision:0,payload:source.payload,deleteProgress:false});
+        });}finally{if(current(e,u))running=false;}
+        requireCurrent(e,u);
+        if(!accountLive(u)) {pauseForErase();return;}
+        // Already committed account data is independent of later guest erase.
+        revision=out.revision;saved=out.payload;
+        replaceView(decodePayload(out),false);accountReady=true;setStatus('saved');
         return;
       }
       if (discardPending) clearResolvedRecovery(u, cloud.payload, cloud.revision);
@@ -578,7 +599,10 @@ export function createCloudSync(opts: {
         // A guest erase reserves this controller synchronously, before its
         // fingerprint await can publish the durable intent marker. Do not
         // capture that guest for import even if auth changes before then.
-        const guestImport = authKnown && uid === null && !guestEraseBusy && !guestReadBlocked && guestLive() ? guestPayload : null;
+        let guestImport:GuestImport|null=null;
+        if(authKnown&&uid===null&&!guestEraseBusy&&!guestReadBlocked&&guestLive()&&guestPayload&&guestEpoch!==null){
+          try{const raw=opts.store.getItem(VERIFIED_GUEST_KEY);if(raw!==null&&verifiedGuestRaw(raw,guestPayload))guestImport={payload:guestPayload,raw,epoch:guestEpoch};}catch{}
+        }
         if (uid && accountReady && !running && !uncertain && !deleting && !resolving)
           try{if(noEraseIntent(uid))clearResolvedRecovery(uid, saved, revision);}catch{}
         authKnown = true;
@@ -690,8 +714,8 @@ export function createCloudSync(opts: {
     async eraseProgress(g){const u=uid;if(u&&g===generation)await eraseAccount(u,epoch);},
     async eraseGuestProgress(g){return authKnown&&uid===null&&g===generation&&guestLive()?eraseGuest():false;},
     eraseIntentToken:()=>{
-      try{const marker=uid===null?GUEST_ERASE_KEY:eraseKey(uid),raw=opts.store.getItem(marker),keep=opts.store.getItem(abandonMarkerKey(marker));
-        return raw===null&&keep===null?null:JSON.stringify({raw,keep,epoch:readEraseEpoch(opts.store,marker)});
+      try{const marker=uid===null?GUEST_ERASE_KEY:eraseKey(uid),raw=opts.store.getItem(marker),keep=opts.store.getItem(abandonMarkerKey(marker)),prepare=uid===null?opts.store.getItem(prepareMarkerKey(marker)):null;
+        return raw===null&&keep===null&&prepare===null?null:JSON.stringify({raw,keep,prepare,epoch:readEraseEpoch(opts.store,marker)});
       }catch{return null;}
     },
     async abandonEraseIntent(g,token){
@@ -699,11 +723,13 @@ export function createCloudSync(opts: {
       const e=epoch,u=uid;
       const marker=u===null?GUEST_ERASE_KEY:eraseKey(u);
       if(!authKnown||deleting||running||guestEraseBusy||!markerExists(marker))return;
-      if(token!==undefined){try{if(token===null||token!==JSON.stringify({raw:opts.store.getItem(marker),keep:opts.store.getItem(abandonMarkerKey(marker)),epoch:readEraseEpoch(opts.store,marker)}))return;}catch{return;}}
+      if(token!==undefined){try{if(token===null||token!==JSON.stringify({raw:opts.store.getItem(marker),keep:opts.store.getItem(abandonMarkerKey(marker)),prepare:u===null?opts.store.getItem(prepareMarkerKey(marker)):null,epoch:readEraseEpoch(opts.store,marker)}))return;}catch{return;}}
       const check=()=>{if(!authKnown||epoch!==e||uid!==u)throw Error('Stale erase scope');};
       deleting=true;guestEraseBusy=u===null;accountReady=false;localKeepRequests.add(marker);
       try{
-        if(u===null){abandonErase(opts.store,GUEST_ERASE_KEY,[VERIFIED_GUEST_KEY],GUEST_RECOVERY_KEY,'guest',check);localKeepRequests.delete(marker);restoreGuest();}
+        if(u===null){const prepare=opts.store.getItem(prepareMarkerKey(marker));if(prepare!==null){if(token===undefined)throw Error('Confirm prepared recovery');releaseGuestErase(opts.store,marker,prepare);}
+          if(opts.store.getItem(marker)!==null||opts.store.getItem(abandonMarkerKey(marker))!==null)abandonErase(opts.store,GUEST_ERASE_KEY,[VERIFIED_GUEST_KEY],GUEST_RECOVERY_KEY,'guest',check);
+          localKeepRequests.delete(marker);restoreGuest();}
         else{
           abandonErase(opts.store,eraseKey(u),[pendingKey(u),transitionKey(u)],quarantineKey(u),u,check);
           localKeepRequests.delete(marker);latest=null;pendingMutationBlocked=false;await load(u,e,false);

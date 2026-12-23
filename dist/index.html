@@ -587,10 +587,10 @@ function validGuestCopy(state){
 }
 let guestRecovery=false,guestReadFailed=false,bootstrapGuestRaw=null,copyQuarantineBlocked=false,scopeEraseBlocked=false,erasePreparing=false,copyEraseEpoch=null,guestEraseEpoch=null;
 function readCopyEraseEpoch(scope){const raw=localStorage.getItem(scope+':erase:epoch');if(raw===null)return 0;const n=Number(raw);if(!Number.isSafeInteger(n)||n<1||String(n)!==raw)throw Error('Invalid erase epoch');return n;}
-function copyScopeLive(){try{return copyEraseEpoch!==null&&readCopyEraseEpoch(copyKey)===copyEraseEpoch&&localStorage.getItem(copyKey+':erase')===null&&localStorage.getItem(copyKey+':erase:abandon')===null;}catch{return false;}}
+function copyScopeLive(){try{return copyEraseEpoch!==null&&readCopyEraseEpoch(copyKey)===copyEraseEpoch&&localStorage.getItem(copyKey+':erase')===null&&localStorage.getItem(copyKey+':erase:abandon')===null&&(copyKey!==key||localStorage.getItem(key+':erase:prepare')===null);}catch{return false;}}
 try{
   copyEraseEpoch=readCopyEraseEpoch(key);guestEraseEpoch=copyEraseEpoch;
-  if(localStorage.getItem(key+':erase')!==null||localStorage.getItem(key+':erase:abandon')!==null){scopeEraseBlocked=true;guestRecovery=true;guestReadFailed=true;}
+  if(localStorage.getItem(key+':erase')!==null||localStorage.getItem(key+':erase:abandon')!==null||localStorage.getItem(key+':erase:prepare')!==null){scopeEraseBlocked=true;guestRecovery=true;guestReadFailed=true;}
   const raw=scopeEraseBlocked?null:localStorage.getItem(key);bootstrapGuestRaw=raw;
   if(raw!==null){
     guestRecovery=true;
@@ -1519,16 +1519,25 @@ if(typeof window!=='undefined')window.playTrails={
   showEraseScope(scopedKey,blocked){resetCoachScope();exitChildMode();erasePreparing=false;copyKey=scopedKey||key;try{copyEraseEpoch=readCopyEraseEpoch(copyKey);}catch{copyEraseEpoch=null;}scopeEraseBlocked=blocked;copyQuarantineBlocked=blocked;s=fresh();composerDraft='';D('note').value='';if(copyKey===key){guestEraseEpoch=copyEraseEpoch;guestRecovery=blocked;guestReadFailed=blocked;}refreshGuestRecovery();render({persist:false});},
   pauseEraseScope(scopedKey,paused){if(copyKey!==(scopedKey||key))return;resetCoachScope();scopeEraseBlocked=paused;erasePreparing=paused;if(!paused)render({persist:false});},
   refreshEraseScope(){if(!scopeEraseBlocked&&!copyScopeLive())render();},
-  browserCopy(){
+  browserCopy(withSource=false){
     try{
       const e=readCopyEraseEpoch(key);
-      if(localStorage.getItem(key+':erase')!==null||localStorage.getItem(key+':erase:abandon')!==null){guestRecovery=true;return null;}
+      if(localStorage.getItem(key+':erase')!==null||localStorage.getItem(key+':erase:abandon')!==null||localStorage.getItem(key+':erase:prepare')!==null){guestRecovery=true;return null;}
       if(e!==guestEraseEpoch){guestEraseEpoch=e;guestRecovery=false;guestReadFailed=false;}
       if(guestRecovery)return null;
       const raw=localStorage.getItem(key);
-      if(raw===null)return fresh();
+      if(raw===null)return withSource?null:fresh();
       const copy=JSON.parse(raw);
       if(!validGuestCopy(copy)){guestRecovery=true;return null;}
+      if(withSource){
+        // Automatic import is a read-only inspection: never recreate an
+        // erased original in quarantine if the source changed during this read.
+        const live=()=>localStorage.getItem(key)===raw&&readCopyEraseEpoch(key)===e&&localStorage.getItem(key+':erase')===null&&localStorage.getItem(key+':erase:abandon')===null&&localStorage.getItem(key+':erase:prepare')===null;
+        if(!live()){guestRecovery=true;return null;}
+        const safe=inspectHistoricalCopy(copy);
+        if(safe.changed||!live()){guestRecovery=true;return null;}
+        return {copy:safe.copy,raw,epoch:e};
+      }
       const restored=restoreHistoricalCopy(key,copy,raw);return restored.blocked?null:restored.copy;
     }catch{guestRecovery=true;guestReadFailed=true;return null;}
   },

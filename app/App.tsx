@@ -114,7 +114,7 @@ function WebPlayAlong() {
           <Text>Retry</Text>
         </Pressable>
       ) : null}
-      {['erase-pending','erase-local-pending','guest-erase-pending','erase-keep-pending'].includes(cloudStatus)&&cloudRef.current?(
+      {['erase-pending','erase-local-pending','guest-erase-pending','erase-keep-pending','guest-erase-reserved'].includes(cloudStatus)&&cloudRef.current?(
         <Pressable accessibilityRole="button" onPress={()=>{const token=cloudRef.current?.eraseIntentToken();if(token&&typeof confirm==='function'&&confirm('Keep remaining local recovery copies and abandon this erase request? Then reload the current saved play.'))void cloudRef.current?.abandonEraseIntent(view.generation,token);}}>
           <Text>Keep recovery and reload</Text>
         </Pressable>

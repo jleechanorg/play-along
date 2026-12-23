@@ -1202,3 +1202,65 @@ test('auth switch during guest erase fingerprint cannot import the reserved gues
  assert.equal(store.getItem(guestKey),null);
  await h.sync.signIn();await settle();assert.deepEqual(b.attempts,[]);
 });
+
+test('independent guest erase preparation fences another controller import before digest',async t=>{
+ const store=memStore(),owner=harness(multiBackend({},null),store);owner.sync.start();owner.capture(actualGuest);
+ const original=store.getItem(guestKey),b=multiBackend({},null),other=harness(b,store);other.sync.start();
+ const entered=deferred(),gate=deferred(),digest=crypto.subtle.digest.bind(crypto.subtle);
+ t.mock.method(crypto.subtle,'digest',async(...args)=>{entered.resolve();await gate.promise;return digest(...args);});
+ const erasing=owner.sync.eraseGuestProgress(owner.generation());
+ let result;
+ try{
+   await entered.promise;assert.equal(store.getItem(guestKey+':erase'),null);
+   b.emit('B');await settle();
+   assert.deepEqual(b.attempts,[],'other controller cannot import reserved guest');
+   assert.deepEqual(b.writes,[]);assert.equal(store.getItem(pendingKey('B')),null);
+   assert.equal(store.getItem(guestKey),original);
+ }finally{gate.resolve();result=await erasing;}
+ assert.equal(result,true);assert.equal(store.getItem(guestKey),null);
+ assert.equal(store.getItem(guestKey+':erase:prepare'),null);
+ assert.equal(other.visible(),null);
+});
+test('interrupted guest prepare requires explicit Keep and preserves exact guest bytes',async()=>{
+ const store=memStore(),owner=harness(multiBackend({},null),store);owner.sync.start();owner.capture(actualGuest);
+ const original=store.getItem(guestKey),prepare=guestKey+':erase:prepare';
+ store.setItem(prepare,JSON.stringify({epoch:0,id:'synthetic-crashed-owner'}));
+ const b=multiBackend({},null),fresh=harness(b,store);fresh.sync.start();
+ assert.equal(fresh.sync.status(),'guest-erase-reserved');assert.equal(fresh.sync.ready(fresh.generation()),false);
+ await fresh.sync.retry();assert.ok(store.getItem(prepare));assert.equal(store.getItem(guestKey),original);
+ await fresh.sync.abandonEraseIntent(fresh.generation(),fresh.sync.eraseIntentToken());
+ assert.equal(store.getItem(prepare),null);assert.equal(store.getItem(guestKey),original);
+ assert.equal(fresh.visible().session.interest,actualGuest.session.interest);
+ assert.equal(fresh.sync.status(),'signed-out');assert.deepEqual(b.attempts,[]);
+});
+test('guest import transaction read cannot replay after another controller reserves erase',async()=>{
+ const store=memStore(),owner=harness(multiBackend({},null),store);owner.sync.start();owner.capture(actualGuest);
+ const b=multiBackend({},null),other=harness(b,store);other.sync.start();
+ const gate=deferred();b.transactionHook=()=>gate.promise;
+ b.emit('B');await waitUntil(()=>b.attempts.length===1,'guest import tx read');
+ assert.equal(store.getItem(pendingKey('B')),null,'guest import is not a replayable pending copy');
+ await owner.sync.eraseGuestProgress(owner.generation());
+ gate.resolve();await settle();
+ assert.deepEqual(b.writes,[]);assert.equal(store.getItem(guestKey),null);
+ assert.equal(store.getItem(pendingKey('B')),null);
+ await other.sync.retry();await settle();assert.equal(other.visible(),null);assert.deepEqual(b.writes,[]);
+});
+
+test('same-payload forged guest wrapper cannot be imported on auth transition',async()=>{
+ const store=memStore(),b=multiBackend({},null),h=harness(b,store);h.sync.start();h.capture(actualGuest);
+ const original=JSON.parse(store.getItem(guestKey));
+ store.setItem(guestKey,JSON.stringify({provenance:'account',payload:original.payload}));
+ b.emit('B');await settle();assert.deepEqual(b.attempts,[]);assert.equal(h.visible(),null);
+ assert.equal(store.getItem(pendingKey('B')),null);
+});
+test('guest import ACK pending blocks explicit account erase without replaying imported data',async()=>{
+ const store=memStore(),b=multiBackend({},null),h=harness(b,store);h.sync.start();h.capture(actualGuest);
+ const gate=deferred(),transact=b.transact;
+ b.transact=async(...args)=>{const out=await transact(...args);await gate.promise;return out;};
+ b.emit('B');await waitUntil(()=>b.writes.length===1,'guest import committed');
+ assert.equal(h.sync.canEraseProgress(),false);
+ await h.sync.eraseProgress(h.generation());assert.deepEqual(b.attempts,['B']);
+ gate.resolve();await settle();assert.equal(h.sync.canEraseProgress(),true);
+ assert.equal(b.docs.get('B').deleted,false);assert.equal(h.visible().session.interest,actualGuest.session.interest);
+ assert.equal(store.getItem(pendingKey('B')),null);
+});

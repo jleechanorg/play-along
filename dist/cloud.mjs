@@ -2,7 +2,7 @@ import {initializeApp} from 'https://www.gstatic.com/firebasejs/11.10.0/firebase
 import {getAuth, GoogleAuthProvider, onAuthStateChanged, signInWithPopup, signOut} from 'https://www.gstatic.com/firebasejs/11.10.0/firebase-auth.js';
 import {getFirestore, doc, getDocFromServer, runTransaction} from 'https://www.gstatic.com/firebasejs/11.10.0/firebase-firestore.js';
 import {readRecord, applyRecord} from './persistence.mjs';
-import {prepareErase,readEraseReceipt,eraseAcknowledged,finishErase,readEraseEpoch,abandonErase,abandonMarkerKey} from './erasure.mjs';
+import {prepareErase,readEraseReceipt,eraseAcknowledged,finishErase,readEraseEpoch,abandonErase,abandonMarkerKey,prepareMarkerKey,reserveGuestErase,releaseGuestErase} from './erasure.mjs';
 
 // Public Firebase web configuration; access is enforced by Firestore rules, not this API identifier.
 const app=initializeApp({
@@ -19,7 +19,9 @@ const scope=uid=>'play-trails-fictional-v1:google:'+uid;
 const eraseMarker=key=>key+':erase';
 const eraseKeys=key=>[key,key+':pending',key+':private-quarantine'];
 const keepPending=key=>localKeepRequests.has(key)||localStorage.getItem(abandonMarkerKey(eraseMarker(key)))!==null;
-const erasePending=key=>localStorage.getItem(eraseMarker(key))!==null||keepPending(key);
+const guestPreparing=key=>key===ui.localKey&&localStorage.getItem(prepareMarkerKey(eraseMarker(key)))!==null;
+const erasePending=key=>localStorage.getItem(eraseMarker(key))!==null||keepPending(key)||guestPreparing(key);
+const guestImportLive=source=>{try{return source.raw!==null&&!guestErasing&&!erasePending(ui.localKey)&&readEraseEpoch(localStorage,eraseMarker(ui.localKey))===source.epoch&&localStorage.getItem(ui.localKey)===source.raw;}catch{return false;}};
 const readLocal=key=>{try{return JSON.parse(localStorage.getItem(key));}catch{return null;}};
 function replaceLocal(key){
   let raw;try{raw=localStorage.getItem(key);}catch{return replace(key,null,undefined,true);}
@@ -129,16 +131,36 @@ async function load(c,discard=false,preserveRecovery=false){
     }else {
       c.latest=null;
       const first=cloud.revision===0&&!discard;
-      const guest=first?ui.browserCopy():null;
-      if(first&&(ui.hasGuestRecovery()||(guest!=null&&!ui.validGuestCopy(guest)))){
+      const source=first&&!guestErasing&&!guestPreparing(ui.localKey)?ui.browserCopy(true):null;
+      const guest=source?.copy??null;
+      if(first&&(guestErasing||guestPreparing(ui.localKey)||ui.hasGuestRecovery()||(guest!=null&&!ui.validGuestCopy(guest)))){
         replace(c.key,null);
         setStatus(ui.hasGuestReadFailure()?'Browser storage could not be read. Reload before saving or importing this browser copy.':'This browser’s demo progress could not be imported safely. The original local copy was kept.');
         return;
       }
+      if(first&&source&&guest&&!restored.quarantined){
+        // Source is fenced through the transaction read; no replayable pending
+        // copy or account view is written until the import commits.
+        const payload=JSON.stringify(guest);
+        if(!guestImportLive(source)||!eligiblePayload(payload)){replace(c.key,null);setStatus('Guest play could not be imported safely. The browser copy was kept.');return;}
+        setStatus('Google is connected. Backing up your demo progress.');
+        c.running=true;let out;
+        try{out=await runTransaction(db,async tx=>{
+          if(!current(c)||!liveScope(c)||!guestImportLive(source))throw Error('Guest import scope changed');
+          const snap=await tx.get(c.ref);
+          if(!current(c)||!liveScope(c)||!guestImportLive(source)||localStorage.getItem(c.key+':pending')!==null)throw Error('Guest import scope changed');
+          const next=applyRecord(snap.exists()?snap.data():null,{revision:0,payload,deleteProgress:false});
+          if(next.changed)tx.set(c.ref,next.record);return next.record;
+        });}finally{c.running=false;}
+        if(!current(c))return;
+        if(!liveScope(c)){blockStaleScope(c);return;}
+        c.revision=out.revision;c.saved=out.payload;replace(c.key,JSON.parse(out.payload),out.payload);
+        setStatus('Saved to Firestore.');return;
+      }
       const view=replace(c.key,cloud.payload?JSON.parse(cloud.payload):guest,cloud.payload||undefined);
       if(view?.blocked){c.conflict=true;setStatus('Original local copy kept. Backup is blocked until it can be preserved safely.');return;}
       if(restored.quarantined||view?.changed){setStatus('Private details in an old copy were kept only in this browser. They will not be backed up or sent.');}
-      else if(first){setStatus('Google is connected. Backing up your demo progress.');const v=readLocal(c.key);if(v)capture(v);}
+      else if(first){setStatus('Google is connected. New progress will be backed up.');}
       else setStatus(cloud.deleted?'Saved progress was deleted. Start a fresh round or sign out.':'Restored from Firestore.');
     }
   }catch(e){if(current(c)){
@@ -357,6 +379,7 @@ D('guest-erase').onclick=async()=>{
   const e=epoch,key=ui.localKey,marker=eraseMarker(key),keys=eraseKeys(key);
   let expected;
   try{
+    if(guestPreparing(key)){D('erase-abandon').hidden=false;setStatus('Guest erase preparation is pending. Keep recovery and reload before confirming a new erase.');return;}
     if(keepPending(key)){D('erase-abandon').hidden=false;setStatus('Keeping recovery was not confirmed. Retry Keep recovery and reload.');return;}
     expected={epoch:readEraseEpoch(localStorage,marker),marker:localStorage.getItem(marker)};
     if(!ui.copyScopeLive()&&expected.marker===null){setStatus('Saved guest play changed or could not be checked. Reload before erasing.');return;}
@@ -364,13 +387,16 @@ D('guest-erase').onclick=async()=>{
   if(!window.confirm('Erase guest saved play and all guest recovery copies in this browser? Your guest identity and other accounts will not be deleted.'))return;
   if(e!==epoch||active||auth.currentUser)return;
   try{if(readEraseEpoch(localStorage,marker)!==expected.epoch||localStorage.getItem(marker)!==expected.marker){setStatus('Saved guest play changed. Reload before erasing.');return;}}catch{return;}
-  const check=()=>{if(e!==epoch||active||auth.currentUser)throw Error('Obsolete guest scope');};
+  let reservation=null;
+  const check=()=>{if(e!==epoch||active||auth.currentUser||(reservation!==null&&localStorage.getItem(prepareMarkerKey(marker))!==reservation))throw Error('Obsolete guest scope');};
   guestErasing=true;D('game-area').inert=true;ui.showEraseScope(key,true);
   try{
+    check();reservation=reserveGuestErase(localStorage,marker,expected.epoch);
     const receipt=await prepareErase(localStorage,marker,keys,'guest',0,false,check,expected);check();
     await finishErase(localStorage,marker,keys,receipt,check);check();
+    releaseGuestErase(localStorage,marker,reservation);reservation=null;
     ui.showEraseScope(key,false);D('game-area').inert=false;D('erase-abandon').hidden=true;setStatus('Erased guest saved play and recovery.');
-  }catch{if(e===epoch&&!active){try{D('erase-abandon').hidden=!erasePending(key);}catch{}setStatus('Guest erasure is not confirmed. Retry erase before playing.');}}
+  }catch{if(reservation!==null)try{releaseGuestErase(localStorage,marker,reservation);}catch{}if(e===epoch&&!active){try{D('erase-abandon').hidden=!erasePending(key);}catch{}setStatus('Guest erasure is not confirmed. Retry erase before playing.');}}
   finally{guestErasing=false;}
 };
 D('erase-abandon').onclick=async()=>{
@@ -378,19 +404,22 @@ D('erase-abandon').onclick=async()=>{
   const c=active,e=epoch,key=c?c.key:ui.localKey,marker=eraseMarker(key);
   if(c&&(c.running||c.deleting||!current(c)))return;
   let expected;
-  try{expected={epoch:readEraseEpoch(localStorage,marker),marker:localStorage.getItem(marker),keep:localStorage.getItem(abandonMarkerKey(marker))};if(expected.marker===null&&expected.keep===null)return;}catch{return;}
+  try{expected={epoch:readEraseEpoch(localStorage,marker),marker:localStorage.getItem(marker),keep:localStorage.getItem(abandonMarkerKey(marker)),prepare:c?null:localStorage.getItem(prepareMarkerKey(marker))};if(expected.marker===null&&expected.keep===null&&expected.prepare===null)return;}catch{return;}
   if(!window.confirm('Keep remaining local recovery copies and abandon this erase request? Then reload current saved play.'))return;
   if(e!==epoch||(c?!current(c):active||auth.currentUser))return;
-  try{if(readEraseEpoch(localStorage,marker)!==expected.epoch||localStorage.getItem(marker)!==expected.marker||localStorage.getItem(abandonMarkerKey(marker))!==expected.keep)return;}catch{return;}
+  try{if(readEraseEpoch(localStorage,marker)!==expected.epoch||localStorage.getItem(marker)!==expected.marker||localStorage.getItem(abandonMarkerKey(marker))!==expected.keep||(!c&&localStorage.getItem(prepareMarkerKey(marker))!==expected.prepare))return;}catch{return;}
   const check=()=>{if(e!==epoch||(c?!current(c):active||auth.currentUser))throw Error('Obsolete erase scope');};
   if(c)c.deleting=true;else guestErasing=true;localKeepRequests.add(key);
   try{
-    abandonErase(localStorage,marker,[key,key+':pending'],key+':private-quarantine',c?c.uid:'guest',check);check();localKeepRequests.delete(key);
+    if(!c&&expected.prepare!==null)releaseGuestErase(localStorage,marker,expected.prepare);
+    const hadErase=expected.marker!==null||expected.keep!==null;
+    if(hadErase)abandonErase(localStorage,marker,[key,key+':pending'],key+':private-quarantine',c?c.uid:'guest',check);
+    check();localKeepRequests.delete(key);
     D('erase-abandon').hidden=true;
     if(c){
       c.storeEpoch=readEraseEpoch(localStorage,marker);c.erasePending=false;c.staleEpoch=false;c.eraseUnknown=false;c.pendingMutationBlocked=false;c.latest=null;
       await load(c,true,true);
-    }else{ui.showEraseScope(key,false);D('game-area').inert=false;setStatus('Local recovery copies retained. Guest play can start fresh.');}
+    }else{if(hadErase)ui.showEraseScope(key,false);else{ui.showEraseScope(key,false);replace(null,ui.browserCopy());}D('game-area').inert=false;setStatus('Local recovery copies retained. Guest play can start fresh.');}
   }catch{if(e===epoch)setStatus('Keeping recovery was not confirmed. Retry Keep recovery and reload; if the keep intent could not be stored, the earlier erase may remain pending.');}
   finally{if(c)c.deleting=false;else guestErasing=false;}
 };
@@ -402,7 +431,7 @@ onAuthStateChanged(auth,u=>{
   const generation=++epoch;active=null;
   visible(!!u);
   if(!u){
-    try{if(erasePending(ui.localKey)){ui.showEraseScope(ui.localKey,true);D('game-area').inert=true;D('erase-abandon').hidden=false;setStatus(keepPending(ui.localKey)?'Keeping recovery was not confirmed. Retry Keep recovery and reload.':'Guest erasure is not confirmed. Retry erase before playing.');return;}}catch{ui.showEraseScope(ui.localKey,true);D('game-area').inert=true;setStatus('Browser storage could not be checked.');return;}
+    try{if(erasePending(ui.localKey)){ui.showEraseScope(ui.localKey,true);D('game-area').inert=true;D('erase-abandon').hidden=false;setStatus(guestPreparing(ui.localKey)?'Guest erase preparation is pending. Keep recovery and reload before confirming a new erase.':keepPending(ui.localKey)?'Keeping recovery was not confirmed. Retry Keep recovery and reload.':'Guest erasure is not confirmed. Retry erase before playing.');return;}}catch{ui.showEraseScope(ui.localKey,true);D('game-area').inert=true;setStatus('Browser storage could not be checked.');return;}
     D('game-area').inert=false;replace(null,ui.browserCopy());setStatus(ui.hasGuestReadFailure()?'Browser storage could not be read. Reload before saving or importing this browser copy.':ui.hasGuestRecovery()?'Original demo progress was kept for recovery. New signed-out changes won’t be saved.':'Saved in this browser. Sign in with Google for cloud backup.');return;}
   const c={epoch:generation,uid:u.uid,ref:doc(db,'demoKid',u.uid),key:scope(u.uid),revision:0,storeEpoch:null};
   active=c;

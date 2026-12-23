@@ -22,6 +22,24 @@ export function readEraseEpoch(store: KV, marker: string): number {
   return n;
 }
 export const abandonMarkerKey = (marker:string)=>marker+':abandon';
+
+// A preparation reservation is a non-content guest-only exclusion fence.
+// It does not authorize erasure; only the fingerprint receipt can do that.
+export const prepareMarkerKey = (marker:string)=>marker+':prepare';
+export function reserveGuestErase(store:KV,marker:string,epoch:number):string {
+  const key=prepareMarkerKey(marker);
+  if(store.getItem(key)!==null||readEraseEpoch(store,marker)!==epoch)throw Error('Guest erase preparation changed');
+  const raw=JSON.stringify({epoch,id:crypto.randomUUID()});
+  store.setItem(key,raw);
+  if(store.getItem(key)!==raw)throw Error('Guest erase preparation unconfirmed');
+  return raw;
+}
+export function releaseGuestErase(store:KV,marker:string,raw:string):void {
+  const key=prepareMarkerKey(marker);
+  if(store.getItem(key)!==raw)throw Error('Guest erase preparation changed');
+  store.removeItem(key);
+  if(store.getItem(key)!==null)throw Error('Guest erase preparation release unconfirmed');
+}
 function assertNotAbandoning(store:KV,marker:string){if(store.getItem(abandonMarkerKey(marker))!==null)throw Error('Keep recovery is pending');}
 function advanceEraseEpoch(store: KV, marker: string, prior: number): number {
   const actual=readEraseEpoch(store,marker);

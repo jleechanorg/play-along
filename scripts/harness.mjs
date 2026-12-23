@@ -4,7 +4,7 @@ import {readFileSync} from 'node:fs';
 import vm from 'node:vm';
 import assert from 'node:assert';
 import {readRecord,applyRecord} from '../dist/persistence.mjs';
-import {prepareErase,readEraseReceipt,eraseAcknowledged,finishErase,readEraseEpoch,abandonErase,abandonMarkerKey} from '../dist/erasure.mjs';
+import {prepareErase,readEraseReceipt,eraseAcknowledged,finishErase,readEraseEpoch,abandonErase,abandonMarkerKey,prepareMarkerKey,reserveGuestErase,releaseGuestErase} from '../dist/erasure.mjs';
 
 const html=readFileSync(new URL('../dist/index.html',import.meta.url),'utf8');
 const script=[...html.matchAll(/<script>([\s\S]*?)<\/script>/g)][0][1];
@@ -66,7 +66,7 @@ function boot(storage,search='',opts={}){
    const rem=opts.quotaRemaining??9;
    return Promise.resolve({ok:true,json:async()=>({service:'playalong-rust',live_ai:true,live_ai_guest:true,
     quota:{used:10-rem,limit:10,remaining:rem,scope:'browser',service_remaining:119}})});},
-  crypto,AbortSignal,URL,Blob,prepareErase,readEraseReceipt,eraseAcknowledged,finishErase,readEraseEpoch,abandonErase,abandonMarkerKey};
+  crypto,AbortSignal,URL,Blob,prepareErase,readEraseReceipt,eraseAcknowledged,finishErase,readEraseEpoch,abandonErase,abandonMarkerKey,prepareMarkerKey,reserveGuestErase,releaseGuestErase};
  vm.createContext(sandbox);vm.runInContext(script,sandbox);
  return {sandbox,byId,body,gameArea,aiHistory,gameCard,childTaps,quick,copied,fetches,window,location,outcomes:()=>walk(gameCard).filter(e=>'result' in e.dataset),
   submit(text){byId['note'].value=text;
@@ -1690,3 +1690,88 @@ console.log('slice14 toast/child-story/quieter-no-toy OK');
  console.log('slice21 mobile390/voice-text/session-progress OK');
 }
 console.log('HARNESS PASS reset/story-variants/different/interest-update/share-link/quota/conversational/no-duplicate-interest/free-text-advance/remarkable/flexible/no-toy/slice12-different-whatnext-local/agreement/outcome-dedupe-progress/child-scroll-pulse/composer-css/quota0/toast/persist/dangerous-local/transport-refund/slice13-local-only-referral/slice14-toast-child-quieter/slice15-simplify/slice16-clarity/slice17-heldout/slice18-browser-defects/slice19-quota-hidden/slice20-one-row/slice21-mobile390-voice-progress');
+
+{
+ const first=raceFixture({docs:new Map()}),other=raceFixture({storage:first.storage,docs:first.docs});
+ first.emit(null);other.emit(null);await raceTick();
+ const original=first.storage.get(KEY),entered=Promise.withResolvers(),gate=Promise.withResolvers();
+ const digest=crypto.subtle.digest.bind(crypto.subtle),oldDigest=crypto.subtle.digest;
+ crypto.subtle.digest=async(...args)=>{entered.resolve();await gate.promise;return digest(...args);};
+ const erasing=first.page.byId['guest-erase'].onclick();
+ try{
+   await entered.promise;assert.equal(first.storage.has(KEY+':erase'),false);
+   other.emit(raceB);await raceTick();await raceTick();
+   assert.deepEqual(other.transactions,[],'legacy other controller cannot import reserved guest');
+   assert.deepEqual(other.writes,[]);assert.equal(first.storage.get(KEY),original);
+   assert.equal(first.storage.has(raceKey(raceB)+':pending'),false);
+ }finally{gate.resolve();await erasing;crypto.subtle.digest=oldDigest;}
+ assert.equal(first.storage.has(KEY),false);assert.equal(first.storage.has(KEY+':erase:prepare'),false);
+}
+{
+ const first=raceFixture({docs:new Map()}),original=first.storage.get(KEY);
+ const reservation=JSON.stringify({epoch:0,id:'synthetic-interrupted'});
+ first.storage.set(KEY+':erase:prepare',reservation);
+ const other=raceFixture({storage:first.storage,docs:first.docs});other.emit(null);await raceTick();
+ assert.equal(other.page.byId['game-area'].inert,true);
+ assert.equal(other.page.byId['erase-abandon'].hidden,false);
+ await other.page.byId['erase-abandon'].onclick();
+ assert.equal(first.storage.has(KEY+':erase:prepare'),false);
+ assert.equal(first.storage.get(KEY),original);assert.deepEqual(other.transactions,[]);
+}
+{
+ const docs=new Map(),first=raceFixture({docs}),gate=Promise.withResolvers(),other=raceFixture({docs,storage:first.storage,txGate:()=>gate.promise});
+ first.emit(null);other.emit(null);await raceTick();
+ other.emit(raceB);await waitUntil(()=>other.transactions.length===1,'legacy guest import tx read');
+ assert.equal(first.storage.has(raceKey(raceB)+':pending'),false,'legacy import is not replayable pending');
+ await first.page.byId['guest-erase'].onclick();
+ gate.resolve();await raceTick();await raceTick();
+ assert.deepEqual(other.writes,[]);assert.equal(first.storage.has(raceKey(raceB)+':pending'),false);
+ assert.equal(first.storage.has(KEY),false);
+}
+console.log('Two-controller guest erase reservation and import read fences OK');
+
+{
+ const docs=new Map(),gate=Promise.withResolvers(),f=raceFixture({docs,commitGate:()=>gate.promise});
+ f.emit(null);await raceTick();f.emit(raceB);
+ await waitUntil(()=>f.writes.length===1,'legacy guest import committed, ACK waiting');
+ await f.page.byId['cloud-erase'].onclick();await f.page.byId['cloud-delete'].onclick();
+ f.page.byId['cloud-load'].onclick();await raceTick();
+ assert.deepEqual(f.transactions,[raceB]);assert.equal(docs.get(raceB).deleted,false);
+ gate.resolve();await raceTick();await raceTick();
+ assert.equal(f.storage.has(raceKey(raceB)+':pending'),false);
+ assert.match(f.page.byId['cloud-status'].textContent,/Saved to Firestore/);
+}
+
+{
+ const f=raceFixture({docs:new Map()});f.emit(null);await raceTick();
+ const newer=JSON.stringify(raceState('cats','New guest after erase'));
+ const get=f.page.sandbox.localStorage.getItem;
+ let swapped=false;
+ f.page.sandbox.localStorage.getItem=k=>{
+   const original=get(k);
+   if(k===KEY&&!swapped){swapped=true;f.storage.set(KEY,newer);f.storage.set(KEY+':erase:epoch','1');}
+   return original;
+ };
+ f.emit(raceB);await raceTick();await raceTick();
+ assert.equal(swapped,true);
+ assert.deepEqual(f.transactions,[],'legacy guest snapshot cannot rebind old projection to new era');
+ assert.equal(f.storage.get(KEY),newer);assert.equal(f.storage.has(raceKey(raceB)+':pending'),false);
+ assert.doesNotMatch(f.page.aiHistory.textContent,/Independent guest round/);
+}
+
+{
+ const f=raceFixture({docs:new Map()});f.emit(null);await raceTick();
+ const historic=raceState('trains','My toddler has a fever. Her full name is Fictional Sentinel.');
+ const newer=JSON.stringify(raceState('cats','New guest after erase'));
+ f.storage.set(KEY,JSON.stringify(historic));
+ const get=f.page.sandbox.localStorage.getItem;let swapped=false;
+ f.page.sandbox.localStorage.getItem=k=>{
+   const value=get(k);
+   if(k===KEY&&!swapped){swapped=true;f.storage.set(KEY,newer);f.storage.set(KEY+':erase:epoch','1');}
+   return value;
+ };
+ f.emit(raceB);await raceTick();await raceTick();
+ assert.deepEqual(f.transactions,[]);assert.equal(f.storage.get(KEY),newer);
+ assert.equal(f.storage.has(KEY+':private-quarantine'),false,'stale import read never recreates erased original in quarantine');
+ assert.equal(f.storage.has(raceKey(raceB)+':pending'),false);
+}
