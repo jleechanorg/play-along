@@ -175,6 +175,159 @@ assert.equal(record.revision,tombstone.revision+1);
 assert.equal(record.deleted,false);
 assert.equal(JSON.parse(record.payload).intake.months,12);
 console.log('late capability repaint preserves cloud deletion; caregiver edit persists once OK');
+ 
+// Two-account asynchronous scope regression against the actual cloud module.
+// All Firebase operations are injected and keyed by fictional UID. Deferred
+// fake reads deliberately do not enforce auth, so stale tx.set attempts are
+// observable separately from (already fenced) cross-account UI/state writes.
+const raceA='fictional-race-A',raceB='fictional-race-B';
+const raceKey=uid=>KEY+':google:'+uid;
+const sentinel='Account A synthetic sentinel';
+const raceState=(interest,text)=>({start:1,track:0,nextId:2,
+ history:[{id:1,track:0,rung:1,variant:0,result:'alone',note:''}],
+ intake:{stage:'play',months:24,interest,turns:[]},
+ conversation:[{role:'user',text},{role:'assistant',text:'Play together.'}]});
+const raceTombstone={revision:9,payload:'',deleted:true};
+const raceARecord={revision:3,payload:JSON.stringify(raceState('dinosaurs',sentinel)),deleted:false};
+const raceTick=()=>new Promise(setImmediate);
+function raceFixture(opts={}){
+ const guest=raceState('trains','Independent guest round');
+ const storage=new Map([[KEY,JSON.stringify(guest)]]);
+ const page=boot(storage,'',{chatResponse:opts.chatResponse});
+ const docs=new Map([[raceA,{...raceARecord}],[raceB,{...raceTombstone}]]);
+ const writes=[],transactions=[];
+ const auth={currentUser:null};let notify;
+ const snap=uid=>{const value=docs.get(uid);return {exists:()=>!!value,data:()=>({...value})};};
+ Object.assign(page.sandbox,{
+  initializeApp:()=>({}),getAuth:()=>auth,getFirestore:()=>({}),
+  doc:(_db,collection,uid)=>{assert.equal(collection,'demoKid');assert.ok([raceA,raceB].includes(uid));return uid;},
+  onAuthStateChanged:(_auth,cb)=>{notify=cb;},
+  getDocFromServer:async uid=>{await opts.loadGate?.(uid);return snap(uid);},
+  runTransaction:async(_db,callback)=>{
+   let owner;
+   const out=await callback({
+    get:async uid=>{owner=uid;transactions.push(uid);await opts.txGate?.(uid);return snap(uid);},
+    set:(uid,record)=>{assert.equal(uid,owner);writes.push({uid,record:{...record}});docs.set(uid,{...record});},
+   });
+   await opts.commitGate?.(owner);
+   return out;
+  },readRecord,applyRecord,
+ });
+ page.window.confirm=()=>true;
+ vm.runInContext('(()=>{'+cloudSource+'\n})()',page.sandbox,{filename:'dist/cloud.mjs'});
+ const emit=uid=>{auth.currentUser=uid?{uid,getIdToken:()=>opts.tokenGate?.(uid)??Promise.resolve('synthetic-token-'+uid)}:null;notify(auth.currentUser);};
+ return {page,storage,docs,writes,transactions,emit};
+}
+function assertBDeleted(f){
+ const {page,storage,docs}=f;
+ assert.deepEqual(docs.get(raceB),raceTombstone,'B server deletion is unchanged');
+ assert.equal(storage.has(raceKey(raceB)+':pending'),false,'no B pending work');
+ assert.doesNotMatch(storage.get(raceKey(raceB))??'',new RegExp(sentinel));
+ assert.doesNotMatch(page.aiHistory.textContent,new RegExp(sentinel),'no A conversation in B UI');
+ assert.match(page.byId['cloud-status'].textContent,/Saved progress was deleted/);
+ assert.equal(page.byId['game-area'].inert,false);
+ assert.equal(page.byId.note.value,'','old composer draft cleared');
+}
+async function hydrateB(f){f.emit(raceB);await raceTick();assertBDeleted(f);}
+async function positiveB(f){
+ const before=f.writes.length;
+ f.page.submit('One year');await raceTick();await raceTick();
+ assert.equal(f.writes.length,before+1,'actual B intake change saves once');
+ assert.equal(f.writes.at(-1).uid,raceB);
+ assert.equal(f.docs.get(raceB).revision,raceTombstone.revision+1);
+ assert.equal(f.docs.get(raceB).deleted,false);
+ assert.doesNotMatch(f.docs.get(raceB).payload,new RegExp(sentinel));
+}
+
+// A load resolves only after B's tombstone is already displayed.
+{
+ const gate=Promise.withResolvers(),f=raceFixture({loadGate:uid=>uid===raceA?gate.promise:undefined});
+ f.emit(raceA);
+ assert.equal(f.page.byId['game-area'].inert,true);
+ await hydrateB(f);
+ const before=new Map(f.storage);
+ gate.resolve();await raceTick();
+ assertBDeleted(f);assert.deepEqual(f.storage,before);assert.deepEqual(f.writes,[]);
+ await positiveB(f);
+}
+
+// A token resolves after switching: no obsolete coach POST, no B mutation.
+{
+ const gate=Promise.withResolvers(),f=raceFixture({tokenGate:uid=>uid===raceA?gate.promise:undefined});
+ f.emit(raceA);await raceTick();
+ assert.match(f.page.aiHistory.textContent,new RegExp(sentinel));
+ f.page.submit('A ordinary play note');await raceTick();
+ assert.equal(f.page.fetches.filter(r=>r.url==='/api/chat').length,0);
+ await hydrateB(f);
+ const before=new Map(f.storage),written=f.writes.length;
+ gate.resolve('late-A-fake-token');await raceTick();await raceTick();
+ assert.equal(f.page.fetches.filter(r=>r.url==='/api/chat').length,0);
+ assertBDeleted(f);assert.deepEqual(f.storage,before);assert.equal(f.writes.length,written);
+}
+
+// A coach result and tx read both resolve after B. No B write/UI/pending;
+// the stale A transaction callback must not even request an A write.
+{
+ const tx=Promise.withResolvers(),reply=Promise.withResolvers();
+ const f=raceFixture({txGate:uid=>uid===raceA?tx.promise:undefined,chatResponse:()=>reply.promise});
+ f.emit(raceA);await raceTick();
+ f.page.submit('A ordinary play note');await raceTick();
+ assert.equal(f.page.fetches.filter(r=>r.url==='/api/chat').length,1);
+ assert.deepEqual(f.transactions,[raceA]);assert.ok(f.storage.has(raceKey(raceA)+':pending'));
+ f.page.byId.note.value='A unsent draft';
+ await hydrateB(f);
+ const before=new Map(f.storage);
+ reply.resolve({ok:true,json:async()=>({reply:'Late '+sentinel,card:{title:sentinel,play:'Try again.',watch_for:'A look.'}})});
+ tx.resolve();await raceTick();await raceTick();
+ assertBDeleted(f);assert.deepEqual(f.storage,before);
+ assert.equal(f.writes.filter(w=>w.uid===raceB).length,0,'no cross-account B writes');
+ assert.equal(f.writes.length,0,'stale A tx read must not dispatch a write');
+ // Re-authenticating the SAME UID resumes its pending copy without importing
+ // it into guest or B. The fake gate is already resolved.
+ f.emit(raceA);await raceTick();await raceTick();
+ assert.deepEqual(f.writes.map(w=>w.uid),[raceA]);
+ assert.equal(f.docs.get(raceA).revision,raceARecord.revision+1);
+ assert.equal(f.storage.has(raceKey(raceA)+':pending'),false);
+ assert.match(f.page.aiHistory.textContent,/A ordinary play note/);
+ assert.deepEqual(f.docs.get(raceB),raceTombstone);
+ f.emit(null);await raceTick();
+ assert.match(f.page.aiHistory.textContent,/Independent guest round/);
+ assert.doesNotMatch(f.page.aiHistory.textContent,new RegExp(sentinel));
+}
+
+// A commit already issued while A was current may acknowledge late. Its
+// completion cannot clear the wrong pending key or update B's view/status.
+{
+ const ack=Promise.withResolvers(),f=raceFixture({commitGate:uid=>uid===raceA?ack.promise:undefined});
+ f.emit(raceA);await raceTick();
+ f.page.quick[1].click();await raceTick();
+ assert.deepEqual(f.writes.map(w=>w.uid),[raceA],'A write issued before auth switch');
+ assert.ok(f.storage.has(raceKey(raceA)+':pending'));
+ await hydrateB(f);
+ const before=new Map(f.storage),committed={...f.docs.get(raceA)};
+ ack.resolve();await raceTick();await raceTick();
+ assertBDeleted(f);assert.deepEqual(f.storage,before);
+ assert.deepEqual(f.writes.map(w=>w.uid),[raceA],'no additional stale or B write');
+ assert.deepEqual(f.docs.get(raceA),committed);
+}
+// A delete read resumes after B sign-in: neither account may be deleted
+// by that stale callback, and B remains playable afterward.
+{
+ const gate=Promise.withResolvers(),f=raceFixture({txGate:uid=>uid===raceA?gate.promise:undefined});
+ f.emit(raceA);await raceTick();
+ const deleting=f.page.byId['cloud-delete'].onclick();await raceTick();
+ assert.deepEqual(f.transactions,[raceA]);
+ await hydrateB(f);
+ const before=new Map(f.storage);
+ gate.resolve();await deleting;await raceTick();
+ assertBDeleted(f);assert.deepEqual(f.storage,before);
+ assert.equal(f.writes.filter(w=>w.uid===raceB).length,0,'no B delete');
+ assert.equal(f.writes.length,0,'obsolete A deletion must not dispatch');
+ assert.deepEqual(f.docs.get(raceA),raceARecord);
+ await positiveB(f);
+}
+console.log('two-account async cloud scope (5 cases): late load/token/coach/transaction read/commit acknowledgement/delete fenced; B tombstone and guest/same-UID recovery OK');
+
 
 const storage=new Map([[KEY,JSON.stringify({start:2,track:3,nextId:2,history:[],
  intake:{stage:'play',months:36,interest:'dinosaurs, blocks, and making pretend soup',turns:[]},

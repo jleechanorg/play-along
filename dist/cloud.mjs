@@ -76,7 +76,9 @@ async function flush(c){
     while(current(c)&&!c.deleting&&c.latest&&c.latest!==c.saved){
       const value=c.latest,base=c.revision;setStatus('Saving to Firestore…');
       const out=await runTransaction(db,async tx=>{
+        if(!current(c))throw new Error('Obsolete account scope');
         const snap=await tx.get(c.ref);
+        if(!current(c))throw new Error('Obsolete account scope');
         const old=snap.exists()?snap.data():null;
         const next=applyRecord(old,{revision:base,payload:value,deleteProgress:false});
         if(next.changed)tx.set(c.ref,next.record);
@@ -104,13 +106,15 @@ D('cloud-load').onclick=()=>{
   if(active&&!active.running&&(!readLocal(active.key+':pending')||window.confirm('Replace this browser’s unsynced copy with the saved cloud copy?')))void load(active,true);
 };
 D('cloud-delete').onclick=async()=>{
-  const c=active;if(!c||c.running||c.deleting||c.conflict||!window.confirm('Delete this account’s saved Demo Kid progress? This does not delete your Google account.'))return;
-  c.deleting=true;D('game-area').inert=true;
+  const c=active;if(!c||!current(c)||c.running||c.deleting||c.conflict||!window.confirm('Delete this account’s saved Demo Kid progress? This does not delete your Google account.'))return;
+  const base=c.revision;c.deleting=true;D('game-area').inert=true;
   try{
     const out=await runTransaction(db,async tx=>{
+      if(!current(c))throw new Error('Obsolete account scope');
       const snap=await tx.get(c.ref);
+      if(!current(c))throw new Error('Obsolete account scope');
       const old=snap.exists()?snap.data():null;
-      const next=applyRecord(old,{revision:c.revision,payload:'',deleteProgress:true});
+      const next=applyRecord(old,{revision:base,payload:'',deleteProgress:true});
       if(next.changed)tx.set(c.ref,next.record);
       return next.record;
     });
