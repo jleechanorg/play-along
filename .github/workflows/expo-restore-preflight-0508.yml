@@ -1,0 +1,40 @@
+name: PlayAlong Expo restore and full CI proof
+
+on:
+  push:
+    branches: [test/jlc-wa-pa-expo-0508]
+
+permissions:
+  contents: read
+
+jobs:
+  expo-restore-proof:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+          fetch-depth: 2
+      - name: Verify exact candidate and proof-only delta
+        run: |
+          test "$(git rev-parse HEAD^)" = "de4deb66791c0c25cc2c3ecb9f9a39cb8b6fc491"
+          test "$(git diff --name-only HEAD^ HEAD)" = ".github/workflows/expo-restore-preflight-0508.yml"
+          test "$(git rev-parse HEAD^:app/src/cloudSync.ts)" = "5d15720b9afc65ade4f9168eb478fd59f447abba"
+          test "$(git rev-parse HEAD^:app/App.tsx)" = "6f63da39900ca886ea30696bd63c6b6ecb9ad9aa"
+          test "$(git rev-parse HEAD^:app/src/assistantAdapter.ts)" = "20865a82c452d786e277f3533511fa1081fc2d47"
+          test "$(git rev-parse HEAD^:app/tests/cloud-sync.test.mjs)" = "bc680e7fdb91484be5b3b9142b3fe4f153ce167a"
+          test "$(git rev-parse HEAD^:.github/workflows/ci.yml)" = "2d5cccd803970a81cb0c65aaf0a06126eb93b517"
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: 22.14.0
+      - run: node scripts/check.mjs
+      - run: node scripts/harness.mjs
+      - run: npm ci --ignore-scripts --no-audit --no-fund
+        working-directory: app
+      - run: npm test
+        working-directory: app
+      - run: npm run typecheck
+        working-directory: app
+      - run: cargo test --locked
+        working-directory: rust-backend
