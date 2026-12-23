@@ -9,7 +9,7 @@ import {
 import { createAssistantChatModel } from './src/assistantAdapter';
 import { QUICK_REPLIES, type GameCardData, type Session } from './src/transport';
 import { GameCard } from './src/GameCard';
-import { CHILD_TAPS, childTap, enterChildMode, exitChildMode, loadGuestId, loadSession, saveSession, parseShareLink, DEFAULT_SESSION, shareMessage, shareBaseUrl, resetAll, resetTap, thinkingLabel, boundConversation, CONVERSATION_KEY, type ChildState, type Row, createResilientStore, type KV } from './src/state';
+import { CHILD_TAPS, childTap, enterChildMode, exitChildMode, loadGuestId, hydrateNativeSession, saveSession, parseShareLink, DEFAULT_SESSION, shareMessage, shareBaseUrl, resetAll, resetTap, thinkingLabel, retainConversationTitles, saveNativeConversation, type NativeBootstrap, type ChildState, type Row, createResilientStore, type KV } from './src/state';
 import { createCloudSync, CLOUD_STATUS_TEXT, type CloudStatus, type CloudSync, type LocalCopy } from './src/cloudSync';
 
 const API_BASE = process.env.EXPO_PUBLIC_API_BASE ?? (Platform.OS === 'web' ? '' : 'https://playalong-nuf24ayg7a-uc.a.run.app');
@@ -28,7 +28,37 @@ interface WebSession {
 }
 
 export default function App() {
-  return Platform.OS === 'web' ? <WebPlayAlong /> : <PlaySession />;
+  return Platform.OS === 'web' ? <WebPlayAlong /> : <NativePlayAlong />;
+}
+
+const makeGuestId = () => 'expo-' + Math.random().toString(36).slice(2) + Date.now().toString(36);
+
+function NativePlayAlong() {
+  const [attempt, setAttempt] = useState(0);
+  const [result, setResult] = useState<NativeBootstrap | null | undefined>(undefined);
+  const request = useRef<{ attempt: number; promise: Promise<NativeBootstrap | null> } | null>(null);
+  useEffect(() => {
+    let live = true;
+    // Strict-mode effect replay shares one read/mint for this attempt.
+    if (request.current?.attempt !== attempt) {
+      request.current = { attempt, promise: hydrateNativeSession(nativeStore!, makeGuestId) };
+    }
+    request.current.promise.then(copy => { if (live) setResult(copy); }, () => { if (live) setResult(null); });
+    return () => { live = false; };
+  }, [attempt]);
+  if (!result) return (
+    <SafeAreaView style={{ flex: 1, padding: 24, gap: 12 }}>
+      <Text accessibilityLiveRegion="polite">{result === null
+        ? 'Could not read your saved play on this device. Retry before playing.'
+        : 'PlayAlong…'}</Text>
+      {result === null ? (
+        <Pressable accessibilityRole="button" onPress={() => { setResult(undefined); setAttempt(n => n + 1); }}>
+          <Text>Retry</Text>
+        </Pressable>
+      ) : null}
+    </SafeAreaView>
+  );
+  return <PlaySession native={result} />;
 }
 
 function WebPlayAlong() {
@@ -87,31 +117,19 @@ function WebPlayAlong() {
   }} />;
 }
 
-function PlaySession({ web }: { web?: WebSession }) {
+function PlaySession({ web, native }: { web?: WebSession; native?: NativeBootstrap }) {
   // Web never reads generic legacy session keys: they may hold a previous
   // account. The controller supplies only verified guest or current UID data.
-  const session = useRef<Session>(web ? web.view.copy?.session ?? { ...DEFAULT_SESSION } : loadSession(store));
+  const session = useRef<Session>(web ? web.view.copy?.session ?? { ...DEFAULT_SESSION } : native!.session);
   const active = () => !web || web.current();
-  const rowsRef = useRef<Row[]>(web?.view.copy?.conversation ?? []);
+  const rowsRef = useRef<Row[]>(web?.view.copy?.conversation ?? native?.conversation ?? []);
   const capture = () => {
     if (active()) web?.capture({ session: session.current, conversation: rowsRef.current });
   };
-  const [guestId, setGuestId] = useState(() => loadGuestId(store, () => 'expo-' + Math.random().toString(36).slice(2) + Date.now().toString(36)));
+  const [guestId] = useState(() => native ? native.guestId : loadGuestId(store, makeGuestId));
   const [ready, setReady] = useState(false);
   const lastCard = useRef<GameCardData | null>(null);
-  const [hasCard, setHasCard] = useState(!web);
-  useEffect(() => {
-    if (!nativeStore) return;
-    let live = true;
-    nativeStore.hydrate().then(() => {
-      if (!live) return;
-      session.current = loadSession(store);
-      setGuestId(loadGuestId(store, () => guestId));
-      setReady(true);
-    });
-    return () => { live = false; };
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
+  const [hasCard, setHasCard] = useState(false); // restored text has no active game card
   const [child, setChild] = useState<ChildState>(() => startInChild && web?.view.guest && web.view.generation === 1 ? enterChildMode(session.current.interest) : { on: false, story: '', storyVariant: 0, againVariant: 0 });
   const adapter = useMemo(
     () => createAssistantChatModel({
@@ -132,11 +150,11 @@ function PlaySession({ web }: { web?: WebSession }) {
   );
   const runtime = useLocalRuntime(adapter);
   useEffect(() => {
-    if (!web || !active()) return;
+    if (!active()) return;
     // Mount restored rows into this generation's new runtime before
     // ChatScreen can capture them; old runtime messages are detached.
     runtime.thread.reset(rowsRef.current.map(r => ({ role: r.role, content: [{ type: 'text' as const, text: r.text }] })));
-    if (web.view.guest) capture();
+    if (web?.view.guest) capture();
     setReady(true);
     // This runs only on the keyed scope mount.
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -211,19 +229,14 @@ function PlaySession({ web }: { web?: WebSession }) {
           hasCard={hasCard}
           onRows={rows => {
             if (!active()) return;
-            // Restored text rows have no live tool part; keep their stored
-            // game title on an exact matching row rather than silently rewriting it.
-            const nextRows = rows.map((row, i) => {
-              const old = rowsRef.current[i];
-              return !row.gameTitle && old?.gameTitle && old.role === row.role && old.text === row.text
-                ? { ...row, gameTitle: old.gameTitle } : row;
-            });
-            if (web && JSON.stringify(nextRows) === JSON.stringify(rowsRef.current)) return;
-            rowsRef.current = nextRows;
-            if (web) capture();
-            else {
-              try { store.setItem(CONVERSATION_KEY, JSON.stringify(boundConversation(rows))); } catch { /* best-effort */ }
+            if (!web) {
+              rowsRef.current = saveNativeConversation(store, rowsRef.current, rows);
+              return;
             }
+            const nextRows = retainConversationTitles(rowsRef.current, rows);
+            if (JSON.stringify(nextRows) === JSON.stringify(rowsRef.current)) return;
+            rowsRef.current = nextRows;
+            capture();
           }}
         />
       </SafeAreaView>

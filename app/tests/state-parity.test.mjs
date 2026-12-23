@@ -1,5 +1,5 @@
 import test from 'node:test'; import assert from 'node:assert';
-import { loadGuestId, validGuestId, loadSession, saveSession, sanitizeSession, boundConversation, enterChildMode, childTap, exitChildMode, sessionProgress, createResilientStore, parseShareLink, sharePlayLink, shareMessage, shareBaseUrl, LIVE_BASE_URL, resetAll, resetTap, thinkingLabel, CONVERSATION_KEY, GUEST_KEY, SESSION_KEY, DEFAULT_SESSION } from '../src/state.ts';
+import { loadGuestId, validGuestId, loadSession, saveSession, sanitizeSession, boundConversation, enterChildMode, childTap, exitChildMode, sessionProgress, createResilientStore, hydrateNativeSession, saveNativeConversation, parseShareLink, sharePlayLink, shareMessage, shareBaseUrl, LIVE_BASE_URL, resetAll, resetTap, thinkingLabel, CONVERSATION_KEY, GUEST_KEY, SESSION_KEY, DEFAULT_SESSION } from '../src/state.ts';
 import { updateSession } from '../src/transport.ts';
 import { createAssistantChatModel } from '../src/assistantAdapter.ts';
 const mem=()=>{const m=new Map();return{getItem:k=>m.get(k)??null,setItem:(k,v)=>m.set(k,v),removeItem:k=>m.delete(k)}};
@@ -81,4 +81,198 @@ test('thinking label stages reassure during reply wait', () => {
   assert.match(thinkingLabel(1500), /picking one game/);
   assert.match(thinkingLabel(4000), /almost there/);
   assert.match(thinkingLabel(9000), /keep playing/);
+});
+
+const deferred = () => {
+  let resolve, reject;
+  const promise = new Promise((yes, no) => { resolve = yes; reject = no; });
+  return { promise, resolve, reject };
+};
+const nativeGuest = 'expo-existing-1234567890';
+const nativeSession = { ageMonths: 24, ageKnown: true, track: 'communication', rung: 3, interest: 'trains' };
+const ordinaryRows = [
+  { role: 'user', text: 'We love trains.' },
+  { role: 'assistant', text: 'Take turns making train sounds.', gameTitle: 'Train sounds' },
+];
+const privateRows = [
+  { role: 'user', text: 'Her full name is Fictional Sentinel.' },
+  { role: 'assistant', text: 'Please keep personal details private.', gameTitle: 'Private fictional sentinel' },
+];
+const nativeDisk = () => new Map([
+  [GUEST_KEY, nativeGuest],
+  [SESSION_KEY, JSON.stringify(nativeSession)],
+  [CONVERSATION_KEY, JSON.stringify([...ordinaryRows, ...privateRows])],
+]);
+
+test('native delayed bootstrap preserves guest and exact ordinary rows/title before settled capture', async () => {
+  const disk = nativeDisk(), writes = [], reads = [];
+  const reachedConversation = deferred(), releaseConversation = deferred();
+  const backend = {
+    async getItem(key) {
+      reads.push(key);
+      if (key === CONVERSATION_KEY) {
+        reachedConversation.resolve();
+        await releaseConversation.promise;
+      }
+      return disk.get(key) ?? null;
+    },
+    async setItem(key, value) { writes.push([key, value]); disk.set(key, value); },
+    async removeItem(key) { writes.push([key, null]); disk.delete(key); },
+  };
+  const store = createResilientStore(backend);
+  let ready = false;
+  const startup = hydrateNativeSession(store, () => { throw new Error('must retain existing guest'); })
+    .then(copy => { ready = true; return copy; });
+  await reachedConversation.promise;
+  assert.equal(ready, false);
+  assert.deepEqual(reads, [GUEST_KEY, SESSION_KEY, CONVERSATION_KEY]);
+  assert.equal(store.getItem(GUEST_KEY), null, 'partial read is not a snapshot');
+  assert.equal(store.kind(), 'memory');
+  assert.deepEqual(writes, []);
+  releaseConversation.resolve();
+  const copy = await startup;
+  assert.equal(copy.guestId, nativeGuest);
+  assert.equal(copy.session.interest, 'trains');
+  assert.deepEqual(copy.conversation, ordinaryRows);
+  assert.deepEqual(writes, [], 'restore is not a write');
+  assert.equal(store.kind(), 'backend');
+
+  // The mounted runtime restores text without tool-call metadata; a matching
+  // first settled capture keeps the title and does not rewrite the store.
+  const mountedTextRows = ordinaryRows.map(({ role, text }) => ({ role, text }));
+  let previous = saveNativeConversation(store, copy.conversation, mountedTextRows);
+  assert.deepEqual(previous, ordinaryRows);
+  assert.deepEqual(writes, []);
+  const nextRows = [...mountedTextRows, ...privateRows,
+    { role: 'user', text: 'Another train game, please.' },
+    { role: 'assistant', text: 'Pause for a whistle and copy it.', gameTitle: 'One more whistle' }];
+  previous = saveNativeConversation(store, previous, nextRows);
+  const expected = [...ordinaryRows, ...nextRows.slice(-2)];
+  assert.deepEqual(JSON.parse(disk.get(CONVERSATION_KEY)), expected);
+  assert.deepEqual(writes, [[CONVERSATION_KEY, JSON.stringify(expected)]]);
+  assert.equal(disk.get(GUEST_KEY), nativeGuest);
+
+  resetAll(store);
+  assert.equal(disk.has(SESSION_KEY), false);
+  assert.equal(disk.has(CONVERSATION_KEY), false);
+  assert.equal(disk.get(GUEST_KEY), nativeGuest);
+  const reopened = await hydrateNativeSession(createResilientStore(backend), () => { throw new Error('reset must retain guest'); });
+  assert.equal(reopened.guestId, nativeGuest);
+  assert.deepEqual(reopened.conversation, []);
+});
+
+test('native partial read blocks bootstrap and mint, then clean retry restores backend writing', async () => {
+  const disk = nativeDisk(), writes = [];
+  let fail = true, mint = 0;
+  const backend = {
+    async getItem(key) { if (fail && key === CONVERSATION_KEY) throw new Error('read interrupted'); return disk.get(key) ?? null; },
+    async setItem(key, value) { writes.push([key, value]); disk.set(key, value); },
+    async removeItem(key) { writes.push([key, null]); disk.delete(key); },
+  };
+  const store = createResilientStore(backend);
+  const original = [...disk];
+  const makeId = () => { mint++; return 'expo-new-1234567890'; };
+  assert.equal(await hydrateNativeSession(store, makeId), null);
+  assert.equal(store.kind(), 'memory');
+  assert.equal(store.getItem(GUEST_KEY), null);
+  assert.equal(store.getItem(SESSION_KEY), null);
+  assert.equal(mint, 0);
+  assert.deepEqual(writes, []);
+  assert.deepEqual([...disk], original);
+  fail = false;
+  const copy = await hydrateNativeSession(store, makeId);
+  assert.equal(copy.guestId, nativeGuest);
+  assert.equal(store.kind(), 'backend');
+  assert.equal(mint, 0);
+  assert.deepEqual(copy.conversation, ordinaryRows);
+  const next = [...copy.conversation, { role: 'user', text: 'Try another train sound.' }];
+  saveNativeConversation(store, copy.conversation, next);
+  assert.deepEqual(writes, [[CONVERSATION_KEY, JSON.stringify(next)]]);
+  assert.equal(disk.get(GUEST_KEY), nativeGuest);
+
+  // A later partial read must not replace an already complete cache; an
+  // eventual complete null read clears stale values rather than merging.
+  const before = store.getItem(SESSION_KEY);
+  disk.delete(SESSION_KEY); disk.delete(CONVERSATION_KEY);
+  fail = true;
+  assert.equal(await store.hydrate(), 'memory');
+  assert.equal(store.getItem(SESSION_KEY), before);
+  fail = false;
+  assert.equal(await store.hydrate(), 'backend');
+  assert.equal(store.kind(), 'backend');
+  assert.equal(store.getItem(SESSION_KEY), null);
+  assert.equal(store.getItem(CONVERSATION_KEY), null);
+});
+
+test('native confirmed absence mints only after all reads and waits for identity write', async () => {
+  const disk = new Map(), writes = [];
+  const reachedWrite = deferred(), releaseWrite = deferred();
+  const backend = {
+    async getItem(key) { return disk.get(key) ?? null; },
+    async setItem(key, value) { writes.push([key,value]); reachedWrite.resolve(); await releaseWrite.promise; disk.set(key,value); },
+    async removeItem(key) { disk.delete(key); },
+  };
+  const store = createResilientStore(backend);
+  let ready = false;
+  const startup = hydrateNativeSession(store, () => 'expo-new-1234567890').then(copy => { ready = true; return copy; });
+  await reachedWrite.promise;
+  assert.equal(ready, false);
+  assert.deepEqual(writes, [[GUEST_KEY, 'expo-new-1234567890']]);
+  assert.equal(store.getItem(GUEST_KEY), null);
+  releaseWrite.resolve();
+  const copy = await startup;
+  assert.equal(copy.guestId, disk.get(GUEST_KEY));
+  assert.deepEqual(copy.conversation, []);
+  assert.deepEqual(copy.session, DEFAULT_SESSION);
+});
+
+test('native uncertain identity write is not playable; retry reads committed identity without reminting', async () => {
+  const disk = new Map(); let mints = 0, writes = 0;
+  const backend = {
+    async getItem(key) { return disk.get(key) ?? null; },
+    async setItem(key, value) { writes++; disk.set(key,value); throw new Error('write acknowledgement lost'); },
+    async removeItem(key) { disk.delete(key); },
+  };
+  const store = createResilientStore(backend);
+  const makeId = () => { mints++; return 'expo-new-1234567890'; };
+  assert.equal(await hydrateNativeSession(store, makeId), null);
+  assert.equal(store.kind(), 'memory');
+  const restored = await hydrateNativeSession(store, makeId);
+  assert.equal(restored.guestId, disk.get(GUEST_KEY));
+  assert.equal(mints, 1);
+  assert.equal(writes, 1);
+});
+
+test('native malformed stored identity or conversation is not confirmed absence', async () => {
+  for (const [key, malformed] of [[GUEST_KEY, 'invalid!'], [SESSION_KEY, '{'], [CONVERSATION_KEY, '{']]) {
+    const disk = nativeDisk(); disk.set(key, malformed);
+    const original = [...disk];
+    const backend = {
+      async getItem(key) { return disk.get(key) ?? null; },
+      async setItem() { assert.fail('must not replace'); },
+      async removeItem() { assert.fail('must not clear'); },
+    };
+    assert.equal(await hydrateNativeSession(createResilientStore(backend), () => assert.fail('must not mint')), null);
+    assert.deepEqual([...disk], original);
+  }
+});
+
+test('native store requires complete hydration and recovers real write-through after failure', async () => {
+  const disk = nativeDisk(), writes = [];
+  let failed = true;
+  const backend = {
+    async getItem(key) { if (failed && key === SESSION_KEY) throw new Error('interrupted'); return disk.get(key) ?? null; },
+    async setItem(key, value) { writes.push([key,value]); disk.set(key,value); },
+    async removeItem(key) { disk.delete(key); },
+  };
+  const store = createResilientStore(backend);
+  assert.equal(await store.hydrate(), 'memory');
+  assert.equal(store.getItem(GUEST_KEY), null, 'partial read must not install guest');
+  assert.deepEqual(writes, []);
+  failed = false;
+  assert.equal(await store.hydrate(), 'backend');
+  assert.equal(store.kind(), 'backend');
+  assert.equal(store.getItem(CONVERSATION_KEY), disk.get(CONVERSATION_KEY));
+  store.setItem(CONVERSATION_KEY, JSON.stringify(ordinaryRows));
+  assert.deepEqual(writes, [[CONVERSATION_KEY, JSON.stringify(ordinaryRows)]]);
 });

@@ -1,6 +1,6 @@
 // Pure parity state: guest identity, session persistence, child mode.
-// Storage is injected (web localStorage in App; in-memory on native until a
-// native store is added) so this module stays testable with no RN imports.
+// Storage is injected (web localStorage or hydrated native AsyncStorage)
+// so this module stays testable with no RN imports.
 import { storyText, localTurnSignal, sensitiveReplySignal } from './logic.ts';
 import { OUTCOME_RECEIPT_LIMIT, validOutcomeReceiptId, type Session, type Track } from './transport.ts';
 
@@ -15,9 +15,10 @@ const clean = (v: unknown, max: number) => typeof v === 'string' ? v.replace(/[\
 
 // Server accepts guest ids matching /^[A-Za-z0-9_-]{16,64}$/ (dist parity).
 export function validGuestId(id: unknown): id is string { return typeof id === 'string' && /^[A-Za-z0-9_-]{16,64}$/.test(id); }
+const newGuestId = (makeId: () => string) => makeId().replace(/[^A-Za-z0-9_-]/g, '').slice(0, 64).padEnd(16, '0');
 export function loadGuestId(store: KV, makeId: () => string): string {
   try { const id = store.getItem(GUEST_KEY); if (validGuestId(id)) return id; } catch { /* fall through */ }
-  const id = makeId().replace(/[^A-Za-z0-9_-]/g, '').slice(0, 64).padEnd(16, '0');
+  const id = newGuestId(makeId);
   try { store.setItem(GUEST_KEY, id); } catch { /* session-only guest */ }
   return id;
 }
@@ -144,25 +145,94 @@ export interface AsyncKV {
 }
 export interface ResilientStore extends KV {
   hydrate(keys?: string[]): Promise<'backend' | 'memory'>;
+  ensureGuest(makeId: () => string): Promise<string | null>;
   readonly kind: () => 'backend' | 'memory';
 }
 export function createResilientStore(backend: AsyncKV | null): ResilientStore {
   const cache = new Map<string, string>();
-  let degraded = backend == null;
+  // Never write to an unread durable store. Memory-only callers can still
+  // use the cache, but the native app does not mount until bootstrap succeeds.
+  let degraded = true;
   const fire = (p: Promise<unknown>) => { p.catch(() => { degraded = true; }); };
   return {
     kind: () => degraded ? 'memory' : 'backend',
-    async hydrate(keys = [GUEST_KEY, SESSION_KEY]) {
+    async hydrate(keys = [GUEST_KEY, SESSION_KEY, CONVERSATION_KEY]) {
+      degraded = true;
       if (!backend) return 'memory';
       try {
-        for (const k of keys) { const v = await backend.getItem(k); if (typeof v === 'string') cache.set(k, v); }
+        // Commit the whole snapshot only after all reads succeed. Null is
+        // confirmed absence, not a failed or partially completed read.
+        const snapshot = new Map<string, string | null>();
+        for (const k of keys) {
+          const v = await backend.getItem(k);
+          if (v !== null && typeof v !== 'string') throw new Error('invalid storage read');
+          snapshot.set(k, v);
+        }
+        for (const [k, v] of snapshot) {
+          if (v === null) cache.delete(k); else cache.set(k, v);
+        }
+        degraded = false;
         return 'backend';
-      } catch { degraded = true; return 'memory'; }
+      } catch { return 'memory'; }
+    },
+    async ensureGuest(makeId) {
+      if (!backend || degraded) return null;
+      const existing = cache.get(GUEST_KEY);
+      if (validGuestId(existing)) return existing;
+      if (existing !== undefined) return null; // do not replace an unreadable identity
+      const id = newGuestId(makeId);
+      try {
+        // Confirm the initial identity write before it can be used for a turn.
+        await backend.setItem(GUEST_KEY, id);
+        cache.set(GUEST_KEY, id);
+        return id;
+      } catch { degraded = true; return null; }
     },
     getItem: k => cache.get(k) ?? null,
     setItem: (k, v) => { cache.set(k, v); if (backend && !degraded) fire(backend.setItem(k, v)); },
     removeItem: k => { cache.delete(k); if (backend && !degraded) fire(backend.removeItem(k)); },
   };
+}
+
+// Native bootstrap is the only path that supplies a playable native runtime.
+// It does not mint a guest after a failed read or persist a restore as a turn.
+export interface NativeBootstrap { guestId: string; session: Session; conversation: Row[] }
+export async function hydrateNativeSession(store: ResilientStore, makeId: () => string): Promise<NativeBootstrap | null> {
+  if (await store.hydrate() !== 'backend') return null;
+  let rows: Row[];
+  let session: Session;
+  try {
+    const raw = JSON.parse(store.getItem(CONVERSATION_KEY) ?? '[]');
+    if (!Array.isArray(raw)) return null;
+    rows = boundConversation(raw).map(row => ({ ...row, text: row.text.trim() }));
+    const savedSession = store.getItem(SESSION_KEY);
+    if (savedSession !== null) {
+      const parsed = JSON.parse(savedSession);
+      if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return null;
+      session = sanitizeSession(parsed);
+    } else session = { ...DEFAULT_SESSION };
+  } catch { return null; } // preserve malformed original, never replace on startup
+  const guestId = await store.ensureGuest(makeId);
+  if (guestId === null) return null;
+  return { guestId, session, conversation: rows };
+}
+
+// Restored assistant text has no live tool-call part. Preserve the exact title
+// on its matching row and avoid writing a passive restore as a fresh turn.
+export function retainConversationTitles(previous: readonly Row[], rows: readonly Row[]): Row[] {
+  return rows.map((row, i) => {
+    const old = previous[i];
+    return !row.gameTitle && old?.gameTitle && old.role === row.role && old.text === row.text
+      ? { ...row, gameTitle: old.gameTitle } : row;
+  });
+}
+export function saveNativeConversation(store: KV, previous: readonly Row[], rows: readonly Row[]): Row[] {
+  const next = retainConversationTitles(previous, rows);
+  const payload = JSON.stringify(boundConversation(next));
+  if (payload !== JSON.stringify(boundConversation(previous))) {
+    try { store.setItem(CONVERSATION_KEY, payload); } catch { /* best effort */ }
+  }
+  return next;
 }
 
 // Share button (dist parity: Share copies a link into this round). The
