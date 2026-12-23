@@ -1,0 +1,55 @@
+name: PlayAlong isolated delayed reply and refund proof
+
+on:
+  push:
+    branches: [test/jlc-wa-pa-refund-0206]
+
+permissions:
+  contents: read
+
+jobs:
+  outcome-proof:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+          fetch-depth: 2
+      - name: Verify exact candidate and proof-only delta
+        run: |
+          test "$(git rev-parse HEAD^)" = "fef23504c59d0ece66d5502cbbd39b3a9cc18d5c"
+          test "$(git diff --name-only HEAD^ HEAD)" = ".github/workflows/refund-preflight-0206.yml"
+          test "$(git rev-parse HEAD^:scripts/browser-outcome-matrix.mjs)" = "0a3705829493a100cb686430b36aa92c7bd85ac6"
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: 22.14.0
+      - run: node scripts/check.mjs
+      - run: node scripts/harness.mjs
+      - run: cargo test --locked
+        working-directory: rust-backend
+      - run: npm install --no-save --package-lock=false --ignore-scripts playwright@1.51.1
+      - run: npx --no-install playwright install chromium
+      - run: node scripts/browser-outcome-matrix.mjs
+      - name: Bound synthetic evidence
+        run: |
+          test "$(du -sb browser-evidence | cut -f1)" -le 12582912
+          test "$(find browser-evidence -type f | wc -l)" -eq 43
+          for width in 1280 390; do
+            for outcome in alone help tried unknown; do
+              modes="ok http503"
+              if [ "$outcome" = "unknown" ]; then modes=local; fi
+              for mode in $modes; do
+                test -f "browser-evidence/$width-$outcome-$mode-result.json"
+                test -f "browser-evidence/$width-$outcome-$mode-before.png"
+                test -f "browser-evidence/$width-$outcome-$mode-after.png"
+              done
+            done
+          done
+          test -f browser-evidence/outcome-matrix.json
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: synthetic-playalong-outcome-matrix
+          path: browser-evidence/
+          retention-days: 1
+          if-no-files-found: error
