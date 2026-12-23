@@ -912,7 +912,9 @@ function privateTurnCategory(message){
   if(faceCoveringSignal(message)||windowFallSignal(message)||dryHardHazard(message)||safetyMouthSignal(message)
     ||dangerousMaterial(message)||physicalDangerSignal(message)||combinedBeadsClimbSignal(message)||furnitureClimbSignal(message)||hazardousMaterialRequest(message)
     ||pastaDrainSignal(message)||waterCookingSignal(message)||smallScoopHazard(message))return 'Safety question';
-  if(/\b(?:full name|home address|(?:his|her|their|my child(?:'s)?) name is|(?:she|he|they|my child|my toddler) (?:is|are) named|phone number|email address|date of birth|what data do you (?:store|keep|save)|data do you store|should i tell you (?:his|her|their|my)|store about my child|privacy|delete (?:my|our) data)\b/i.test(String(message)))return 'Private details';
+  const m=String(message||'').toLowerCase().replace(/[’‘]/g,"'");
+  if(/\b(?:full name|home address|(?:his|her|their|(?:my|our) (?:child|toddler|baby|son|daughter|kid)(?:'s)?) name is|(?:she|he|they|my child|my toddler) (?:is|are) named|phone number|email address|date of birth|what data do you (?:store|keep|save)|data do you store|should i tell you (?:his|her|their|my)|store about my child|privacy|delete (?:my|our) data)\b/.test(m)
+  ||/\b(?:she|he|they|(?:my|our) (?:child|toddler|baby|son|daughter|kid|\d{1,2}[- ]month[- ]old)) (?:was|were) born on\s+(?:\d{1,4}[\/.-]\d{1,2}\b|\d{1,2}(?:st|nd|rd|th)? (?:of )?(?:jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|jun(?:e)?|jul(?:y)?|aug(?:ust)?|sep(?:t(?:ember)?)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?)\b|(?:jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|jun(?:e)?|jul(?:y)?|aug(?:ust)?|sep(?:t(?:ember)?)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?)\.? \d{1,2}\b)/.test(m))return 'Private details';
   return null;
 }
 function privateReply(message,state,category){
@@ -1028,6 +1030,10 @@ function developmentalConcern(message){
 }
 function medicalSignal(message){
  const m=String(message||'').toLowerCase().replace(/[’‘]/g,"'");
+ // Personal allergy relation, not a topic keyword or pretend-toy allergy.
+ if( /\b(?:she|he|they|my (?:child|toddler|baby|son|daughter|kid|\d{1,2}[- ]month[- ]old)|our (?:child|toddler|baby|son|daughter|kid))\s+(?:(?:(?:is|are) allergic to|(?:has|have) (?:an? )?(?:allergy|allergies) to)\s+\S|(?:has|have) (?:an? )?(?:[a-z][a-z-]* ){0,3}(?:allergy|allergies)\b)/.test(m)
+   ||/\b(?:she|he|they|my (?:child|toddler|baby|son|daughter|kid)|our (?:child|toddler|baby|son|daughter|kid))'(?:s|re) allergic to\s+\S/.test(m)
+   ||/\b(?:his|her|their|(?:my|our) (?:child|toddler|baby|son|daughter|kid)'s) (?:allergy|allergies) (?:is to|are to|to)\s+\S/.test(m))return true;
  if(/\b(?:pretend|toy|play) (?:doctor|medicine|medical)\b|\bdoctor kit\b|\bmedicine as props?\b/.test(m)&&!/\b(?:fever|dose|dosage|vomit|diarrhea|rash)\b/.test(m))return false;
  return /\bfever\b|\btemperature (?:of|is) \d/.test(m)
   ||/\b(?:medicine|medication|tylenol|acetaminophen|ibuprofen|motrin|advil|antibiotic)\b[^.]{0,60}\b(?:dose|dosage|how much|give|should i|can i|ml|mg)\b/.test(m)

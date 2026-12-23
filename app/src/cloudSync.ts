@@ -33,7 +33,7 @@ export const CLOUD_STATUS_TEXT: Record<CloudStatus, string> = {
   conflict: 'Another device changed your progress. Your unsynced copy is still in this browser.',
   failed: 'Cloud save failed. Your progress is still in this browser.',
   deleted: 'Deleted your saved progress.',
-  quarantined: 'An old unsynced copy could not be backed up safely. Its original is kept only in this browser.',
+  quarantined: 'An old copy contains details that cannot safely be backed up. Its original has been preserved locally; the restored view omits those details.',
 };
 
 export interface LocalCopy { session: Session; conversation: Row[] }
@@ -147,8 +147,7 @@ export function createCloudSync(opts: {
       return Array.isArray(originals) && originals.some(raw => {
         try {
           const prior = JSON.parse(raw);
-          return prior?.payload === payload || (typeof prior?.payload === 'string'
-            && JSON.stringify(JSON.parse(prior.payload)) === JSON.stringify(JSON.parse(payload)));
+          return prior?.payload === payload;
         } catch { return false; }
       });
     } catch { return false; }
@@ -173,14 +172,24 @@ export function createCloudSync(opts: {
   const encode = (copy: LocalCopy) => encodePayload(copy.session, filterSyncRows(copy.conversation));
   const empty = encode({ session: DEFAULT_SESSION, conversation: [] });
   const decode = (payload: string) => decodePayload({ revision: 0, payload, deleted: false });
-  // If a quarantined pending copy has already reached the cloud, don't
-  // resurrect private fields through a restore (or auto-upload the cleanup).
+  // Check every authoritative nonempty payload, not just a matching pending
+  // copy. Preserve the exact original locally before presenting a safe view.
+  // Cloud is not migrated by restore; only a subsequent explicit edit saves.
+  const quarantineCloud = (u: string, cloud: CloudRecord): boolean => {
+    if (cloud.deleted || !cloud.payload || eligiblePayload(cloud.payload)) return false;
+    if (!quarantinedCloudMatch(u, cloud.payload))
+      quarantineRaw(u, JSON.stringify({ payload: cloud.payload, base: cloud.revision }));
+    return true;
+  };
   const restoreView = (cloud: CloudRecord, quarantined: boolean): LocalCopy | null => {
     const copy = decodePayload(cloud);
     safeRestoreProjection = null;
     if (!copy || !quarantined || eligiblePayload(cloud.payload)) return copy;
     const raw = JSON.parse(cloud.payload) as { conversation?: Row[] };
-    const sources = Array.isArray(raw.conversation) ? raw.conversation.filter(r => r?.role === 'user' && typeof r.text === 'string' && (localTurnSignal(r.text) || privateText(r.text))).map(r => r.text.toLowerCase()) : [];
+    const rawRows = Array.isArray(raw.conversation) ? raw.conversation : [];
+    const sources = rawRows.filter((r, i) => r?.role === 'user' && typeof r.text === 'string'
+      && (localTurnSignal(r.text) || privateText(r.text)
+        || (rawRows[i+1]?.role === 'assistant' && privateText(rawRows[i+1].text, true)))).map(r => r.text.toLowerCase());
     const unsafe = (text: string | undefined) => !!text && (privateText(text) || sources.some(source => source.includes(text.toLowerCase())));
     const session = { ...copy.session };
     if (unsafe(session.interest)) session.interest = DEFAULT_SESSION.interest;
@@ -190,7 +199,10 @@ export function createCloudSync(opts: {
     const rows: Row[] = [];
     for (let i = 0; i < copy.conversation.length; i++) {
       const row = copy.conversation[i];
-      if (privateText(row.text, row.role === 'assistant') || unsafe(row.gameTitle)) {
+      const next = copy.conversation[i + 1];
+      const paired = row.role === 'user' && next?.role === 'assistant'
+        && (privateText(next.text, true) || unsafe(next.gameTitle));
+      if ((row.role === 'user' && localTurnSignal(row.text)) || privateText(row.text, row.role === 'assistant') || unsafe(row.gameTitle) || paired) {
         if (row.role === 'user' && copy.conversation[i + 1]?.role === 'assistant') i++;
         continue;
       }
@@ -298,7 +310,8 @@ export function createCloudSync(opts: {
         await flush();
         return;
       }
-      const quarantined = restored.quarantined || quarantinedCloudMatch(u, cloud.payload);
+      const cloudQuarantined = quarantineCloud(u, cloud);
+      const quarantined = restored.quarantined || cloudQuarantined;
       replaceView(restoreView(cloud, quarantined), false);
       accountReady = true;
       setStatus(quarantined ? 'quarantined' : cloud.deleted ? 'deleted' : cloud.revision === 0 ? 'ready' : 'saved');
@@ -403,6 +416,7 @@ export function createCloudSync(opts: {
         if (restored.quarantined || !eligiblePayload(latest)) {
           if (!restored.quarantined) quarantineRaw(u, JSON.stringify({ payload: latest, base: revision }));
           latest = null; uncertain = false; revision = cloud.revision; saved = cloud.payload;
+          quarantineCloud(u, cloud);
           replaceView(restoreView(cloud, true), false); setStatus('quarantined'); return;
         }
         if (!restored.pending || restored.pending.payload !== latest) throw new Error('pending copy changed before rebase');

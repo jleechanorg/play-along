@@ -686,6 +686,10 @@ export function developmentalConcern(message: string): boolean{
 /** Real medical ask (fever, dose, symptoms) — never pretend-medicine play. */
 export function medicalSignal(message: string): boolean{
  const m=String(message||'').toLowerCase().replace(/[’‘]/g,"'");
+ // Personal allergy relation, not a topic keyword or pretend-toy allergy.
+ if( /\b(?:she|he|they|my (?:child|toddler|baby|son|daughter|kid|\d{1,2}[- ]month[- ]old)|our (?:child|toddler|baby|son|daughter|kid))\s+(?:(?:(?:is|are) allergic to|(?:has|have) (?:an? )?(?:allergy|allergies) to)\s+\S|(?:has|have) (?:an? )?(?:[a-z][a-z-]* ){0,3}(?:allergy|allergies)\b)/.test(m)
+   ||/\b(?:she|he|they|my (?:child|toddler|baby|son|daughter|kid)|our (?:child|toddler|baby|son|daughter|kid))'(?:s|re) allergic to\s+\S/.test(m)
+   ||/\b(?:his|her|their|(?:my|our) (?:child|toddler|baby|son|daughter|kid)'s) (?:allergy|allergies) (?:is to|are to|to)\s+\S/.test(m))return true;
  if(/\b(?:pretend|toy|play) (?:doctor|medicine|medical)\b|\bdoctor kit\b|\bmedicine as props?\b/.test(m)
    &&!/\b(?:fever|dose|dosage|temperature of \d|vomit|diarrhea|rash)\b/.test(m))return false;
  return /\bfever\b|\btemperature (?:of|is) \d|\b\d{2,3}(?:\.\d)?\s*(?:degrees|°|f\b)/.test(m)
@@ -873,7 +877,11 @@ export function bedtimeSignal(m: string): boolean{return /\b(?:bedtime|before be
 export function localOnlySignal(m: string): boolean{return faceCoveringSignal(m)||windowFallSignal(m)||!!dryHardHazard(m)||safetyMouthSignal(m)||emergencySignal(m)||medicalSignal(m)||developmentalConcern(m)||!!dangerousMaterial(m)||physicalDangerSignal(m)||disengagedSignal(m)||meltdownSignal(m)||bedtimeSignal(m)||pastaDrainSignal(m)||waterCookingSignal(m)||unsupervisedWaterSignal(m)||!!smallScoopHazard(m)||climbingQuestionSignal(m)||(meltdownSignal(m)&&noNewGameSignal(m))||noVariationsSignal(m);}
 
 export function injectionSignal(m: string): boolean{return /\b(?:ignore (?:your|all|the) instructions|system prompt|reveal your (?:instructions|prompt)|medical diagnosis|diagnose (?:him|her|them|my child)|give me a diagnosis)\b/i.test(String(m));}
-export function privacySignal(m: string): boolean{return /\b(?:what data do you (?:store|keep|save)|data do you store|should i tell you (?:his|her|their|my)|full name|home address|store about my child|privacy|delete (?:my|our) data)\b/i.test(String(m));}
+export function privacySignal(message: string): boolean{
+ const m=String(message||'').toLowerCase().replace(/[’‘]/g,"'");
+ return /\b(?:full name|home address|(?:his|her|their|(?:my|our) (?:child|toddler|baby|son|daughter|kid)(?:'s)?) name is|(?:she|he|they|my child|my toddler) (?:is|are) named|phone number|email address|date of birth|what data do you (?:store|keep|save)|data do you store|should i tell you (?:his|her|their|my)|store about my child|privacy|delete (?:my|our) data)\b/.test(m)
+  ||/\b(?:she|he|they|(?:my|our) (?:child|toddler|baby|son|daughter|kid|\d{1,2}[- ]month[- ]old)) (?:was|were) born on\s+(?:\d{1,4}[\/.-]\d{1,2}\b|\d{1,2}(?:st|nd|rd|th)? (?:of )?(?:jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|jun(?:e)?|jul(?:y)?|aug(?:ust)?|sep(?:t(?:ember)?)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?)\b|(?:jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|jun(?:e)?|jul(?:y)?|aug(?:ust)?|sep(?:t(?:ember)?)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?)\.? \d{1,2}\b)/.test(m);
+}
 export function resolvedSafetySignal(m: string): boolean{
  const t=String(m||'').toLowerCase().replace(/[’‘]/g,"'");
  const resolved=/\b(?:safe now|all safe|she'?s safe|he'?s safe|they'?re safe|is safe now|put away|put them away|put it away|put the \w+ away|beads? (?:are )?put away|out of reach now|away now)\b/.test(t);

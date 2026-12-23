@@ -566,6 +566,22 @@ for(const signedIn of [false,true]) {
  assert.doesNotMatch(st.get(key),mixedPrivate,'resolved first hazard still excludes active safety context');
  assert.match(ui.aiHistory.textContent,/bring .* down safely/i);
  if(signedIn)assert.doesNotMatch(JSON.stringify(writes),mixedPrivate);
+ // Concrete personal relations, including curly apostrophes, must use the same private path.
+ const privateRelations=[
+  ['My toddler is allergic to Fictional Allergen.',/fictional allergen/i],
+  ['My child’s name is Fictional Sentinel.',/fictional sentinel/i],
+  ['My toddler was born on May 17, 2024.',/may 17|2024/i],
+ ];
+ for(const [message,detail] of privateRelations){
+  ui.submit(message);await new Promise(setImmediate);
+  assert.equal(chatCount(ui),safetyBefore,'private relation must never POST: '+message);
+  assert.doesNotMatch(st.get(key),detail);
+  assert.deepEqual(projection(saved()),before);
+  if(signedIn)assert.doesNotMatch(JSON.stringify(writes),detail);
+ }
+ for(const message of ['My toddler likes toy dinosaurs.','We are playing with a pretend dinosaur that is allergic to sunshine.','The toy dinosaur was born on May 17.','My 24-month-old loves blocks.']){
+  assert.equal(vm.runInContext('privateTurnCategory('+JSON.stringify(message)+')',ui.sandbox),null,message+' must remain eligible');
+ }
  // Reload exact saved copy; the private response is gone, but neutral rows still stay out of history.
  const reloadStorage=new Map(signedIn?[]:[[KEY,st.get(key)]]),reloaded=boot(reloadStorage);
  if(signedIn){
@@ -582,11 +598,11 @@ for(const signedIn of [false,true]) {
  assert.doesNotMatch(reloaded.aiHistory.textContent,mixedPrivate);
  reloaded.submit('She smiled and clapped with me');await new Promise(setImmediate);
  assert.equal(chatCount(reloaded),1);
- assert.doesNotMatch(JSON.stringify(reloaded.fetches.filter(f=>f.url==='/api/chat').at(-1).body),/fictional sentinel|beads|small pieces|bookshelf|poison control|details not saved/i,'reloaded pair/card omitted from next request');
+ assert.doesNotMatch(JSON.stringify(reloaded.fetches.filter(f=>f.url==='/api/chat').at(-1).body),/fictional sentinel|beads|small pieces|bookshelf|poison control|details not saved|fictional allergen|may 17/i,'reloaded pair/card omitted from next request');
 
  ui.submit('She dropped a block in the pot and laughed, asking for more');await new Promise(setImmediate);
  assert.equal(chatCount(ui),safetyBefore+1);
- assert.doesNotMatch(JSON.stringify(ui.fetches.filter(f=>f.url==='/api/chat').at(-1).body),/fictional sentinel|beads|small pieces|bookshelf|poison control|details not saved/i,'later coach omits private pair');
+ assert.doesNotMatch(JSON.stringify(ui.fetches.filter(f=>f.url==='/api/chat').at(-1).body),/fictional sentinel|beads|small pieces|bookshelf|poison control|details not saved|fictional allergen|may 17/i,'later coach omits private pair');
  const privateNote="I'm worried she is not walking at 18 months.";
  const privateDetail=/not walking|18 months/i, chatBefore=chatCount(ui);
  ui.submit(privateNote);await new Promise(setImmediate);
@@ -751,6 +767,25 @@ for(const original of [JSON.stringify({start:2,track:0,nextId:1,history:[],intak
 }
 
 console.log('historical guest/cloud/pending privacy restore controls OK');
+
+for(const [message,detail] of [
+ ['My toddler is allergic to Fictional Allergen.',/fictional allergen/i],
+ ['My child’s name is Fictional Sentinel.',/fictional sentinel/i],
+ ['My toddler was born on May 17, 2024.',/may 17|2024/i],
+]){
+ const historic={start:2,track:0,nextId:1,history:[],intake:{stage:'play',months:24,interest:'cats',turns:[]},
+  conversation:[{role:'user',text:'Cats and peekaboo'},{role:'assistant',text:'Try a cat game.'},{role:'user',text:message},{role:'assistant',text:'Old private response '+message}]};
+ const raw=JSON.stringify(historic,null,2),st=new Map([[KEY,raw]]),ui=boot(st);
+ assert.doesNotMatch(st.get(KEY),detail,'old relation must be quarantined before restore');
+ assert.doesNotMatch(ui.aiHistory.textContent,detail);
+ assert.equal(JSON.parse(st.get(KEY)).intake.interest,'cats');
+ assert.deepEqual(JSON.parse(st.get(KEY+':private-quarantine')),[raw]);
+ ui.submit('We smiled and clapped with the toy');await new Promise(setImmediate);
+ assert.equal(chatCount(ui),1);assert.doesNotMatch(JSON.stringify(ui.fetches.filter(f=>f.url==='/api/chat').at(-1).body),detail);
+ await ui.byId['share-play'].onclick();assert.doesNotMatch(ui.copied.at(-1),detail);
+}
+console.log('personal allergy, curly name and date-of-birth historical restore controls OK');
+
 
 
 

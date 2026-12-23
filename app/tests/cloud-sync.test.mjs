@@ -605,6 +605,9 @@ test('local-only derived facts never update durable account or next provider tur
   }
   const excluded = [
     ['fever','My 36-month-old has a fever.',/pediatrician/i],
+    ['allergy','My toddler is allergic to Fictional Allergen.',/pediatrician/i],
+    ['name','My child’s name is Fictional Sentinel.',/name|privacy/i],
+    ['birth','My toddler was born on May 17, 2024.',/name|privacy/i],
     ['safety','My 36-month-old put beads in her mouth.',/Poison Control/i],
     ['privacy','My 36-month-old: should I tell you her full name?',/name|privacy/i],
     ['concern',"My 36-month-old is not talking yet.",/developmental screening/i],
@@ -627,7 +630,7 @@ test('local-only derived facts never update durable account or next provider tur
   assert.equal(requests[0].url,'/api/chat');
   assert.equal(requests[0].body.age_months,12);
   assert.deepEqual(requests[0].body.previous_cards, [], 'excluded local-only card titles cannot become provider context');
-  assert.doesNotMatch(JSON.stringify(requests[0].body),/36.month.old|fever|beads|full name|not talking|walked away|no variations/i);
+  assert.doesNotMatch(JSON.stringify(requests[0].body),/36.month.old|fever|beads|full name|not talking|walked away|no variations|fictional allergen|fictional sentinel|may 17/i);
   assert.equal(current.ageMonths,12);
   await run('age','My 24-month-old loves blocks.');
   assert.equal(current.ageMonths,24);
@@ -724,4 +727,72 @@ test('authoritative cloud repeating an already quarantined pending copy stays pr
    assert.deepEqual(JSON.parse(store.getItem('playalong:cloud-quarantine:B')),[original]);
    stop();
  }
+});
+
+for(const [kind,text] of [
+ ['allergy','My toddler is allergic to Fictional Allergen.'],['allergy','She\u2019s allergic to Fictional Allergen.'],
+ ['allergy','Her allergy is to Fictional Allergen.'],['allergy','My toddler has a Fictional allergy.'],
+ ['name','My child\u2019s name is Fictional Sentinel.'],
+ ['birth','My toddler was born on May 17, 2024.'],['birth','She was born on 2024-05-17.'],
+])test('private relation '+kind+': '+text, () => {
+ assert.deepEqual(filterSyncRows([{role:'user',text},{role:'assistant',text:'Local reply'}]),[],text);
+});
+test('ordinary pretend and preferences remain eligible', () => {
+ const benign=['My toddler likes toy dinosaurs.','We are playing with a pretend dinosaur that is allergic to sunshine.',
+   'The toy dinosaur was born on May 17.','My 24-month-old loves blocks.','She likes peanut-butter toys.'];
+ for(const text of benign){const pair=[{role:'user',text},{role:'assistant',text:'Try pretend play'}];assert.deepEqual(filterSyncRows(pair),pair,text);}
+});
+
+test('cloud-only historical private relations are quarantined and projected without a pending match', async () => {
+ for(const [privateText,detail] of [
+   ['My toddler is allergic to Fictional Allergen.',/fictional allergen/i],
+   ['My child\u2019s name is Fictional Sentinel.',/fictional sentinel/i],
+   ['My toddler was born on May 17, 2024.',/may 17|2024/i],
+ ]) {
+   const store=memStore(),parsed=JSON.parse(record(accountB).payload);
+   parsed.conversation.push({role:'user',text:privateText},{role:'assistant',text:privateText,gameTitle:'Private derived card'});
+   const raw=JSON.stringify(parsed,null,detail.source.includes('may')?2:0),cloud={revision:3,payload:raw,deleted:false};
+   const b=multiBackend({B:cloud},'B');
+   for(let restart=0;restart<2;restart++){
+     const h=harness(b,store),stop=h.sync.start();await settle();
+     assert.equal(h.sync.status(),'quarantined','cloud-only historical private payload must not restore raw');
+     assert.doesNotMatch(JSON.stringify(h.visible()),detail);
+     assert.equal(h.visible().session.interest,accountB.session.interest);
+     assert.equal(h.visible().session.ageMonths,accountB.session.ageMonths);
+     assert.equal(h.visible().session.rung,accountB.session.rung);
+     assert.equal(h.visible().conversation.length,accountB.conversation.length);
+     assert.doesNotMatch(JSON.stringify(shareMessage(h.visible().session,'https://example.test/')),detail);
+     const messages=h.visible().conversation.map(row=>({role:row.role,content:row.text}));
+     messages.push({role:'user',content:'We smiled and clapped.'});
+     assert.doesNotMatch(JSON.stringify(buildAsk(messages,h.visible().session,'fixture-turn')),detail);
+     h.capture(h.visible());await h.sync.flush();await settle();
+     assert.deepEqual(b.attempts,[],'no historical migration on mount');
+     assert.deepEqual(b.docs.get('B'),cloud);
+     assert.deepEqual(JSON.parse(store.getItem('playalong:cloud-quarantine:B')),[JSON.stringify({payload:raw,base:3})]);
+     assert.equal(store.getItem(pendingKey('B')),null);stop();
+   }
+ }
+});
+
+test('cloud-only quarantine storage failure never exposes private view or writes', async () => {
+ const store=memStore(),parsed=JSON.parse(record(accountB).payload);
+ parsed.session.note='My child\u2019s name is Fictional Sentinel.';
+ const cloud={revision:3,payload:JSON.stringify(parsed),deleted:false};
+ const set=store.setItem;store.setItem=(k,v)=>{if(k==='playalong:cloud-quarantine:B')throw new Error('quota');set(k,v);};
+ const b=multiBackend({B:cloud},'B'),h=harness(b,store);h.sync.start();await settle();
+ assert.equal(h.sync.status(),'failed');assert.equal(h.visible(),null);
+ assert.deepEqual(b.attempts,[]);assert.deepEqual(b.docs.get('B'),cloud);
+});
+
+test('cloud-only restore drops derived interest and note from a private row without changing practice', async () => {
+ const store=memStore(),parsed=JSON.parse(record(accountB).payload);
+ parsed.session.interest='Fictional Sentinel';parsed.session.note='Fictional Sentinel';
+ parsed.conversation.push({role:'user',text:'My child\u2019s name is Fictional Sentinel.'},{role:'assistant',text:'An old reply.'});
+ const cloud={revision:4,payload:JSON.stringify(parsed),deleted:false};
+ const b=multiBackend({B:cloud},'B'),h=harness(b,store);h.sync.start();await settle();
+ assert.equal(h.sync.status(),'quarantined');
+ assert.doesNotMatch(JSON.stringify(h.visible()),/fictional sentinel/i);
+ assert.equal(h.visible().session.rung,accountB.session.rung);
+ assert.equal(h.visible().session.ageMonths,accountB.session.ageMonths);
+ assert.deepEqual(b.attempts,[]);assert.deepEqual(b.docs.get('B'),cloud);
 });
