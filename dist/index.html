@@ -660,7 +660,7 @@ function render({persist=true}={}){
     thread.append(li);
   }
   if(playing&&lastAssistant&&!childMode)lastAssistant.append(currentCard);
-  D('note').disabled=false;syncSend();D('coach-typing').hidden=!aiPending;
+  D('note').disabled=false;D('coach-typing').hidden=!aiPending;
   const hero=D('interest-hero');hero.replaceChildren();
   if(playing){const em=document.createElement('span');em.className='hero-emoji';em.textContent=heroEmoji(i.interest);
    const box=document.createElement('div');const strong=document.createElement('strong');
@@ -681,7 +681,7 @@ function render({persist=true}={}){
   if(D('progress-bar').style)D('progress-bar').style.width=Math.round(((practice.r+ (practice.variant+1)/2)/6)*100)+'%';
   D('evidence').textContent=(practice.mastered>=0?'Highest level practiced independently in two setups: '+(practice.mastered+1)+'. ':'')+'This practice level: '+practice.seen+' of 2 independent setups.';
   D('undo').disabled=!s.history.length;
-  D('note').value=composerDraft;
+  D('note').value=composerDraft;syncSend();
   D('chat-history').replaceChildren();for(const a of s.history.slice(-5)){const li=document.createElement('li');li.textContent=labels[a.result]+(a.note?' · '+a.note:'');D('chat-history').append(li);}
   D('top').hidden=practice.mastered!==5;
   

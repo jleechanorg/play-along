@@ -98,6 +98,37 @@ for(const result of ['tried','unknown']) {
 }
 console.log('ironclad age-only/combined intake and all four bound outcomes OK');
 
+// Render must synchronize Send with the draft AFTER replacing the textarea.
+const composerState=new Map(),composerUi=boot(composerState);
+const composerNote=composerUi.byId['note'],composerSend=composerUi.byId['add-note'];
+function assertEmptyComposer(){
+ assert.equal(composerNote.value,'');
+ assert.equal(composerNote.disabled,false);
+ assert.equal(composerSend.disabled,true);
+ assert.equal(composerSend['aria-disabled'],'true');
+}
+function typeComposer(text){
+ composerNote.value=text;composerNote.oninput();
+ assert.equal(composerSend.disabled,false);
+ assert.equal(composerSend['aria-disabled'],'false');
+}
+assertEmptyComposer();
+for(const input of ['30 months','cats']){
+ typeComposer(input);composerUi.submit(input);assertEmptyComposer();
+}
+typeComposer('She smiled');
+composerUi.outcomes().find(b=>b.dataset.result==='help').click();
+assertEmptyComposer();
+assert.equal(JSON.parse(composerState.get(KEY)).history.at(-1).note,'She smiled');
+// New typing during an asynchronous coach reply must survive rerender.
+typeComposer('Another thought');
+await new Promise(setImmediate);
+assert.equal(composerNote.value,'Another thought');
+assert.equal(composerSend.disabled,false);
+assert.equal(composerSend['aria-disabled'],'false');
+console.log('composer empty-state and pending-reply draft synchronization OK');
+
+
 // Delayed capabilities renders after auth hydrated a deleted cloud record.
 const delayedCaps=Promise.withResolvers();
 const startupStorage=new Map();
