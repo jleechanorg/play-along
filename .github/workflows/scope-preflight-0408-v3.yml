@@ -1,0 +1,43 @@
+name: PlayAlong isolated Expo account scope proof
+
+on:
+  push:
+    branches: [test/jlc-wa-pa-scope-0408-v3]
+
+permissions:
+  contents: read
+
+jobs:
+  scope-proof:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+          fetch-depth: 2
+      - name: Verify exact candidate and proof-only delta
+        run: |
+          test "$(git rev-parse HEAD^)" = "ac08830292ca4e21a5b6f9dcbc70d72a912dc369"
+          test "$(git diff --name-only HEAD^ HEAD)" = ".github/workflows/scope-preflight-0408-v3.yml"
+          test "$(git rev-parse HEAD^:app/src/cloudSync.ts)" = "17a52a6a35a681cf6c5830546e7cb23034ddf0b8"
+          test "$(git rev-parse HEAD^:app/tests/cloud-sync.test.mjs)" = "9a3fa26a6d7f5ac88d5e815a7bee1674556b531e"
+          test "$(git rev-parse HEAD^:app/App.tsx)" = "b635a9e13d34e49a16e40948e73030f8e320e516"
+          test "$(git rev-parse HEAD^:app/src/assistantAdapter.ts)" = "7622c507769c2ae19ef7d30cd466158d03c96ec1"
+          test "$(git rev-parse HEAD^:app/tests/streaming.test.mjs)" = "099bac37dc2fddb5c3a102eb7270869bb7a3e9d8"
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: 22.14.0
+      - run: node scripts/check.mjs
+      - run: node scripts/harness.mjs
+      - name: Synthetic per-account cloud sync regression
+        run: node --experimental-strip-types --test tests/cloud-sync.test.mjs tests/streaming.test.mjs
+        working-directory: app
+      - run: cargo test --locked
+        working-directory: rust-backend
+      - name: Install pinned Expo development dependencies
+        run: npm ci --ignore-scripts --no-audit --no-fund
+        working-directory: app
+      - name: Expo typecheck (no real services)
+        run: npm run typecheck
+        working-directory: app
