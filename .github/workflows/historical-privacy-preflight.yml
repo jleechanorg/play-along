@@ -1,0 +1,97 @@
+name: Historical privacy preflight 0738 v4
+
+on:
+  push:
+    branches: [test/jlc-wa-historical-privacy-0738-v4]
+
+permissions:
+  contents: read
+
+jobs:
+  cargo-test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    defaults:
+      run:
+        working-directory: rust-backend
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
+          fetch-depth: 3
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: 22.14.0
+      - name: Verify exact candidate and provider-free RED controls
+        working-directory: .
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD^)" = 180c92c185a7d9d3d6d5ea72a78818fb35f4d308
+          test "$(git rev-parse HEAD^^)" = 5e30769729d51a45d5874ea1652e9f80ff23c965
+          test "$(git diff --name-only HEAD^ HEAD)" = .github/workflows/historical-privacy-preflight.yml
+          restore() { for p in app/src/cloudSync.ts dist/index.html dist/cloud.mjs; do git show "HEAD^:$p" > "$p"; done; }
+          trap restore EXIT
+          for p in app/src/cloudSync.ts dist/index.html dist/cloud.mjs; do git show "HEAD^^:$p" > "$p"; done
+          if node --experimental-strip-types --test app/tests/cloud-sync.test.mjs > "$RUNNER_TEMP/expo-red.log" 2>&1; then
+            echo 'Expected baseline pending privacy regression did not fail'; exit 1
+          fi
+          grep -q 'unsafe pending must never transact' "$RUNNER_TEMP/expo-red.log"
+          echo 'RED Expo: unsafe pending must never transact'
+          if node scripts/harness.mjs > "$RUNNER_TEMP/web-red.log" 2>&1; then
+            echo 'Expected baseline historical web privacy regression did not fail'; exit 1
+          fi
+          grep -q 'historical unmarked private rows must be omitted from restored save' "$RUNNER_TEMP/web-red.log"
+          echo 'RED web: historical unmarked private rows must be omitted from restored save'
+          restore
+          cat > "$RUNNER_TEMP/scoped-v3.patch" <<'PRIOR_SCOPED_PATCH'
+          diff --git a/dist/index.html b/dist/index.html
+          --- a/dist/index.html
+          +++ b/dist/index.html
+          @@ -1401,1 +1401,1 @@
+          -  switchCopy(scopedKey,value,raw,blocked=false){resetCoachScope();copyKey=scopedKey||key;const restored=restoreHistoricalCopy(copyKey,value||fresh(),raw);s=restored.copy;copyQuarantineBlocked=blocked||restored.blocked;composerDraft=typeof s.draftNote==='string'?s.draftNote.slice(0,240):'';s={...s,draftNote:'',awaitingSetup:false,conversation:conversation(s)};D('note').value='';refreshGuestRecovery();render();return {changed:restored.changed,blocked:copyQuarantineBlocked};},
+          +  switchCopy(scopedKey,value,raw){resetCoachScope();copyKey=scopedKey||key;const restored=restoreHistoricalCopy(copyKey,value||fresh(),raw);s=restored.copy;copyQuarantineBlocked=restored.blocked;composerDraft=typeof s.draftNote==='string'?s.draftNote.slice(0,240):'';s={...s,draftNote:'',awaitingSetup:false,conversation:conversation(s)};D('note').value='';refreshGuestRecovery();render();return {changed:restored.changed,blocked:restored.blocked};},
+          diff --git a/dist/cloud.mjs b/dist/cloud.mjs
+          --- a/dist/cloud.mjs
+          +++ b/dist/cloud.mjs
+          @@ -18,4 +18,1 @@
+          -function replaceLocal(key){
+          -  let raw;try{raw=localStorage.getItem(key);}catch{return replace(key,null,undefined,true);}
+          -  try{return replace(key,JSON.parse(raw),raw);}catch{return replace(key,null,undefined,raw!==null&&!ui.quarantineHistorical(key,raw));}
+          -}
+          +function replaceLocal(key){let raw;try{raw=localStorage.getItem(key);return replace(key,JSON.parse(raw),raw);}catch{return replace(key,null);}}
+          @@ -25,1 +22,1 @@
+          -function replace(key,content,raw,blocked=false){suppress=true;try{return ui.switchCopy(key,content,raw,blocked);}finally{suppress=false;}}
+          +function replace(key,content,raw){suppress=true;try{return ui.switchCopy(key,content,raw);}finally{suppress=false;}}
+          @@ -172,3 +169,1 @@
+          -  active=c;const local=replaceLocal(c.key);
+          -  if(local?.blocked){c.conflict=true;D('game-area').inert=false;setStatus('Original local copy kept. Backup is blocked until it can be preserved safely.');return;}
+          -  setStatus('Checking your saved progress…');void load(c);
+          +  active=c;replaceLocal(c.key);setStatus('Checking your saved progress…');void load(c);
+          PRIOR_SCOPED_PATCH
+          git apply --unidiff-zero "$RUNNER_TEMP/scoped-v3.patch"
+          test "$(git hash-object dist/index.html)" = f86f777d4ea1aa9c79836b928767804b239c3260
+          test "$(git hash-object dist/cloud.mjs)" = 5d674931f70e49eca34ad42318b0aae732b29600
+          if node scripts/harness.mjs > "$RUNNER_TEMP/scoped-v3-red.log" 2>&1; then
+            echo 'Expected prior scoped overwrite regression did not fail'; exit 1
+          fi
+          grep -q 'failed scoped quarantine must not let cloud restore overwrite original' "$RUNNER_TEMP/scoped-v3-red.log"
+          echo 'RED V3: failed scoped quarantine must not let cloud restore overwrite original'
+          restore
+          test -z "$(git diff --name-only)"
+      - name: JavaScript syntax and fixture checks
+        working-directory: .
+        run: node scripts/check.mjs
+      - name: JavaScript interaction harness
+        working-directory: .
+        run: node scripts/harness.mjs
+      - name: Expo locked dependencies
+        working-directory: app
+        run: npm ci --ignore-scripts --no-audit --no-fund
+      - name: Expo test suite
+        working-directory: app
+        run: npm test
+      - name: Expo typecheck
+        working-directory: app
+        run: npm run typecheck
+      - run: cargo test --locked
