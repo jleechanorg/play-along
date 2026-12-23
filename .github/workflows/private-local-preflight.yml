@@ -1,0 +1,143 @@
+name: Web privacy preflight 0638 v3
+
+on:
+  push:
+    branches: [test/jlc-wa-web-privacy-0638-v3]
+
+permissions:
+  contents: read
+
+jobs:
+  cargo-test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    defaults:
+      run:
+        working-directory: rust-backend
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
+          fetch-depth: 3
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: 22.14.0
+      - name: Verify exact candidate inputs and RED proofs
+        working-directory: .
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD^)" = 5e30769729d51a45d5874ea1652e9f80ff23c965
+          test "$(git rev-parse HEAD^^)" = d6c60b10799fa44a17264426e8d8b9559aebaf6a
+          test "$(git diff --name-only HEAD^ HEAD)" = .github/workflows/private-local-preflight.yml
+          trap 'git show HEAD^:dist/index.html > dist/index.html' EXIT
+          git show HEAD^^:dist/index.html > dist/index.html
+          if node scripts/harness.mjs > "$RUNNER_TEMP/privacy-red.log" 2>&1; then
+            echo 'Expected baseline privacy regression did not fail'; exit 1
+          fi
+          grep -q 'raw safety detail must never be saved' "$RUNNER_TEMP/privacy-red.log"
+          echo 'RED baseline: raw safety detail must never be saved'
+          git show HEAD^:dist/index.html > dist/index.html
+          cat > "$RUNNER_TEMP/privacy-v1.patch" <<'PRIOR_PATCH_v1'
+          diff --git a/dist/index.html b/dist/index.html
+          --- a/dist/index.html
+          +++ b/dist/index.html
+          @@ -802,3 +801,0 @@
+          -function combinedBeadsClimbSignal(message){return /\bbeads?\b/i.test(message)&&/\bclimb/i.test(message);}
+          -function furnitureClimbSignal(message){return /\b(?:standing|stood|climb\w*)\b[^.]{0,40}\b(?:chair|table|counter|shelf|bookshelf|furniture)\b/i.test(message)||/\bclimb\w*\b/i.test(message)&&/\b(?:chair|table|counter|shelf|bookshelf|furniture)\b/i.test(message);}
+          -function hazardousMaterialRequest(message){return dangerousThing(message)&&/\b(?:only have|we have|play with|using|handy|props?)\b/i.test(message);}
+          @@ -810,2 +807,1 @@
+          -    ||dangerousMaterial(message)||physicalDangerSignal(message)||combinedBeadsClimbSignal(message)||furnitureClimbSignal(message)||hazardousMaterialRequest(message)
+          -    ||pastaDrainSignal(message)||waterCookingSignal(message)||smallScoopHazard(message))return 'Safety question';
+          +    ||dangerousMaterial(message)||physicalDangerSignal(message)||pastaDrainSignal(message)||waterCookingSignal(message)||smallScoopHazard(message))return 'Safety question';
+          @@ -818,1 +814,1 @@
+          -    : safetyMouthSignal(message)&&!combinedBeadsClimbSignal(message)?adaptation(message,state)||localCoachReply(state,message):localCoachReply(state,message);
+          +    : safetyMouthSignal(message)?adaptation(message,state)||localCoachReply(state,message):localCoachReply(state,message);
+          @@ -836,1 +832,1 @@
+          -    &&!safetyMouthSignal(message)&&!physicalDangerSignal(message)&&!combinedBeadsClimbSignal(message)&&!furnitureClimbSignal(message)&&!faceCoveringSignal(message)
+          +    &&!safetyMouthSignal(message)&&!physicalDangerSignal(message)&&!faceCoveringSignal(message)
+          @@ -855,1 +851,1 @@
+          - if(furnitureClimbSignal(message)){
+          + if(/\b(?:standing|stood|climb\w*)\b[^.]{0,40}\b(?:chair|table|counter|shelf|bookshelf|furniture)\b/i.test(message)||/\bclimb\w*\b/i.test(message)&&/\b(?:chair|table|counter|shelf|bookshelf|furniture)\b/i.test(message)){
+          @@ -862,1 +858,1 @@
+          - if(hazardousMaterialRequest(message))return 'Those are not safe play materials for a toddler. Put them away and use a large soft cloth, pillow, or ball instead, with an adult right there.';
+          + if(dangerousThing(message)&&/\b(?:only have|we have|play with|using|handy|props?)\b/i.test(message))return 'Those are not safe play materials for a toddler. Put them away and use a large soft cloth, pillow, or ball instead, with an adult right there.';
+          @@ -968,0 +965,1 @@
+          + const danger=dangerousMaterial(message);if(danger)return dangerousReply(danger,game);
+          @@ -973,1 +970,1 @@
+          - const mouthDanger=safetyMouthSignal(message)||combinedBeadsClimbSignal(message);
+          + const mouthDanger=safetyMouthSignal(message)||/\bbeads?\b/i.test(message)&&/\bclimb/i.test(message);
+          @@ -976,1 +972,0 @@
+          - const danger=dangerousMaterial(message);if(danger)return dangerousReply(danger,game);
+          @@ -1185,2 +1181,2 @@
+          - if(combinedBeadsClimbSignal(note)){
+          -   s={...s,override:{track:2,title:'Seated floor roll',prompt:'Once everyone is safe, sit together and roll a large ball back and forth on the floor.',script:'“Roll it to me.”',watch:'A look, gesture, or roll back toward you.',why:'A seated game with a large ball.',r:s.start,variant:0,cycle:0}};
+          + if(/\bbeads?\b/i.test(note)&&/\bclimb/i.test(note)){
+          +   s={...s,override:{track:2,title:'After they are safe: seated floor roll',prompt:'Once everyone is safely on the floor and small pieces are put away, sit together and roll a large ball back and forth on the floor.',script:'“Beads away. Feet on the floor. Roll it to me.”',watch:'Sitting on the floor, rolling the large ball, hands staying down.',why:'Floor-level redirect after both hazards are handled.',r:s.start,variant:0,cycle:0}};
+          PRIOR_PATCH_v1
+          git apply --unidiff-zero "$RUNNER_TEMP/privacy-v1.patch"
+          test "$(git hash-object dist/index.html)" = f1828142c5ce7dc8ddab6447489069a8b55cf330
+          if node scripts/harness.mjs > "$RUNNER_TEMP/privacy-v1-red.log" 2>&1; then
+            echo 'Expected v1 regression did not fail'; exit 1
+          fi
+          grep -q 'mixed hazards must not seed durable cards or rows' "$RUNNER_TEMP/privacy-v1-red.log"
+          echo 'RED v1: mixed hazards must not seed durable cards or rows'
+          git show HEAD^:dist/index.html > dist/index.html
+          cat > "$RUNNER_TEMP/privacy-v2.patch" <<'PRIOR_PATCH_v2'
+          diff --git a/dist/index.html b/dist/index.html
+          --- a/dist/index.html
+          +++ b/dist/index.html
+          @@ -802,3 +801,0 @@
+          -function combinedBeadsClimbSignal(message){return /\bbeads?\b/i.test(message)&&/\bclimb/i.test(message);}
+          -function furnitureClimbSignal(message){return /\b(?:standing|stood|climb\w*)\b[^.]{0,40}\b(?:chair|table|counter|shelf|bookshelf|furniture)\b/i.test(message)||/\bclimb\w*\b/i.test(message)&&/\b(?:chair|table|counter|shelf|bookshelf|furniture)\b/i.test(message);}
+          -function hazardousMaterialRequest(message){return dangerousThing(message)&&/\b(?:only have|we have|play with|using|handy|props?)\b/i.test(message);}
+          @@ -810,2 +807,1 @@
+          -    ||dangerousMaterial(message)||physicalDangerSignal(message)||combinedBeadsClimbSignal(message)||furnitureClimbSignal(message)||hazardousMaterialRequest(message)
+          -    ||pastaDrainSignal(message)||waterCookingSignal(message)||smallScoopHazard(message))return 'Safety question';
+          +    ||dangerousMaterial(message)||physicalDangerSignal(message)||pastaDrainSignal(message)||waterCookingSignal(message)||smallScoopHazard(message))return 'Safety question';
+          @@ -818,1 +814,1 @@
+          -    : safetyMouthSignal(message)&&!combinedBeadsClimbSignal(message)?adaptation(message,state)||localCoachReply(state,message):localCoachReply(state,message);
+          +    : safetyMouthSignal(message)&&!/\bclimb\w*\b/i.test(message)?adaptation(message,state)||localCoachReply(state,message):localCoachReply(state,message);
+          @@ -836,1 +832,1 @@
+          -    &&!safetyMouthSignal(message)&&!physicalDangerSignal(message)&&!combinedBeadsClimbSignal(message)&&!furnitureClimbSignal(message)&&!faceCoveringSignal(message)
+          +    &&!safetyMouthSignal(message)&&!physicalDangerSignal(message)&&!faceCoveringSignal(message)
+          @@ -855,1 +851,1 @@
+          - if(furnitureClimbSignal(message)){
+          + if(/\b(?:standing|stood|climb\w*)\b[^.]{0,40}\b(?:chair|table|counter|shelf|bookshelf|furniture)\b/i.test(message)||/\bclimb\w*\b/i.test(message)&&/\b(?:chair|table|counter|shelf|bookshelf|furniture)\b/i.test(message)){
+          @@ -862,1 +858,1 @@
+          - if(hazardousMaterialRequest(message))return 'Those are not safe play materials for a toddler. Put them away and use a large soft cloth, pillow, or ball instead, with an adult right there.';
+          + if(dangerousThing(message)&&/\b(?:only have|we have|play with|using|handy|props?)\b/i.test(message))return 'Those are not safe play materials for a toddler. Put them away and use a large soft cloth, pillow, or ball instead, with an adult right there.';
+          @@ -973,1 +969,1 @@
+          - const mouthDanger=safetyMouthSignal(message)||combinedBeadsClimbSignal(message);
+          + const mouthDanger=safetyMouthSignal(message)||/\bbeads?\b/i.test(message)&&/\bclimb/i.test(message);
+          @@ -1185,2 +1181,2 @@
+          - if(combinedBeadsClimbSignal(note)){
+          -   s={...s,override:{track:2,title:'Seated floor roll',prompt:'Once everyone is safe, sit together and roll a large ball back and forth on the floor.',script:'“Roll it to me.”',watch:'A look, gesture, or roll back toward you.',why:'A seated game with a large ball.',r:s.start,variant:0,cycle:0}};
+          + if(/\bbeads?\b/i.test(note)&&/\bclimb/i.test(note)){
+          +   s={...s,override:{track:2,title:'Seated floor roll',prompt:'Sit together and roll a large ball back and forth on the floor.',script:'“Roll it to me.”',watch:'A look, gesture, or roll back toward you.',why:'A seated game with a large ball.',r:s.start,variant:0,cycle:0}};
+          PRIOR_PATCH_v2
+          git apply --unidiff-zero "$RUNNER_TEMP/privacy-v2.patch"
+          test "$(git hash-object dist/index.html)" = db2ca724899d7031de9c3cda639e3b9f997ce81b
+          if node scripts/harness.mjs > "$RUNNER_TEMP/privacy-v2-red.log" 2>&1; then
+            echo 'Expected v2 regression did not fail'; exit 1
+          fi
+          grep -q 'resolved first hazard still excludes active safety context' "$RUNNER_TEMP/privacy-v2-red.log"
+          echo 'RED v2: resolved first hazard still excludes active safety context'
+          git show HEAD^:dist/index.html > dist/index.html
+          test -z "$(git diff --name-only)"
+      - name: JavaScript syntax and fixture checks
+        working-directory: .
+        run: node scripts/check.mjs
+      - name: JavaScript interaction harness
+        working-directory: .
+        run: node scripts/harness.mjs
+      - name: Expo locked dependencies
+        working-directory: app
+        run: npm ci --ignore-scripts --no-audit --no-fund
+      - name: Expo test suite
+        working-directory: app
+        run: npm test
+      - name: Expo typecheck
+        working-directory: app
+        run: npm run typecheck
+      - run: cargo test --locked
