@@ -168,17 +168,19 @@ test('parseAnswer: card null + script preserved', () => {
 test('busy 429 retries same turn_id then succeeds; exhausted falls back quiet zero-prep', async () => {
   const collect = async gen => { const out = []; for await (const x of gen) out.push(x); return out; };
   const msg = text => [{ id: 'u1', role: 'user', content: [{ type: 'text', text }] }];
-  const bodies = []; const waits = [];
+  const bodies = []; const waits = []; const urls = [];
   const model = createAssistantChatModel({ apiBase: '', guestId: 'guest-1234567890',
     getSession: () => ({ ageMonths: 36, track: 'social_pretend', rung: 4, interest: 'dinosaurs' }),
     sleepFn: async ms => { waits.push(ms); },
-    fetchFn: async (url, init) => { bodies.push(JSON.parse(init.body));
-      if (url.endsWith('/stream') || bodies.length < 3)
+    fetchFn: async (url, init) => { urls.push(url); bodies.push(JSON.parse(init.body));
+      if (bodies.length < 3)
         return new Response(JSON.stringify({ error: 'AI chat is busy.' }), { status: 429 });
       return new Response(JSON.stringify({ reply: 'Tap knees softly together. Let them lead.', card: { title: 'Knee Tap Freeze', play: 'Tap knees, then freeze. Say: "tap, tap — freeze!"', watch_for: 'A tap back.', script: '“tap, tap — freeze!”' } }), { status: 200 }); } });
   const out = await collect(model.run({ messages: msg('a game please'), abortSignal: new AbortController().signal, runConfig: {}, context: {} }));
   assert.equal(out[out.length - 1].content[1].args.title, 'Knee Tap Freeze');
-  assert.ok(waits.length >= 1);
+  assert.deepEqual(waits.slice(0, 2), [700, 1600]);
+  assert.ok(waits.slice(2).every(ms => ms === 60), 'only progressive reveal delays after retry');
+  assert.deepEqual(urls, ['/api/chat', '/api/chat', '/api/chat']);
   assert.equal(new Set(bodies.map(b => b.turn_id)).size, 1);
   let calls = 0;
   const busy = createAssistantChatModel({ apiBase: '', guestId: 'guest-1234567890',

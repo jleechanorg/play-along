@@ -42,7 +42,9 @@ Firestore rules + server-side Firebase ID-token verification.
   not proof of a charge or refund. Only confirmed reversals release the
   turn ID with certainty; no automatic resend or additional quota action
   is introduced. The browser does not infer a refund from a timeout,
-  generic HTTP error, or aggregate quota count. Ball/object sizing (under 36
+  generic HTTP error, or aggregate quota count. Expo selects JSON before
+  dispatch on unverified native streaming; web SSE interruption uses
+  the local game, never an automatic JSON resend. Ball/object sizing (under 36
   months or mouthing: any ball explicitly large, soft, clean, too big
   to fit in their mouth; no finger-mouthing substitutes) and
   hands-free turns (one hand / voice only / cooking: voice, whisper,

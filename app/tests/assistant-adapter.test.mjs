@@ -82,7 +82,7 @@ test('developmental concerns never update saved session or enter follow-up histo
   assert.deepEqual(filterSyncRows(rows),[],'both actual concern turns are excluded from cloud conversation');
   messages.push(msg('user','Build a nest with blocks','ordinary'));
   await run();
-  assert.deepEqual(requests.map(x=>x.url),['/api/chat/stream','/api/chat']);
+  assert.deepEqual(requests.map(x=>x.url),['/api/chat']);
   for (const {body} of requests) {
     assert.equal(body.age_months,24);
     assert.equal(body.rung,4);
@@ -124,7 +124,7 @@ test('only a bound outcome button message changes practice, never ordinary text 
     await run([tap,action]);
     assert.equal(current.rung,rung);
     if (result !== 'unknown') {
-      assert.deepEqual(requests.slice(firstFrom).map(x=>x.url),['/api/chat/stream','/api/chat']);
+      assert.deepEqual(requests.slice(firstFrom).map(x=>x.url),['/api/chat']);
       assert.ok(requests.slice(firstFrom).every(x=>x.body.outcome===result&&!JSON.stringify(x.body).includes('outcomeReceiptIds')));
     }
     const before = {calls:requests.length,saves:saves.length};

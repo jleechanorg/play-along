@@ -46,6 +46,7 @@ export default function App() {
   const adapter = useMemo(
     () => createAssistantChatModel({
       apiBase: API_BASE, guestId,
+      streamingSupported: Platform.OS === 'web',
       getSession: () => session.current,
       onSession: s => { session.current = s; saveSession(store, s); cloudRef.current?.capture({ session: s, conversation: rowsRef.current }); },
       onCard: c => { lastCard.current = c; setHasCard(c != null); },

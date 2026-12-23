@@ -60,14 +60,14 @@ test('preview + partial show early, replaced by sentences, zero JSON calls', asy
     ['sentence', 'What a fun hiding game.'],
   ]);
 });
-test('preview/partial alone do not block JSON fallback (quota contract unchanged)', async () => {
+test('preview/partial interrupted stream retracts without JSON resend', async () => {
   for (const tail of [
     sse('error', { error: 'nope', retract: false, refunded: true }),
     new Error('socket reset'),
     null,
   ]) {
     const counter = { n: 0 }; const shown = [];
-    const a = await runStreamingTurn({
+    await assert.rejects(runStreamingTurn({
       openStream: async () => chunks(
         sse('preview', { text: 'Thinking…' }),
         sse('partial', { text: 'What a lovely' }),
@@ -75,8 +75,8 @@ test('preview/partial alone do not block JSON fallback (quota contract unchanged
       fetchJsonAnswer: jsonAnswer(counter),
       onSentence: () => assert.fail('no sentence'),
       onPreview: t => shown.push(t), onPartial: t => shown.push(t),
-    });
-    assert.deepEqual(a, ANSWER); assert.equal(counter.n, 1);
+    }), RetractError);
+    assert.equal(counter.n, 0);
     assert.deepEqual(shown, ['Thinking…', 'What a lovely']);
   }
 });
@@ -101,24 +101,26 @@ test('adapter: preview yields before any sentence or answer', async () => {
   assert.equal(rest[rest.length - 1].content[0].text, ANSWER.reply);
   assert.deepEqual(calls, ['/api/chat/stream']);
 });
-test('fallback to JSON (once) when stream unavailable / throws / empty / pre-sentence error', async () => {
+test('dispatched stream unavailable / throws / empty / pre-sentence error never resends', async () => {
   for (const openStream of [
     async () => null,
     async () => { throw new Error('network down'); },
     async () => chunks(),
     async () => chunks(sse('error', { error: 'nope', retract: false, refunded: true })),
+    async () => chunks(sse('error', { error: 'nope' })),
+    async () => chunks(sse('error', { error: 'nope', refunded: 'true' })),
+    async () => chunks('event: answer\ndata: {bad json}\n\n'),
     async () => chunks(new Error('socket reset')),
     async () => chunks(sse('answer', { reply: '', card: {} })), // bad shape, nothing shown
   ]) {
     const counter = { n: 0 };
-    const a = await runStreamingTurn({ openStream, fetchJsonAnswer: jsonAnswer(counter), onSentence: () => assert.fail('no sentence') });
-    assert.deepEqual(a, ANSWER); assert.equal(counter.n, 1);
+    await assert.rejects(runStreamingTurn({ openStream, fetchJsonAnswer: jsonAnswer(counter), onSentence: () => assert.fail('no sentence') }), RetractError);
+    assert.equal(counter.n, 0);
   }
 });
-test('JSON fallback rejection propagates, never retried as a second JSON call', async () => {
+test('JSON preselected before dispatch, rejection propagates without a stream', async () => {
   let n = 0;
   await assert.rejects(runStreamingTurn({
-    openStream: async () => chunks(sse('error', { error: 'paused', retract: false, refunded: true })),
     fetchJsonAnswer: async () => { n++; throw new Error('Live replies are paused for today.'); },
     onSentence: () => {},
   }), /paused/);
@@ -168,8 +170,8 @@ async function collect(gen) { const out = []; for await (const x of gen) out.pus
 const sseResponse = (parts) => new Response(new ReadableStream({
   start(c) { const enc = new TextEncoder(); for (const p of parts) c.enqueue(enc.encode(p)); c.close(); },
 }), { status: 200, headers: { 'Content-Type': 'text/event-stream' } });
-const runModel = (fetchFn, messages) => createAssistantChatModel({
-  apiBase: '', guestId: 'guest-1234567890', getSession: session, sleepFn: async () => {}, fetchFn,
+const runModel = (fetchFn, messages, streamingSupported = true) => createAssistantChatModel({
+  apiBase: '', guestId: 'guest-1234567890', getSession: session, sleepFn: async () => {}, fetchFn, streamingSupported,
 }).run({ messages, abortSignal: new AbortController().signal, runConfig: {}, context: {} });
 
 test('adapter: sentences yield live, then final text + card, JSON never called', async () => {
@@ -202,29 +204,89 @@ test('adapter: sentences yield live, then final text + card, JSON never called',
   const turnId = JSON.parse(calls[0].init.body).turn_id;
   assert.match(turnId, /^[A-Za-z0-9_-]{16,64}$/, 'short message id padded to backend turn_id rules');
 });
-test('adapter: stream 404 falls back to /api/chat with same turn_id + progressive reveal', async () => {
+test('adapter: unverified native selects JSON before POST even with readable stream globals', async () => {
   const calls = [];
-  const fetchFn = async (url, init) => {
+  const out = await collect(runModel(async (url, init) => {
     calls.push({ url, init });
-    if (url.endsWith('/stream')) return new Response('not found', { status: 404 });
     return new Response(JSON.stringify(ANSWER), { status: 200 });
-  };
-  const out = await collect(runModel(fetchFn, [msg('user', 'hi', 'y')]));
-  assert.deepEqual(calls.map(c => c.url), ['/api/chat/stream', '/api/chat']);
-  assert.equal(JSON.parse(calls[0].init.body).turn_id, JSON.parse(calls[1].init.body).turn_id);
+  }, [msg('user', 'hi', 'y')], false));
+  assert.deepEqual(calls.map(c => c.url), ['/api/chat']);
+  assert.match(JSON.parse(calls[0].init.body).turn_id, /^[A-Za-z0-9_-]{16,64}$/);
   assert.ok(out.length > 2, 'progressive reveal preserved on JSON path');
-  assert.equal(out[out.length - 1].content[1].args.title, 'Quiet Dino Nest');
+  assert.equal(out.at(-1).content[1].args.title, 'Quiet Dino Nest');
 });
-test('adapter: stream 200 without readable SSE body falls back to JSON', async () => {
+test('adapter: unavailable web decoder selects JSON before POST', async () => {
+  const saved = globalThis.TextDecoder;
   const calls = [];
-  const fetchFn = async (url) => {
+  try {
+    globalThis.TextDecoder = undefined;
+    const out = await collect(runModel(async url => {
+      calls.push(url);
+      return { ok: true, status: 200, text: async () => JSON.stringify(ANSWER) };
+    }, [msg('user', 'hi')]));
+    assert.deepEqual(calls, ['/api/chat']);
+    assert.equal(out.at(-1).content[1].args.title, 'Quiet Dino Nest');
+  } finally { globalThis.TextDecoder = saved; }
+});
+test('adapter: ambiguous dispatched stream failures all use local fallback, exactly one POST', async () => {
+  const cases = [
+    () => new Response('not found', { status: 404 }),
+    () => new Response(JSON.stringify(ANSWER), { status: 200 }),
+    () => new Response(null, { status: 200, headers: { 'Content-Type': 'text/event-stream' } }),
+    () => { throw new Error('socket reset before headers'); },
+    () => sseResponse([]),
+    () => sseResponse(['event: answer\ndata: {bad json}\n\n']),
+    () => sseResponse([sse('error', { error: 'unavailable' })]),
+    () => sseResponse([sse('error', { error: 'unavailable', refunded: 'true' })]),
+    () => sseResponse([sse('error', { error: 'unavailable', refunded: true })]),
+    () => sseResponse([sse('preview', { text: 'Thinking…' })]),
+    () => sseResponse([sse('partial', { text: 'Unfinished opening' })]),
+    () => new Response(new ReadableStream({ start(c) { c.error(new Error('socket reset')); } }),
+      { headers: { 'Content-Type': 'text/event-stream' } }),
+  ];
+  for (const response of cases) {
+    const calls = [];
+    const out = await collect(runModel(async (url, init) => {
+      calls.push({ url, method: init.method, body: JSON.parse(init.body) });
+      return response();
+    }, [msg('user', 'dinosaurs please', 'ambiguous')]));
+    assert.deepEqual(calls.map(c => [c.url, c.method]), [['/api/chat/stream', 'POST']]);
+    assert.match(calls[0].body.turn_id, /^[A-Za-z0-9_-]{16,64}$/);
+    const last = out.at(-1).content;
+    assert.ok(last[1].args.title);
+    assert.ok(last[0].text.includes(last[1].args.title));
+    assert.match(last[0].text, /game you can start right now/);
+    assert.doesNotMatch(last[0].text, /refunded|not counted|Unfinished opening|Thinking…/);
+  }
+});
+test('adapter: aborted stream never resends or attaches a local fallback', async () => {
+  const calls = [];
+  const ctl = new AbortController();
+  const model = createAssistantChatModel({
+    apiBase: '', guestId: 'guest-1234567890', getSession: session,
+    sleepFn: async () => {}, streamingSupported: true,
+    fetchFn: async (url, init) => {
+      calls.push(url);
+      assert.equal(init.signal, ctl.signal);
+      ctl.abort();
+      throw new Error('aborted');
+    },
+    onCard: () => assert.fail('aborted turn must not attach a card'),
+  });
+  const out = await collect(model.run({
+    messages: [msg('user', 'hi')], abortSignal: ctl.signal, runConfig: {}, context: {},
+  }));
+  assert.deepEqual(calls, ['/api/chat/stream']);
+  assert.deepEqual(out, []);
+});
+test('adapter: final server fallback answer without refund receipt is still final', async () => {
+  const calls = [];
+  const out = await collect(runModel(async url => {
     calls.push(url);
-    if (url.endsWith('/stream')) return new Response(null, { status: 200, headers: { 'Content-Type': 'text/event-stream' } });
-    return new Response(JSON.stringify(ANSWER), { status: 200 });
-  };
-  const out = await collect(runModel(fetchFn, [msg('user', 'hi')]));
-  assert.deepEqual(calls, ['/api/chat/stream', '/api/chat']);
-  assert.equal(out[out.length - 1].content[1].args.title, 'Quiet Dino Nest');
+    return sseResponse([sse('answer', { ...ANSWER, fallback: true, refunded: false })]);
+  }, [msg('user', 'hi')]));
+  assert.deepEqual(calls, ['/api/chat/stream']);
+  assert.equal(out.at(-1).content[1].args.title, 'Quiet Dino Nest');
 });
 test('adapter: retract replaces shown sentence with local fallback, no second model call', async () => {
   const calls = [];
@@ -252,10 +314,9 @@ test('adapter: duplicate card swap is never silent, reply rewritten coherently (
   assert.notEqual(sLast[1].args.title, 'Quiet Dino Nest Game', 'card swapped');
   assert.match(sLast[0].text, /fresh one/, 'swap announced coherently, never silent, no meta line'); assert.doesNotMatch(sLast[0].text, /switch it up|same game again/);
   assert.ok(sLast[0].text.includes(sLast[1].args.title), 'reply names replacement card');
-  const json = await collect(runModel(async (url) => url.endsWith('/stream')
-    ? new Response('no', { status: 404 })
-    : new Response(JSON.stringify({ reply: ANSWER.reply, card: { title: 'Quiet Dino Nest Game', play: 'p', watch_for: 'w', script: '“Go!”' } }), { status: 200 }),
-    messages));
+  const json = await collect(runModel(async () =>
+    new Response(JSON.stringify({ reply: ANSWER.reply, card: { title: 'Quiet Dino Nest Game', play: 'p', watch_for: 'w', script: '“Go!”' } }), { status: 200 }),
+    messages, false));
   assert.match(json[json.length - 1].content[0].text, /fresh one/);
   // dedupeAnswer unit: silent opt is ignored, reply always rewritten
   const d = dedupeAnswer({ reply: 'Again!', card: { title: 'Quiet Dino Nest Game', play: 'p', watch_for: 'w', script: '“Go!”' } },

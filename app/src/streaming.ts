@@ -10,16 +10,11 @@
 // (SSE parsing + turn orchestration); the extractor / sentence safety
 // buffer live server-side in Rust.
 //
-// Fallback rule (the safety/quota contract): the server never
-// dead-ends a turn. On any model/validation/provider failure it
-// refunds unconditionally and serves a deterministic constraint-aware
-// local fallback in the normal answer event (fallback:true,
-// refunded:true, retract:true when a sentence was already shown, so
-// the final reply replaces it). The error-event handling below is
-// retained for network failures and older servers: the JSON path
-// (POST /api/chat, SAME turn_id) is used iff no sentence was ever
-// shown; once a sentence is shown, a later failure throws
-// RetractError and the caller substitutes the local fallback game.
+// Select JSON before dispatch when streaming is unsupported. Once the
+// stream POST is attempted, neither missing response bytes nor even a
+// refund receipt proves another automatic request is safe. Replace any
+// interrupted stream with the local fallback; an actual final answer
+// remains authoritative (including server-provided local fallback).
 import { parseAnswer, type Answer } from './transport.ts';
 
 export interface SseEvent { event: string; data: string }
@@ -68,7 +63,7 @@ function parseSseBlock(block: string): SseEvent | null {
   return data.length ? { event, data: data.join('\n') } : null;
 }
 
-/** A sentence was already shown and the turn then failed: the caller must
+/** A stream was attempted and then failed: the caller must
  *  replace the partial reply with the local fallback game and must NOT
  *  make a second model call. */
 export class RetractError extends Error {
@@ -76,24 +71,20 @@ export class RetractError extends Error {
 }
 
 export interface StreamTurnDeps {
-  /** POST /api/chat/stream; resolves to an async iterable of SSE text
-   *  chunks, or throws / returns null if streaming is unavailable
-   *  (non-200, wrong content-type, no readable body on this platform). */
-  openStream: () => Promise<AsyncIterable<string> | null>;
-  /** Current JSON path: POST /api/chat with the SAME turn_id. Safe to
-   *  reuse because the server refunds (releasing the turn_id) whenever
-   *  it fails before emitting a sentence. */
+  /** Absent when selected transport is JSON, before any POST. A supplied
+   *  opener represents a stream attempt; null/throw is a failure, not a
+   *  signal to switch transports. */
+  openStream?: () => Promise<AsyncIterable<string> | null>;
+  /** JSON path, used only when selected before a stream POST. */
   fetchJsonAnswer: () => Promise<Answer>;
   /** Called with cumulative validated reply text as sentences release. */
   onSentence: (cumulativeText: string) => void;
   /** Immediate server-composed preview (never model text), shown while
    *  the provider buffers the reply. Replaced by partial/sentence text;
-   *  does not affect fallback/retract: a pre-sentence failure still
-   *  falls back to JSON with the same turn_id. */
+   *  never authorizes a second request. */
   onPreview?: (text: string) => void;
   /** Cumulative complete-word opening of sentence one, released before
-   *  its terminator arrives. Same fallback rule as preview: only a
-   *  complete shown sentence blocks the JSON fallback. */
+   *  its terminator arrives. */
   onPartial?: (cumulativeText: string) => void;
   /** User cancellation: an aborted turn never falls back to JSON and
    *  never retracts to the local game — it just stops. */
@@ -107,8 +98,7 @@ const abortError = (): Error => {
 };
 
 /**
- * One chat turn, streaming-first with JSON fallback (see header for the
- * fallback/retract contract). Wire events:
+ * One chat turn, transport chosen before dispatch. Wire events:
  *   preview  {"text": "<server-composed early feedback>"}
  *   partial  {"text": "<cumulative complete-word opening>"}
  *   sentence {"text": "<one validated sentence>", "seq": n}
@@ -117,18 +107,21 @@ const abortError = (): Error => {
  */
 export async function runStreamingTurn(deps: StreamTurnDeps): Promise<Answer> {
   if (deps.signal?.aborted) throw abortError();
-  let stream: AsyncIterable<string> | null = null;
-  try { stream = await deps.openStream(); } catch { stream = null; }
+  if (!deps.openStream) return deps.fetchJsonAnswer();
+  let stream: AsyncIterable<string> | null;
+  try { stream = await deps.openStream(); } catch (e) {
+    if (deps.signal?.aborted) throw abortError();
+    throw new RetractError(e instanceof Error ? e.message : 'stream unavailable');
+  }
   if (deps.signal?.aborted) throw abortError();
-  if (!stream) return deps.fetchJsonAnswer();
+  if (!stream) throw new RetractError('stream unavailable');
 
   const parser = new SseParser();
   let shown = '';
   let sentencesShown = 0;
 
-  // Returns an Answer when the turn resolves (answer event, or JSON
-  // fallback after a pre-sentence error event), else null to keep reading.
-  const handle = (ev: SseEvent): Promise<Answer> | Answer | null => {
+  // Only the final answer event settles an attempted stream.
+  const handle = (ev: SseEvent): Answer | null => {
     if (ev.event === 'preview' || ev.event === 'partial') {
       const { text } = JSON.parse(ev.data) as { text: string };
       if (typeof text !== 'string' || !text.trim()) throw new Error(`bad ${ev.event} shape`);
@@ -148,19 +141,13 @@ export async function runStreamingTurn(deps: StreamTurnDeps): Promise<Answer> {
     }
     if (ev.event === 'answer') return parseAnswer(ev.data);
     if (ev.event === 'error') {
-      const p = JSON.parse(ev.data) as { error?: string; retract?: boolean };
-      if (sentencesShown > 0 || p.retract) {
-        throw new RetractError(p.error ?? 'stream failed after partial reply');
-      }
-      return deps.fetchJsonAnswer();
+      const p = JSON.parse(ev.data) as { error?: unknown };
+      throw new RetractError(typeof p?.error === 'string' ? p.error : 'stream failed');
     }
     return null; // unknown event: ignore (forward-compatible)
   };
 
-  // The settled result is returned OUTSIDE the try: awaiting the JSON
-  // fallback inside it would let its rejection land in catch and trigger
-  // a second /api/chat call.
-  let settled: Promise<Answer> | Answer | null = null;
+  let settled: Answer | null = null;
   try {
     outer: for await (const chunk of stream) {
       for (const ev of parser.push(chunk)) {
@@ -177,12 +164,9 @@ export async function runStreamingTurn(deps: StreamTurnDeps): Promise<Answer> {
   } catch (e) {
     if (deps.signal?.aborted) throw abortError();
     if (e instanceof RetractError) throw e;
-    if (sentencesShown > 0) throw new RetractError('stream interrupted after partial reply');
-    return deps.fetchJsonAnswer();
+    throw new RetractError('stream interrupted');
   }
-  if (settled) return settled;
-  // Stream ended with no answer event.
   if (deps.signal?.aborted) throw abortError();
-  if (sentencesShown > 0) throw new RetractError('stream ended after partial reply');
-  return deps.fetchJsonAnswer();
+  if (settled) return settled;
+  throw new RetractError('stream ended without final answer');
 }

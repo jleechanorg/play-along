@@ -3,17 +3,15 @@
 // backend streams the coach reply one fully validated sentence at a time
 // over SSE (POST /api/chat/stream) and sends the game card only in the
 // final `answer` event, after complete server validation. If streaming
-// is unavailable or fails before any sentence is shown, we fall back to
-// the original one-JSON path (POST /api/chat, same turn_id) with its
-// progressive word-group reveal. If it fails AFTER a sentence was shown,
-// we replace the partial reply with the local fallback game and never
-// make a second model call (see streaming.ts for the contract). No AI
+// is unsupported, select JSON before any POST, with progressive word-
+// group reveal. An interrupted stream replaces its partial/preview
+// with a local fallback game, never a second model call. No AI
 // SDK, no Uniwind/Tailwind: the primitives are unstyled and we style
 // them with plain RN styles.
 import type { ChatModelAdapter, ChatModelRunResult, ThreadAssistantMessagePart } from '@assistant-ui/react-native';
 import { localTurn, flexibleGame, localTurnSignal, disengagedSignal, cleanInterest, explicitMechanicMaterialSignal, guaranteeSignal, freezeCushionSignal, developmentalConcern, fixPronounGrammar, repairTruncatedPlay, playIsTruncated, contextAck, mirrorPronouns, statedPronoun } from './logic.ts';
 import { buildAsk, guestHeaders, msgParts, msgText, outcomeOf, parseAnswer, previousCards, updateSession, type Answer, type GameCardData, OUTCOME_RECEIPT_LIMIT, type Msg, type Outcome, type Session } from './transport.ts';
-import { runStreamingTurn, RetractError } from './streaming.ts';
+import { runStreamingTurn } from './streaming.ts';
 
 const sleep = (ms: number) => new Promise<void>(r => setTimeout(r, ms));
 
@@ -344,6 +342,8 @@ export function createAssistantChatModel(opts: {
   onSession?: (s: Session) => void;
   onCard?: (card: GameCardData | null) => void;
   fetchFn?: typeof fetch;
+  /** Explicitly opt into browser SSE; unverified native fetch uses JSON. */
+  streamingSupported?: boolean;
   revealMs?: number;
   sleepFn?: (ms: number) => Promise<void>;
 }): ChatModelAdapter {
@@ -418,8 +418,8 @@ export function createAssistantChatModel(opts: {
           card: { title: g.title, play: g.prompt, watch_for: g.watch, script: g.script },
         };
       } else {
-        // One Ask body for both paths: the JSON fallback reuses the exact
-        // same turn_id the stream attempt used.
+        // Choose one transport before dispatch. A browser may still
+        // fail to expose a usable response body; that is a local fallback.
         const askBody = JSON.stringify(buildAsk(msgs, session, turnId));
 
         const fetchJsonAnswer = async (): Promise<Answer> => {
@@ -441,22 +441,21 @@ export function createAssistantChatModel(opts: {
           }
         };
 
-        const openStream = async (): Promise<AsyncIterable<string> | null> => {
+        const canStream = opts.streamingSupported === true
+          && typeof TextDecoder !== 'undefined'
+          && typeof ReadableStream !== 'undefined'
+          && typeof ReadableStream.prototype.getReader === 'function';
+        const openStream = async (): Promise<AsyncIterable<string>> => {
           const res = await doFetch(opts.apiBase + '/api/chat/stream', {
             method: 'POST',
             headers: { ...guestHeaders(opts.guestId), Accept: 'text/event-stream' },
             body: askBody, signal: abortSignal,
           });
           const contentType = res.headers?.get?.('content-type') ?? '';
-          // Unavailable: old server (404/JSON), quota/validation error
-          // (the JSON fallback re-asks and surfaces the real message),
-          // or a platform whose fetch has no readable body (native RN
-          // until verified on device) — all keep today's JSON behavior.
           if (!res.ok || !contentType.includes('text/event-stream')
-            || !res.body || typeof res.body.getReader !== 'function'
-            || typeof TextDecoder === 'undefined') {
+            || !res.body || typeof res.body.getReader !== 'function') {
             try { await res.body?.cancel(); } catch { /* already closed */ }
-            return null;
+            throw new ChatHttpError(res.status, `Stream unavailable (${res.status})`);
           }
           const reader = res.body.getReader();
           const decoder = new TextDecoder();
@@ -486,7 +485,8 @@ export function createAssistantChatModel(opts: {
         const notify = () => { const w = wake; wake = null; w?.(); };
         let outcome: { answer: Answer } | { error: unknown } | null = null;
         const turn = runStreamingTurn({
-          openStream, fetchJsonAnswer, signal: abortSignal,
+          openStream: canStream ? openStream : undefined,
+          fetchJsonAnswer, signal: abortSignal,
           onSentence: (cumulative) => { streamed = true; pending.push(cumulative); notify(); },
           // Early feedback while the provider buffers the reply: preview
           // is server-composed, partial is complete opening words. Both
