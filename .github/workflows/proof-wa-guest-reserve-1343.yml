@@ -1,0 +1,94 @@
+name: Exact candidate proof (guest cross-controller erase reservation)
+
+on:
+  push:
+    branches: [test/jlc-wa-guest-reserve-1343]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  cargo-test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    defaults:
+      run:
+        working-directory: rust-backend
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
+          ref: 9bce8dec66f5f031e3dfe1c90f005eb92ddef7bf
+          fetch-depth: 2
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: 22.14.0
+      - name: Exact candidate and discriminating RED controls
+        working-directory: .
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "9bce8dec66f5f031e3dfe1c90f005eb92ddef7bf"
+          test "$(git rev-parse HEAD^{tree})" = "aaa36af90b82b0b2c4c1dfd063c3f3552b33e154"
+          test "$(git rev-parse HEAD^)" = "9879fbad5e76143f7e366d8bd766d1ff7b93037f"
+          git checkout 9879fbad5e76143f7e366d8bd766d1ff7b93037f -- app/src/cloudSync.ts dist/cloud.mjs dist/index.html
+          expect_red() {
+            local marker="$1"; shift
+            set +e
+            local result; result=$("$@" 2>&1)
+            local rc=$?
+            set -e
+            printf '%s\n' "$result"
+            test "$rc" = 1
+            grep -F "$marker" <<< "$result"
+          }
+          expect_red 'other controller cannot import reserved guest' node --experimental-strip-types --test --test-name-pattern='independent guest erase preparation fences' app/tests/cloud-sync.test.mjs
+          expect_red 'legacy other controller cannot import reserved guest' node scripts/harness.mjs
+          git checkout 9bce8dec66f5f031e3dfe1c90f005eb92ddef7bf -- app/src/cloudSync.ts dist/cloud.mjs dist/index.html
+          git diff --exit-code
+          git diff --cached --exit-code
+          test "$(git rev-parse HEAD)" = "9bce8dec66f5f031e3dfe1c90f005eb92ddef7bf"
+          test "$(git write-tree)" = "aaa36af90b82b0b2c4c1dfd063c3f3552b33e154"
+      - name: JavaScript syntax and fixture checks
+        id: js_check
+        continue-on-error: true
+        working-directory: .
+        run: node scripts/check.mjs
+      - name: JavaScript interaction harness
+        id: js_harness
+        continue-on-error: true
+        working-directory: .
+        run: node scripts/harness.mjs
+      - name: Expo locked dependencies
+        id: expo_deps
+        continue-on-error: true
+        working-directory: app
+        run: npm ci --ignore-scripts --no-audit --no-fund
+      - name: Expo test suite
+        id: expo_test
+        continue-on-error: true
+        working-directory: app
+        run: npm test
+      - name: Expo typecheck
+        id: expo_typecheck
+        continue-on-error: true
+        working-directory: app
+        run: npm run typecheck
+      - name: Locked Rust tests
+        id: rust_test
+        continue-on-error: true
+        run: cargo test --locked
+
+      - name: Hard gate for every required candidate suite
+        if: always()
+        working-directory: .
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "${{ steps.js_check.outcome }}" = success
+          test "${{ steps.js_harness.outcome }}" = success
+          test "${{ steps.expo_deps.outcome }}" = success
+          test "${{ steps.expo_test.outcome }}" = success
+          test "${{ steps.expo_typecheck.outcome }}" = success
+          test "${{ steps.rust_test.outcome }}" = success
