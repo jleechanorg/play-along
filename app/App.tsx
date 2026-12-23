@@ -9,8 +9,8 @@ import {
 import { createAssistantChatModel } from './src/assistantAdapter';
 import { QUICK_REPLIES, type GameCardData, type Session } from './src/transport';
 import { GameCard } from './src/GameCard';
-import { CHILD_TAPS, childTap, enterChildMode, exitChildMode, loadGuestId, loadSession, saveSession, parseShareLink, shareMessage, shareBaseUrl, resetAll, resetTap, thinkingLabel, boundConversation, CONVERSATION_KEY, type ChildState, type Row, createResilientStore, type KV } from './src/state';
-import { createCloudSync, CLOUD_STATUS_TEXT, type CloudStatus, type CloudSync } from './src/cloudSync';
+import { CHILD_TAPS, childTap, enterChildMode, exitChildMode, loadGuestId, loadSession, saveSession, parseShareLink, DEFAULT_SESSION, shareMessage, shareBaseUrl, resetAll, resetTap, thinkingLabel, boundConversation, CONVERSATION_KEY, type ChildState, type Row, createResilientStore, type KV } from './src/state';
+import { createCloudSync, CLOUD_STATUS_TEXT, type CloudStatus, type CloudSync, type LocalCopy } from './src/cloudSync';
 
 const API_BASE = process.env.EXPO_PUBLIC_API_BASE ?? (Platform.OS === 'web' ? '' : 'https://playalong-nuf24ayg7a-uc.a.run.app');
 const nativeStore = Platform.OS === 'web' ? null : createResilientStore(AsyncStorage);
@@ -18,18 +18,68 @@ const store: KV = Platform.OS === 'web' && typeof localStorage !== 'undefined' ?
 const startInChild = Platform.OS === 'web' && typeof location !== 'undefined' && /[?&]child=1\b/.test(location.search);
 const SUGGESTIONS = ['They love dinosaurs and blocks', 'We only have 5 minutes', 'They are ignoring the toy'];
 
+interface WebView { copy: LocalCopy | null; generation: number; mountId: number; guest: boolean }
+interface WebSession {
+  view: WebView;
+  status: CloudStatus;
+  current: () => boolean;
+  capture: (copy: LocalCopy) => void;
+  action: (fn: (sync: CloudSync) => void) => void;
+}
+
 export default function App() {
-  const session = useRef<Session>(loadSession(store));
-  if (Platform.OS === 'web' && typeof location !== 'undefined') {
-    const shared = parseShareLink(location.search, session.current);
-    if (shared && (shared.ageMonths !== session.current.ageMonths || shared.interest !== session.current.interest)) {
-      session.current = shared; saveSession(store, shared);
-    }
-  }
+  return Platform.OS === 'web' ? <WebPlayAlong /> : <PlaySession />;
+}
+
+function WebPlayAlong() {
+  const [view, setView] = useState<WebView>({ copy: null, generation: 0, mountId: 0, guest: false });
+  const activeMount = useRef(0);
+  const [cloudStatus, setCloudStatus] = useState<CloudStatus>('checking');
+  const cloudRef = useRef<CloudSync | null>(null);
+  useEffect(() => {
+    let stop: (() => void) | undefined; let live = true;
+    import('./src/cloud').then(({ createWebCloudBackend }) => {
+      if (!live) return;
+      const sync = createCloudSync({
+        backend: createWebCloudBackend(), store,
+        applyRemote: (copy, token, guest) => {
+          // Scope change invalidates every callback from the old runtime
+          // before React renders the new, separately mounted session.
+          const mountId = ++activeMount.current;
+          if (guest && token === 1 && typeof location !== 'undefined') {
+            const shared = parseShareLink(location.search, copy?.session ?? DEFAULT_SESSION);
+            if (shared) copy = { session: shared, conversation: copy?.conversation ?? [] };
+          }
+          setView({ copy, generation: token, mountId, guest });
+        },
+        onStatus: status => { if (live) setCloudStatus(status); },
+      });
+      cloudRef.current = sync;
+      stop = sync.start();
+    }).catch(() => { if (live) setCloudStatus('failed'); });
+    return () => { live = false; activeMount.current++; stop?.(); cloudRef.current = null; };
+  }, []);
+  const current = () => activeMount.current === view.mountId;
+  return <PlaySession key={view.mountId} web={{
+    view, status: cloudStatus, current,
+    capture: copy => { if (current()) cloudRef.current?.capture(copy, view.generation); },
+    action: fn => { if (current() && cloudRef.current) fn(cloudRef.current); },
+  }} />;
+}
+
+function PlaySession({ web }: { web?: WebSession }) {
+  // Web never reads generic legacy session keys: they may hold a previous
+  // account. The controller supplies only verified guest or current UID data.
+  const session = useRef<Session>(web ? web.view.copy?.session ?? { ...DEFAULT_SESSION } : loadSession(store));
+  const active = () => !web || web.current();
+  const rowsRef = useRef<Row[]>(web?.view.copy?.conversation ?? []);
+  const capture = () => {
+    if (active()) web?.capture({ session: session.current, conversation: rowsRef.current });
+  };
   const [guestId, setGuestId] = useState(() => loadGuestId(store, () => 'expo-' + Math.random().toString(36).slice(2) + Date.now().toString(36)));
-  const [ready, setReady] = useState(Platform.OS === 'web');
+  const [ready, setReady] = useState(false);
   const lastCard = useRef<GameCardData | null>(null);
-  const [hasCard, setHasCard] = useState(true);
+  const [hasCard, setHasCard] = useState(!web);
   useEffect(() => {
     if (!nativeStore) return;
     let live = true;
@@ -42,61 +92,49 @@ export default function App() {
     return () => { live = false; };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
-  const [child, setChild] = useState<ChildState>(() => startInChild ? enterChildMode(session.current.interest) : { on: false, story: '', storyVariant: 0, againVariant: 0 });
+  const [child, setChild] = useState<ChildState>(() => startInChild && web?.view.guest && web.view.generation === 1 ? enterChildMode(session.current.interest) : { on: false, story: '', storyVariant: 0, againVariant: 0 });
   const adapter = useMemo(
     () => createAssistantChatModel({
       apiBase: API_BASE, guestId,
       streamingSupported: Platform.OS === 'web',
       getSession: () => session.current,
-      onSession: s => { session.current = s; saveSession(store, s); cloudRef.current?.capture({ session: s, conversation: rowsRef.current }); },
-      onCard: c => { lastCard.current = c; setHasCard(c != null); },
+      fetchFn: web ? (input, init) => active()
+        ? fetch(input, init) : Promise.reject(new Error('inactive account scope')) : undefined,
+      onSession: s => {
+        if (!active()) return;
+        session.current = s;
+        if (web) capture(); else saveSession(store, s);
+      },
+      onCard: c => { if (active()) { lastCard.current = c; setHasCard(c != null); } },
     }),
     [guestId],
   );
   const runtime = useLocalRuntime(adapter);
-  const rowsRef = useRef<Row[]>([]);
-  const [cloudStatus, setCloudStatus] = useState<CloudStatus>('signed-out');
-  const cloudRef = useRef<CloudSync | null>(null);
   useEffect(() => {
-    if (Platform.OS !== 'web') return; // native sign-in is a later slice
-    let stop: (() => void) | undefined; let live = true;
-    import('./src/cloud').then(({ createWebCloudBackend }) => {
-      if (!live) return;
-      const sync = createCloudSync({
-        backend: createWebCloudBackend(), store,
-        getLocal: () => ({ session: session.current, conversation: rowsRef.current }),
-        applyRemote: copy => {
-          if (copy) {
-            session.current = copy.session; saveSession(store, copy.session);
-            rowsRef.current = copy.conversation;
-            runtime.thread.reset(copy.conversation.map(r => ({ role: r.role, content: [{ type: 'text' as const, text: r.text }] })));
-          } else {
-            session.current = resetAll(store); rowsRef.current = []; lastCard.current = null;
-            runtime.thread.reset();
-          }
-        },
-        onStatus: setCloudStatus,
-      });
-      cloudRef.current = sync;
-      stop = sync.start();
-    }).catch(() => setCloudStatus('failed'));
-    return () => { live = false; stop?.(); };
+    if (!web || !active()) return;
+    // Mount restored rows into this generation's new runtime before
+    // ChatScreen can capture them; old runtime messages are detached.
+    runtime.thread.reset(rowsRef.current.map(r => ({ role: r.role, content: [{ type: 'text' as const, text: r.text }] })));
+    if (web.view.guest) capture();
+    setReady(true);
+    // This runs only on the keyed scope mount.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
-  const captureCloud = () => cloudRef.current?.capture({ session: session.current, conversation: rowsRef.current });
+  const cloudStatus = web?.status ?? 'signed-out';
   const [shareNote, setShareNote] = useState('');
   const [resetArmedAt, setResetArmedAt] = useState<number | null>(null);
   const onStartOver = () => {
     const r = resetTap(resetArmedAt, Date.now());
     setResetArmedAt(r.armedAt);
-    if (!r.confirmed) return;
-    session.current = resetAll(store);
+    if (!r.confirmed || !active()) return;
+    session.current = web ? { ...DEFAULT_SESSION } : resetAll(store);
     lastCard.current = null; setHasCard(true);
     runtime.thread.reset();
-    rowsRef.current = []; captureCloud();
+    rowsRef.current = []; capture();
     setShareNote('Started over — tell me your child\'s age and what they love.');
   };
   const onShare = async () => {
+    if (!active()) return;
     const msg = shareMessage(session.current, shareBaseUrl(Platform.OS, Platform.OS === 'web' && typeof location !== 'undefined' ? location.origin : undefined));
     try {
       if (Platform.OS === 'web') {
@@ -142,17 +180,28 @@ export default function App() {
             lastCard.current ? `${lastCard.current.title}\n${lastCard.current.play}\nSay this: ${lastCard.current.script}` : undefined))}
           onDictate={text => runtime.thread.composer.setText(text)}
           cloudStatus={cloudStatus}
-          onCloudSignIn={() => void cloudRef.current?.signIn()}
-          onCloudSignOut={() => void cloudRef.current?.signOut()}
-          onCloudDelete={() => { if (typeof confirm === 'undefined' || confirm('Delete your saved progress from your Google account backup? This does not delete your Google account.')) void cloudRef.current?.deleteProgress(); }}
-          onCloudLoad={() => void cloudRef.current?.loadCloud()}
-          onCloudKeepMine={() => void cloudRef.current?.keepMine()}
-          onCloudRetry={() => void cloudRef.current?.flush()}
+          onCloudSignIn={() => web?.action(sync => void sync.signIn())}
+          onCloudSignOut={() => web?.action(sync => void sync.signOut())}
+          onCloudDelete={() => { if (typeof confirm === 'undefined' || confirm('Delete your saved progress from your Google account backup? This does not delete your Google account.')) web?.action(sync => void sync.deleteProgress()); }}
+          onCloudLoad={() => web?.action(sync => void sync.loadCloud())}
+          onCloudKeepMine={() => web?.action(sync => void sync.keepMine())}
+          onCloudRetry={() => web?.action(sync => void sync.flush())}
           hasCard={hasCard}
           onRows={rows => {
-            rowsRef.current = rows;
-            try { store.setItem(CONVERSATION_KEY, JSON.stringify(boundConversation(rows))); } catch { /* best-effort */ }
-            captureCloud();
+            if (!active()) return;
+            // Restored text rows have no live tool part; keep their stored
+            // game title on an exact matching row rather than silently rewriting it.
+            const nextRows = rows.map((row, i) => {
+              const old = rowsRef.current[i];
+              return !row.gameTitle && old?.gameTitle && old.role === row.role && old.text === row.text
+                ? { ...row, gameTitle: old.gameTitle } : row;
+            });
+            if (web && JSON.stringify(nextRows) === JSON.stringify(rowsRef.current)) return;
+            rowsRef.current = nextRows;
+            if (web) capture();
+            else {
+              try { store.setItem(CONVERSATION_KEY, JSON.stringify(boundConversation(rows))); } catch { /* best-effort */ }
+            }
           }}
         />
       </SafeAreaView>

@@ -483,7 +483,7 @@ export function createAssistantChatModel(opts: {
         let wake: (() => void) | null = null;
         let turnDone = false;
         const notify = () => { const w = wake; wake = null; w?.(); };
-        let outcome: { answer: Answer } | { error: unknown } | null = null;
+        let turnResult: { answer: Answer } | { error: unknown } | null = null;
         const turn = runStreamingTurn({
           openStream: canStream ? openStream : undefined,
           fetchJsonAnswer, signal: abortSignal,
@@ -494,8 +494,8 @@ export function createAssistantChatModel(opts: {
           onPreview: (text) => { pending.push(text); notify(); },
           onPartial: (cumulative) => { streamed = true; pending.push(cumulative); notify(); },
         }).then(
-          (a) => { outcome = { answer: a }; },
-          (error: unknown) => { outcome = { error }; },
+          (a) => { turnResult = { answer: a }; },
+          (error: unknown) => { turnResult = { error }; },
         ).then(() => { turnDone = true; notify(); });
 
         while (!turnDone || pending.length) {
@@ -509,7 +509,7 @@ export function createAssistantChatModel(opts: {
         }
         await turn;
         if (abortSignal.aborted) return;
-        const settled = outcome as { answer: Answer } | { error: unknown } | null;
+        const settled = turnResult as { answer: Answer } | { error: unknown } | null;
         if (!settled) throw new Error('streaming turn ended without a result');
         if ('error' in settled) {
           // Retracted partial, busy (429), or any provider failure:

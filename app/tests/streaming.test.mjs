@@ -331,3 +331,20 @@ test('adapter: local-only safety turn never fetches (streaming included)', async
   assert.equal(fetched, false);
   assert.ok(!out[out.length - 1].content.some(p => p.type === 'tool-call'), 'bead safety turn has no card');
 });
+
+test('adapter: failed explicit help outcome retains the scaffolded local card, ordinary text does not', async () => {
+  for (const explicit of [true, false]) {
+    const calls = [];
+    const note = msg('user', 'With help', 'help-outcome');
+    if (explicit) note.metadata = { custom: { playAlongOutcome: 'help' } };
+    const out = await collect(runModel(async (url, init) => {
+      calls.push({ url, body: JSON.parse(init.body) });
+      return sseResponse([sse('error', { error: 'unavailable' })]);
+    }, [note]));
+    assert.deepEqual(calls.map(c => c.url), ['/api/chat/stream']);
+    assert.equal(calls[0].body.outcome, explicit ? 'help' : undefined);
+    const script = out.at(-1).content[1].args.script;
+    if (explicit) assert.match(script, /Together, slowly\. I start, you finish/);
+    else assert.doesNotMatch(script, /Together, slowly\. I start, you finish/);
+  }
+});
