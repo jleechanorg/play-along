@@ -1,9 +1,8 @@
-name: CI
+name: Personal relations exact-head preflight
 
 on:
   push:
-    branches: [main]
-  workflow_dispatch:
+    branches: [test/jlc-wa-personal-relations-0838]
 
 permissions:
   contents: read
@@ -19,9 +18,85 @@ jobs:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
         with:
           persist-credentials: false
+          fetch-depth: 3
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
         with:
           node-version: 22.14.0
+      - name: Exact source candidate and proof-only guard
+        working-directory: .
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD^)" = "d65865f61d0c6f22ed03d129f47ad556197c316f"
+          test "$(git rev-parse HEAD^^)" = "180c92c185a7d9d3d6d5ea72a78818fb35f4d308"
+          test "$(git diff --name-only HEAD^ HEAD)" = ".github/workflows/ci.yml"
+          test "$(git hash-object dist/index.html)" = "140d377358dcdc863b3daa85df78c6ce9d4f160b"
+          test "$(git hash-object app/src/logic.ts)" = "3f283b776dcb9b34fe03270b9fa82c4dbabd2ed2"
+          test "$(git hash-object app/src/cloudSync.ts)" = "dcf568b681d30fa47193ac3596a5d85e6730ebe2"
+          test "$(git hash-object app/tests/cloud-sync.test.mjs)" = "6efdd68720bb1fbf822788fd179960655fb94b80"
+          test "$(git hash-object scripts/harness.mjs)" = "3f1ab5dd9659cac19ed500ae456c0f13cccefef0"
+      - name: Web RED controls (each relation, old exact index)
+        working-directory: .
+        run: |
+          set -euo pipefail
+          source_sha="d65865f61d0c6f22ed03d129f47ad556197c316f"
+          base_sha="180c92c185a7d9d3d6d5ea72a78818fb35f4d308"
+          restore() {
+            git show "$source_sha:dist/index.html" > dist/index.html
+            git show "$source_sha:scripts/harness.mjs" > scripts/harness.mjs
+          }
+          trap restore EXIT
+          git show "$base_sha:dist/index.html" > dist/index.html
+          test "$(git hash-object dist/index.html)" = "a5240418dfa9f8324930b08bf4f6bb23e6fe801c"
+          for fixture in allergy name birth; do
+            git show "$source_sha:scripts/harness.mjs" > scripts/harness.mjs
+            FIXTURE="$fixture" python3 - <<'PY'
+          import os,re,pathlib
+          path=pathlib.Path("scripts/harness.mjs")
+          source=path.read_text()
+          match=re.search(r" const privateRelations=\[[\s\S]*?\n \];",source)
+          assert match is not None
+          lines=match.group().splitlines()
+          assert len(lines)==5
+          index={"allergy":1,"name":2,"birth":3}[os.environ["FIXTURE"]]
+          path.write_text(source[:match.start()]+"\n".join([lines[0],lines[index],lines[-1]])+source[match.end():])
+          PY
+            log="$RUNNER_TEMP/playalong-red-$fixture.log"
+            if node scripts/harness.mjs > "$log" 2>&1; then echo "Missing RED: $fixture"; exit 1; fi
+            grep -F 'AssertionError [ERR_ASSERTION]: private relation must never POST:' "$log"
+            echo "Expected Web RED: $fixture"
+          done
+          restore
+          trap - EXIT
+          git diff --exit-code -- dist/index.html scripts/harness.mjs
+      - name: Expo RED controls (old logic then old cloud-only restore)
+        working-directory: .
+        run: |
+          set -euo pipefail
+          source_sha="d65865f61d0c6f22ed03d129f47ad556197c316f"
+          base_sha="180c92c185a7d9d3d6d5ea72a78818fb35f4d308"
+          restore() {
+            git show "$source_sha:app/src/logic.ts" > app/src/logic.ts
+            git show "$source_sha:app/src/cloudSync.ts" > app/src/cloudSync.ts
+          }
+          trap restore EXIT
+          git show "$base_sha:app/src/logic.ts" > app/src/logic.ts
+          test "$(git hash-object app/src/logic.ts)" = "b80bc851455b35f4908306831f9266e52c9501c0"
+          log="$RUNNER_TEMP/playalong-red-logic.log"
+          if (cd app && node --experimental-strip-types --test --test-name-pattern='^private relation ' tests/cloud-sync.test.mjs) > "$log" 2>&1; then echo "Missing RED"; exit 1; fi
+          grep -E '^not ok [0-9]+ - private relation (allergy|name|birth):' "$log"
+          test "$(grep -Ec '^not ok [0-9]+ - private relation (allergy|name|birth):' "$log")" = 7
+          grep -F '# fail 7' "$log"
+          restore
+          git show "$base_sha:app/src/cloudSync.ts" > app/src/cloudSync.ts
+          test "$(git hash-object app/src/cloudSync.ts)" = "3dc60b7e1818a05c887cf055af296ec9dc8d7cb8"
+          log="$RUNNER_TEMP/playalong-red-cloud.log"
+          if (cd app && node --experimental-strip-types --test --test-name-pattern='^cloud-only ' tests/cloud-sync.test.mjs) > "$log" 2>&1; then echo "Missing RED"; exit 1; fi
+          grep -E '^not ok [0-9]+ - cloud-only ' "$log"
+          test "$(grep -Ec '^not ok [0-9]+ - cloud-only ' "$log")" = 3
+          grep -F '# fail 3' "$log"
+          restore
+          trap - EXIT
+          git diff --exit-code -- app/src/logic.ts app/src/cloudSync.ts
       - name: JavaScript syntax and fixture checks
         working-directory: .
         run: node scripts/check.mjs
