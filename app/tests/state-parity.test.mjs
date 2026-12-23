@@ -4,7 +4,7 @@ import { updateSession } from '../src/transport.ts';
 import { createAssistantChatModel } from '../src/assistantAdapter.ts';
 const mem=()=>{const m=new Map();return{getItem:k=>m.get(k)??null,setItem:(k,v)=>m.set(k,v),removeItem:k=>m.delete(k)}};
 test('guest id persists and validates',()=>{const s=mem();const a=loadGuestId(s,()=>'expo-abcdefghijklmnop');assert.ok(validGuestId(a));assert.equal(loadGuestId(s,()=>'expo-zzzzzzzzzzzzzzzz'),a);s.setItem('playalong:guest-id','bad!');assert.ok(validGuestId(loadGuestId(s,()=>'expo-abcdefghijklmnop')));});
-test('session persists, clamps, sanitizes',()=>{const s=mem();saveSession(s,{ageMonths:99,track:'nope',rung:0,interest:'  cats\u0001 ',note:'x'.repeat(300)});const v=loadSession(s);assert.equal(v.ageMonths,36);assert.equal(v.track,'communication');assert.equal(v.rung,1);assert.equal(v.interest,'cats');assert.equal(v.note.length,240);assert.deepEqual(sanitizeSession(null).ageMonths,24);});
+test('session persists, clamps, sanitizes',()=>{const s=mem();saveSession(s,{ageMonths:99,track:'nope',rung:0,interest:'  cats\u0001 ',note:'x'.repeat(300)});const v=loadSession(s);assert.equal(v.ageMonths,36);assert.equal(v.ageKnown,false);assert.equal(v.track,'communication');assert.equal(v.rung,1);assert.equal(v.interest,'cats');assert.equal(v.note.length,240);assert.deepEqual(sanitizeSession(null).ageMonths,24);});
 test('conversation bounded',()=>{const rows=Array.from({length:60},(_,i)=>({role:i%2?'assistant':'user',text:'t'+i}));assert.equal(boundConversation(rows).length,40);assert.equal(boundConversation([{role:'user',text:'  '}]).length,0);});
 test('child mode taps/story/all-done/exit',()=>{let c=enterChildMode('dinosaurs');assert.ok(c.on&&c.story.length>10);const s1=c.story;c=childTap(c,'Tell me a story please!','dinosaurs');assert.notEqual(c.story,s1);c=childTap(c,'All done. Stop please.');assert.match(c.story,/All done/);c=childTap(c,'Again again please!');assert.match(c.story,/Again/);assert.equal(exitChildMode(c).on,false);assert.match(enterChildMode('dinosaurs','Quiet Dino Nest\nBuild it').story,/Quiet Dino Nest/);});
 test('progress + outcome rung adaptation',()=>{assert.match(sessionProgress(0),/first game/);assert.match(sessionProgress(2),/2 turns/);const s={ageMonths:36,track:'social_pretend',rung:4};updateSession(s,'Did it alone');assert.equal(s.rung,4);updateSession(s,'Did it alone','alone');assert.equal(s.rung,5);updateSession(s,'Not yet / not into it');assert.equal(s.rung,5);updateSession(s,'Tried, not yet','notyet');assert.equal(s.rung,4);});
@@ -41,9 +41,11 @@ test('share link parity: recipient age/interest applied, hostile params clamped'
     {ageMonths:24,track:'social_pretend',rung:4,interest:'trains, balls',note:undefined,ageKnown:true,constraints:undefined});
   assert.equal(parseShareLink('?age=24&interest=trains',base),null); // no play=1: saved session untouched
   assert.equal(parseShareLink('',base),null);
-  const hostile=parseShareLink('?play=1&age=999&interest='+encodeURIComponent('<script>"cats"'),base);
+  const hostile=parseShareLink('?play=1&age=36&interest='+encodeURIComponent('<script>"cats"'),base);
   assert.equal(hostile.ageMonths,36); assert.equal(hostile.interest,'scriptcats');
-  assert.equal(parseShareLink('?play=1&age=abc',base).ageMonths,24); // dist default
+  assert.equal(parseShareLink('?play=1&age=abc',base),null);
+  assert.equal(parseShareLink('?play=1&age=999',base),null);
+  assert.equal(parseShareLink('?play=1&interest=trains',base),null);
   const link=sharePlayLink({ageMonths:18,track:'memory',rung:2,interest:'pretend soup'},'https://example.test/');
   assert.equal(link,'https://example.test/?play=1&age=18&interest=pretend%20soup');
   assert.equal(parseShareLink(link.slice(link.indexOf('?')),base).interest,'pretend soup'); // round-trip
@@ -275,4 +277,24 @@ test('native store requires complete hydration and recovers real write-through a
   assert.equal(store.getItem(CONVERSATION_KEY), disk.get(CONVERSATION_KEY));
   store.setItem(CONVERSATION_KEY, JSON.stringify(ordinaryRows));
   assert.deepEqual(writes, [[CONVERSATION_KEY, JSON.stringify(ordinaryRows)]]);
+});
+
+test('first-launch missing or invalid restored age is unknown and asks without a model POST', async () => {
+  for (const raw of [null, {}, {ageMonths:null,ageKnown:true}, {ageMonths:'bad',ageKnown:true}, {ageMonths:'24',ageKnown:true}, {ageMonths:true,ageKnown:true}, {ageMonths:[24],ageKnown:true}, {ageMonths:0,ageKnown:true}, {ageMonths:Infinity,ageAsks:9}, {ageMonths:24,ageKnown:false}]) {
+    const store=mem(); if(raw!==null)store.setItem(SESSION_KEY,JSON.stringify(raw));
+    const session=loadSession(store);
+    assert.equal(session.ageKnown,false,'not a deliberate age');
+    const calls=[],chunks=[],saved=[];
+    const adapter=createAssistantChatModel({apiBase:'',guestId:'expo-abcdefghijklmnop',getSession:()=>session,
+      onSession:s=>saved.push(s),sleepFn:async()=>{},fetchFn:async(...args)=>{calls.push(args);throw new Error('unknown age must not dispatch');}});
+    for await (const c of adapter.run({messages:[{id:'first',role:'user',content:'We like trains.'}],abortSignal:new AbortController().signal,runConfig:{},context:{}})) chunks.push(c);
+    assert.equal(calls.length,0);
+    assert.match(JSON.stringify(chunks.at(-1)),/how old/i);
+    assert.equal(saved.at(-1).ageKnown,false);
+  }
+  const legacy=sanitizeSession({ageMonths:18,interest:'trains'});
+  assert.equal(legacy.ageMonths,18);
+  assert.equal(legacy.ageKnown,undefined,'valid legacy encoding is retained');
+  assert.equal(sanitizeSession({ageMonths:30,ageKnown:true}).ageKnown,true);
+  assert.equal(sharePlayLink(DEFAULT_SESSION,'https://example.test/'),'https://example.test/');
 });

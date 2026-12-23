@@ -167,6 +167,7 @@ function PlaySession({ web, native }: { web?: WebSession; native?: NativeBootstr
     const r = resetTap(resetArmedAt, Date.now());
     setResetArmedAt(r.armedAt);
     if (!r.confirmed || !active()) return;
+    if (web) web.action(sync => sync.resetRecovery(web.view.generation));
     session.current = web ? { ...DEFAULT_SESSION } : resetAll(store);
     lastCard.current = null; setHasCard(true);
     runtime.thread.reset();

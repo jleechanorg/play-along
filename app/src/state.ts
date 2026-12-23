@@ -23,20 +23,28 @@ export function loadGuestId(store: KV, makeId: () => string): string {
   return id;
 }
 
+export const validDeliberateAge = (age: unknown): age is number =>
+  typeof age === 'number' && Number.isFinite(age) && age >= 6 && age <= 48;
+
 export function sanitizeSession(raw: unknown): Session {
   const s = (raw && typeof raw === 'object' ? raw : {}) as Partial<Session>;
   const outcomeReceiptIds = Array.isArray(s.outcomeReceiptIds)
     ? [...new Set(s.outcomeReceiptIds.slice(-OUTCOME_RECEIPT_LIMIT).filter(validOutcomeReceiptId))]
     : [];
+  // A missing/invalid age is not a legacy deliberate age. Keep the
+  // numeric placeholder internal, with ageKnown=false to prevent dispatch.
+  // Valid numeric legacy ages without a flag retain their old encoding.
+  const validAge = validDeliberateAge(s.ageMonths);
   return {
-    ageMonths: Math.min(36, Math.max(6, Number.isFinite(Number(s.ageMonths)) && s.ageMonths!=null ? Math.round(Number(s.ageMonths)) : DEFAULT_SESSION.ageMonths)),
+    ageMonths: typeof s.ageMonths === 'number' && Number.isFinite(s.ageMonths)
+      ? Math.min(36, Math.max(6, Math.round(s.ageMonths))) : DEFAULT_SESSION.ageMonths,
     track: TRACKS.includes(s.track as Track) ? s.track as Track : DEFAULT_SESSION.track,
     rung: Math.min(6, Math.max(1, Number.isFinite(Number(s.rung)) && s.rung!=null ? Math.round(Number(s.rung)) : DEFAULT_SESSION.rung)),
     interest: clean(s.interest, 120) ?? DEFAULT_SESSION.interest,
     ...(clean(s.materials, 80) ? { materials: clean(s.materials, 80) } : {}),
     note: clean(s.note, 240),
-    ...(typeof s.ageKnown === 'boolean' ? { ageKnown: s.ageKnown } : {}),
-    ...(Number.isFinite(Number(s.ageAsks)) && s.ageAsks != null ? { ageAsks: Math.min(9, Math.max(0, Math.round(Number(s.ageAsks)))) } : {}),
+    ...(!validAge ? { ageKnown: false } : typeof s.ageKnown === 'boolean' ? { ageKnown: s.ageKnown } : {}),
+    ...(validAge && Number.isFinite(Number(s.ageAsks)) && s.ageAsks != null ? { ageAsks: Math.min(9, Math.max(0, Math.round(Number(s.ageAsks)))) } : {}),
     constraints: clean(s.constraints, 160),
     ...(outcomeReceiptIds.length ? { outcomeReceiptIds } : {}),
   };
@@ -72,13 +80,15 @@ export function parseShareLink(search: string, base: Session): Session | null {
   try {
     const q = new URLSearchParams(search || '');
     if (q.get('play') !== '1') return null;
-    const age = Math.min(36, Math.max(6, Math.round(Number(q.get('age')) || 24)));
+    const age = Number(q.get('age'));
+    if (!validDeliberateAge(age)) return null;
     const interest = String(q.get('interest') || 'a favorite toy').replace(/[<>"']/g, '').trim().slice(0, 120) || 'a favorite toy';
-    return sanitizeSession({ ...base, ageMonths: age, interest, ageKnown: true });
+    return sanitizeSession({ ...base, ageMonths: Math.min(36, Math.round(age)), interest, ageKnown: true });
   } catch { return null; }
 }
 export function sharePlayLink(session: Session, baseUrl: string): string {
   const s = sanitizeSession(session);
+  if (s.ageKnown === false) return baseUrl;
   return baseUrl + '?play=1&age=' + s.ageMonths + '&interest=' + encodeURIComponent(s.interest || 'a favorite toy');
 }
 

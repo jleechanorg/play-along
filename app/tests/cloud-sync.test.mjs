@@ -877,3 +877,36 @@ test('late pending recovery after confirmed delete blocks stale visible capture 
  h.capture(copyWith('Stale visible change'));await h.sync.flush();await settle();
  assert.deepEqual(b.attempts,['B']);assert.equal(b.docs.get('B').deleted,true);assert.equal(store.getItem(key),raw);
 });
+
+for(const action of ['reset','switch','delete','load'])test('explicit '+action+' removes only redundant verified recovery in the active account',async()=>{
+ const store=memStore(), cloud=record(accountB,3), b=multiBackend({B:cloud},'B'),h=harness(b,store);
+ h.sync.start();await settle();
+ const key='playalong:cloud-quarantine:B',foreign='playalong:cloud-quarantine:A';
+ const duplicate=JSON.stringify({payload:cloud.payload,base:2});
+ const future=JSON.stringify({payload:cloud.payload,base:4});
+ const unresolved='  malformed original  ';
+ const noncanonical='{"payload":"private fictional original","payload":'+JSON.stringify(cloud.payload)+',"base":999,"base":2}';
+ const different=JSON.stringify({payload:record(copyWith('Different ordinary original')).payload,base:2});
+ store.setItem(key,JSON.stringify([duplicate,unresolved,future,different,noncanonical]));
+ store.setItem(foreign,JSON.stringify([duplicate]));
+ const token=h.generation();
+ if(action==='reset')h.sync.resetRecovery(token);
+ else if(action==='switch'){b.emit('A');await settle();}
+ else if(action==='delete')await h.sync.deleteProgress();
+ else await h.sync.loadCloud();
+ assert.deepEqual(JSON.parse(store.getItem(key)),[unresolved,future,different,noncanonical]);
+ assert.deepEqual(JSON.parse(store.getItem(foreign)),[duplicate]);
+ if(action==='switch')h.sync.resetRecovery(token);
+ assert.deepEqual(JSON.parse(store.getItem(foreign)),[duplicate],'stale scope cannot prune another account');
+});
+test('resetRecovery cannot erase unknown/private original or a changed quarantine snapshot',async()=>{
+ const store=memStore(),cloud=record(accountB,3),b=multiBackend({B:cloud},'B'),h=harness(b,store);
+ h.sync.start();await settle();
+ const key='playalong:cloud-quarantine:B',duplicate=JSON.stringify({payload:cloud.payload,base:2}),unresolved='raw original';
+ const before=JSON.stringify([duplicate]),after=JSON.stringify([duplicate,unresolved]);
+ store.setItem(key,before);
+ const read=store.getItem;let reads=0;
+ store.getItem=k=>{if(k===key&&++reads===2)store.setItem(key,after);return read(k);};
+ h.sync.resetRecovery(h.generation());
+ assert.equal(read(key),after,'changed snapshot cannot be cleared');
+});

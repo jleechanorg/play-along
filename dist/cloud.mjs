@@ -69,6 +69,7 @@ async function load(c,discard=false){
     const cloud=readRecord(snapshot.exists()?snapshot.data():null);confirmed=cloud;
     const restored=readPending(c);let pending=discard?null:restored.pending;
     c.revision=cloud.revision;c.saved=cloud.payload;c.conflict=false;
+    if(discard)ui.clearResolvedRecovery(c.key,cloud.payload,cloud.revision);
     if(cloud.deleted&&pending&&pending.base<cloud.revision){quarantinePending(c,restored.raw);restored.quarantined=true;pending=null;}
     if(!pending||pending.payload===cloud.payload||discard)clearPending(c);
     if(pending&&pending.payload!==cloud.payload){
@@ -108,6 +109,11 @@ function capture(state){
   if(!c.conflict)void flush(c);
 }
 window.playCloudChange=capture;
+window.playCloudResolvedRecovery=key=>{
+  const c=active;
+  if(c&&key===c.key&&current(c)&&!c.running&&!c.deleting&&!c.conflict)
+    ui.clearResolvedRecovery(c.key,c.saved,c.revision);
+};
 window.playCloudToken=async()=>{
   const c=active,user=auth.currentUser;
   if(!c||!user||!current(c))return null;
@@ -162,7 +168,7 @@ D('cloud-load').onclick=()=>{
 };
 D('cloud-delete').onclick=async()=>{
   const c=active;if(!c||!current(c)||c.running||c.deleting||c.conflict||!window.confirm('Delete this account’s saved Demo Kid progress? This does not delete your Google account.'))return;
-  const base=c.revision;c.deleting=true;D('game-area').inert=true;
+  const base=c.revision,priorSaved=c.saved;c.deleting=true;D('game-area').inert=true;
   let deletedConfirmed=false;
   try{
     ui.preserveActiveRecovery(c.key);
@@ -183,6 +189,7 @@ D('cloud-delete').onclick=async()=>{
     clearPending(c);
     if(replace(c.key,null)?.blocked)throw new Error('privacy quarantine failed');
     ui.clearCopy(c.key);
+    ui.clearResolvedRecovery(c.key,priorSaved,base);
     setStatus('Deleted saved Demo Kid progress.');
   }catch(e){if(current(c)){
     if(deletedConfirmed){c.conflict=true;D('cloud-load').hidden=false;setStatus('Saved progress was deleted. Original local copy kept; load cloud copy before continuing.');}
@@ -191,6 +198,9 @@ D('cloud-delete').onclick=async()=>{
   finally{if(current(c))D('game-area').inert=false;c.deleting=false;}
 };
 onAuthStateChanged(auth,u=>{
+  const previous=active;
+  if(previous&&!previous.running&&!previous.deleting&&!previous.conflict&&previous.uid!==u?.uid)
+    ui.clearResolvedRecovery(previous.key,previous.saved,previous.revision);
   const generation=++epoch;active=null;
   visible(!!u);
   if(!u){D('game-area').inert=false;replace(null,ui.browserCopy());setStatus(ui.hasGuestReadFailure()?'Browser storage could not be read. Reload before saving or importing this browser copy.':ui.hasGuestRecovery()?'Original demo progress was kept for recovery. New signed-out changes won’t be saved.':'Saved in this browser. Sign in with Google for cloud backup.');return;}

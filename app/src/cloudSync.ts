@@ -73,6 +73,7 @@ export interface CloudSync {
   loadCloud(): Promise<void>; // conflict resolution: discard pending, take cloud
   keepMine(): Promise<void>; // conflict resolution: rebase pending onto cloud
   deleteProgress(): Promise<void>;
+  resetRecovery(generation: number): void; // only redundant verified recovery in the active account
   readonly status: () => CloudStatus;
   readonly signedIn: () => boolean;
 }
@@ -140,6 +141,31 @@ export function createCloudSync(opts: {
       opts.store.removeItem(pendingKey(u));
       if (opts.store.getItem(pendingKey(u)) !== null) throw new Error('pending changed during quarantine');
     }
+  };
+  // Recovery is not ordinary progress. No age/shape heuristic proves an
+  // original obsolete: only an exact canonical safe payload acknowledged
+  // by this account at a known revision is redundant. Unknown originals
+  // (including malformed/private ones) remain recoverable byte-for-byte.
+  const clearResolvedRecovery = (u: string, payload: string, rev: number) => {
+    if (!payload || rev < 1 || !eligiblePayload(payload)) return;
+    const key = quarantineKey(u);
+    try {
+      const raw = opts.store.getItem(key);
+      if (raw === null) return;
+      const rows = JSON.parse(raw) as unknown;
+      if (!Array.isArray(rows) || !rows.every(row => typeof row === 'string')) return;
+      const keep = rows.filter(row => {
+        try {
+          const prior = JSON.parse(row);
+          return !(prior && Object.keys(prior).length === 2 && prior.payload === payload
+            && JSON.stringify({ payload: prior.payload, base: prior.base }) === row
+            && Number.isSafeInteger(prior.base) && prior.base >= 0 && prior.base <= rev);
+        } catch { return true; }
+      });
+      if (keep.length === rows.length || opts.store.getItem(key) !== raw) return;
+      if (keep.length) opts.store.setItem(key, JSON.stringify(keep));
+      else opts.store.removeItem(key);
+    } catch { /* failed cleanup isn't permission to discard anything else */ }
   };
   const quarantinedCloudMatch = (u: string, payload: string): boolean => {
     if (!payload) return false;
@@ -321,6 +347,7 @@ export function createCloudSync(opts: {
         await flush();
         return;
       }
+      if (discardPending) clearResolvedRecovery(u, cloud.payload, cloud.revision);
       const cloudQuarantined = quarantineCloud(u, cloud);
       const quarantined = restored.quarantined || cloudQuarantined;
       replaceView(restoreView(cloud, quarantined), false);
@@ -348,6 +375,8 @@ export function createCloudSync(opts: {
       const stop = opts.backend.onAuth(next => {
         if (authKnown && next === uid) return;
         const guestImport = authKnown && uid === null ? guestPayload : null;
+        if (uid && accountReady && !running && !uncertain && !deleting && !resolving)
+          clearResolvedRecovery(uid, saved, revision);
         authKnown = true;
         epoch++; uid = next; revision = 0; saved = ''; latest = null; pendingMutationBlocked = false; safeRestoreProjection = null;
         running = false; uncertain = false; restoreIntent = null;
@@ -448,11 +477,15 @@ export function createCloudSync(opts: {
       } catch { if (current(e, u)) setStatus('failed'); }
       finally { if (current(e, u)) resolving = false; }
     },
+    resetRecovery(g) {
+      if (uid && ready(g) && !running && !uncertain && !deleting && !resolving)
+        clearResolvedRecovery(uid, saved, revision);
+    },
     async deleteProgress() {
       const u = uid; const e = epoch;
       if (!u || !accountReady || running || deleting || resolving || status === 'conflict' || status === 'checking') return;
       deleting = true;
-      const base = revision;
+      const base = revision, priorSaved = saved;
       let deletedConfirmed = false;
       try {
         readPending(u);
@@ -464,6 +497,7 @@ export function createCloudSync(opts: {
         deletedConfirmed = true;
         revision = out.revision; saved = ''; latest = null; uncertain = false; safeRestoreProjection = null;
         clearPending(u);
+        clearResolvedRecovery(u, priorSaved, base);
         pendingMutationBlocked = false;
         replaceView(null, false);
         setStatus('deleted');

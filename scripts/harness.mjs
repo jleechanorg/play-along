@@ -474,6 +474,32 @@ for(const action of ['delete','render'])for(const fail of [false,true]){
  assert.deepEqual(f.transactions,[raceA],'already issued safe commit may finish but no follow-on');
  assert.equal(f.docs.get(raceA).revision,4);
 }
+// A resolved exact-byte duplicate can be removed by explicit local reset
+// or an outgoing account switch. Uncertain originals and foreign scopes remain.
+{
+ const st=new Map(),page=boot(st);
+ page.submit('One year');page.submit('Cats');
+ const original=st.get(KEY),key=KEY+':private-quarantine',unknown='malformed original';
+ st.set(key,JSON.stringify([original,unknown]));
+ st.set(raceKey(raceB)+':private-quarantine',JSON.stringify([original]));
+ page.byId.reset.click();page.byId.reset.click();await raceTick();
+ assert.deepEqual(JSON.parse(st.get(key)),[unknown],'reset prunes exact safe duplicate');
+ assert.deepEqual(JSON.parse(st.get(raceKey(raceB)+':private-quarantine')),[original]);
+}
+for(const action of ['switch','reset','delete']){
+ const f=raceFixture();f.emit(raceA);await raceTick();
+ const key=raceKey(raceA)+':private-quarantine',other=raceKey(raceB)+':private-quarantine';
+ const payload=raceARecord.payload,duplicate=JSON.stringify({payload,base:2}),future=JSON.stringify({payload,base:4}),unknown='bad raw';
+ const noncanonical='{"payload":"private fictional original","payload":'+JSON.stringify(payload)+',"base":999,"base":2}';
+ f.storage.set(key,JSON.stringify([duplicate,unknown,future,noncanonical]));
+ f.storage.set(other,JSON.stringify([duplicate]));
+ if(action==='switch')f.emit(raceB);
+ else if(action==='reset'){f.page.byId.reset.click();f.page.byId.reset.click();}
+ else await f.page.byId['cloud-delete'].onclick();
+ await raceTick();
+ assert.deepEqual(JSON.parse(f.storage.get(key)),[unknown,future,noncanonical],'explicit '+action+' prunes only verified exact duplicate');
+ assert.deepEqual(JSON.parse(f.storage.get(other)),[duplicate]);
+}
 console.log('reset scope and exact late pending recovery controls OK');
 
 
@@ -560,6 +586,21 @@ ui=boot(storage); // reload
 assert.match(ui.byId['intake-prompt'].textContent,/How old/,'reload after reset stays fresh');
 console.log('reset + reload OK');
 // Slotbound Step6: second browser/device, fresh storage, share link drops straight into playable round
+for(const bad of ['?play=1&interest=trains','?play=1&age=abc&interest=trains','?play=1&age=999&interest=trains']){
+ const st=new Map(),page=boot(st,bad);
+ assert.equal(JSON.parse(st.get(KEY)).intake.stage,'age','invalid shared age cannot invent a round');
+ assert.equal(JSON.parse(st.get(KEY)).intake.months,undefined);
+}
+for(const invalid of [undefined,0,999,'24']){
+ const old=raceState('cats','Old ordinary row');
+ old.intake.months=invalid;
+ const original=JSON.stringify(old),st=new Map([[KEY,original]]),page=boot(st);
+ assert.equal(JSON.parse(st.get(KEY)).intake.stage,'age','restored invalid age prompts rather than dispatch');
+ page.submit('Another game, please');await raceTick();
+ assert.equal(page.fetches.filter(f=>f.url==='/api/chat').length,0);
+ assert.equal(JSON.parse(st.get(KEY)).history[0].result,'alone');
+ assert.deepEqual(JSON.parse(st.get(KEY+':private-quarantine')),[original]);
+}
 const friendStorage=new Map();
 let friend=boot(friendStorage,'?play=1&age=36&interest='+encodeURIComponent('dinosaurs,blocks,pretend soup'));
 assert.equal(friend.byId['game-card'].hidden,false,'share link auto-starts playable round, no onboarding');

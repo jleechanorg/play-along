@@ -754,6 +754,8 @@ D('reset').onclick=()=>{
    }
    throw err;
   }
+  if(!recovering)clearResolvedRecovery(copyKey,original);
+  if(typeof window!=='undefined')window.playCloudResolvedRecovery?.(copyKey);
  }catch{D('cloud-status').textContent='Original local copy kept. Reset is blocked until it can be preserved safely.';return;}
  consumeShareLink();resetCoachScope();exitChildMode();quotaRemaining=null;hideToast();D('quota-banner').hidden=true;
  if(copyKey===key){guestRecovery=false;guestReadFailed=false;}
@@ -835,6 +837,7 @@ function historicalShape(value){
   const ordered=Object.fromEntries(Object.keys(value).filter(k=>Object.hasOwn(out,k)).map(k=>[k,out[k]]));
   return ordered;
 }
+function validKnownAge(age){return Number.isFinite(age)&&age>=6&&age<=48;}
 function inspectHistoricalCopy(original){
   if(!original||typeof original!=='object')return {copy:original,changed:false};
   const value=historicalShape(original);
@@ -845,12 +848,16 @@ function inspectHistoricalCopy(original){
   const hasPrivate=chat.changed||intake.changed||historicalPrivateText(value.intake?.interest)||(Array.isArray(value.history)&&value.history.some(row=>historicalPrivateText(row?.note)));
   let changed=hasPrivate||shapeChanged;const copy={...value};
   if(chat.changed)copy.conversation=chat.rows;
+  if(value.intake&&value.intake.stage!=='age'&&!validKnownAge(value.intake.months)){
+    copy.intake={...value.intake,stage:'age'};delete copy.intake.months;changed=true;
+    if(copy.flex){copy.flex={...copy.flex};delete copy.flex.months;}
+  }
   if(value.intake){
     const interest=String(value.intake.interest||'').trim().toLowerCase();
     const derived=!!interest&&Array.isArray(value.conversation)&&value.conversation.some(row=>row?.role==='user'&&historicalPrivateValue(row)&&String(row.text||'').toLowerCase().includes(interest));
     const privateInterest=intake.changed||derived||historicalPrivateText(value.intake.interest);
     if(intake.changed||privateInterest){
-      copy.intake={...value.intake,turns:intake.rows,...(privateInterest?{interest:null}:{})};changed=true;
+      copy.intake={...copy.intake,turns:intake.rows,...(privateInterest?{interest:null}:{})};changed=true;
     }
   }
   if(Array.isArray(value.history))copy.history=value.history.map(row=>{
@@ -875,6 +882,33 @@ function quarantineHistorical(scope,raw){
     localStorage.setItem(q,saved);
     return localStorage.getItem(q)===saved;
   }catch{return false;}
+}
+// A private recovery original is only obsolete when its exact safe
+// bytes are redundant with a verified active copy or cloud acknowledgement.
+// Never prune malformed/private originals on reset or account switch.
+function clearResolvedRecovery(scope,payload,revision=null){
+  if(typeof payload!=='string'||!payload)return;
+  const key=scope+':private-quarantine';
+  try{
+    const copy=JSON.parse(payload);
+    if(JSON.stringify(copy)!==payload||!validGuestCopy(copy)||inspectHistoricalCopy(copy).changed)return;
+    const raw=localStorage.getItem(key);
+    if(raw===null)return;
+    const rows=JSON.parse(raw);
+    if(!Array.isArray(rows)||!rows.every(row=>typeof row==='string'))return;
+    const keep=rows.filter(row=>{
+      if(row===payload)return false;
+      if(!Number.isSafeInteger(revision)||revision<1)return true;
+      try{
+        const prior=JSON.parse(row);
+        return !(prior&&Object.keys(prior).length===2&&prior.payload===payload
+          &&JSON.stringify({payload:prior.payload,base:prior.base})===row
+          &&Number.isSafeInteger(prior.base)&&prior.base>=0&&prior.base<=revision);
+      }catch{return true;}
+    });
+    if(keep.length===rows.length||localStorage.getItem(key)!==raw)return;
+    if(keep.length)localStorage.setItem(key,JSON.stringify(keep));else localStorage.removeItem(key);
+  }catch{/* failed cleanup preserves the other originals */}
 }
 // An active copy may have become unreadable or noncanonical since boot.
 // Never overwrite it before exact-byte preservation; ordinary valid copies
@@ -1218,10 +1252,10 @@ function coachTurn(message,fallback,context=s,isOutcome=false,localOnly=false,ad
  if(quotaPaused&&!localByRule)text+=' (Live coach paused today, so this is a local reply — games still work.)';
  const assistant={role:'assistant',text,...(gameNow?{gameTitle:gameNow.title,cardSnapshot:{title:gameNow.title,setup:gameNow.setup,script:gameNow.script}}:{})};
  const rows=persistConversation([...(s.conversation??[]),{role:'user',text:message},assistant]);
- if(!localByRule&&!quotaPaused&&rows.includes(assistant)){
+ if(!localByRule&&!quotaPaused&&validKnownAge(context.intake?.months)&&rows.includes(assistant)){
   const game=currentGame(context);
   const history=historicalRows(rows).rows.filter(row=>row!==assistant&&row.privateTurn!==true).slice(-7,-1).map(row=>({role:row.role,text:String(row.text).slice(0,280)}));
-  coachQueue.push({generation:scopeEpoch,guest:copyKey===key,age:context.flex?.months??context.intake.months,
+  coachQueue.push({generation:scopeEpoch,guest:copyKey===key,age:validKnownAge(context.flex?.months)?Math.min(36,Math.round(context.flex.months)):Math.min(36,Math.round(context.intake.months)),
    track:COACH_TRACKS[context.override?.track??context.track],rung:game.rung,message,assistant,isOutcome,
    advance:advance?{title:game.title,variation:overrideGame(context,'different').title}:null,interest:(context.intake?.interest||'').slice(0,120)||null,
    note:isOutcome?message.slice(0,240):null,history});
@@ -1406,10 +1440,11 @@ D('note-form').onsubmit=e=>{
 
 // Slotbound Step6: no-install share link ?play=1&age=36&interest=dinosaurs,blocks,pretend%20soup
 function sharePlayLink(){
- const months=Math.min(36,Math.max(6,Math.round(s.intake?.months||24)));
+ const months=s.intake?.months;
  const interest=String(s.intake?.interest||'a favorite toy').slice(0,120);
  const base=(typeof location!=='undefined'&&location.origin&&location.origin!=='null')?location.origin+location.pathname:'https://playalong-nuf24ayg7a-uc.a.run.app/';
- return base+'?play=1&age='+months+'&interest='+encodeURIComponent(interest);
+ if(s.intake?.stage==='age'||!validKnownAge(months))return base;
+ return base+'?play=1&age='+Math.min(36,Math.round(months))+'&interest='+encodeURIComponent(interest);
 }
 function consumeShareLink(){
  try{
@@ -1441,7 +1476,9 @@ function applyShareLink(){
    D('cloud-status').textContent='Browser storage could not be read. Reload before saving or importing this browser copy.';
    return false;
   }
-  const age=Math.min(36,Math.max(6,Math.round(Number(q.get('age'))||24)));
+  const receivedAge=Number(q.get('age'));
+  if(!Number.isFinite(receivedAge)||receivedAge<6||receivedAge>48)return false;
+  const age=Math.min(36,Math.round(receivedAge));
   const interest=String(q.get('interest')||'a favorite toy').replace(/[<>"']/g,'').trim().slice(0,120)||'a favorite toy';
   s=intakeReply(intakeReply(fresh(),age+' months'),interest);
   return true;
@@ -1460,7 +1497,7 @@ if(sharedRoundStarted){try{if(localStorage.getItem(key)===JSON.stringify(s))cons
 if(typeof window!=='undefined')window.playTrails={
   switchCopy(scopedKey,value,raw,blocked=false){resetCoachScope();copyKey=scopedKey||key;const restored=restoreHistoricalCopy(copyKey,value||fresh(),raw);s=restored.copy;copyQuarantineBlocked=blocked||restored.blocked;composerDraft=typeof s.draftNote==='string'?s.draftNote.slice(0,240):'';s={...s,draftNote:'',awaitingSetup:false,conversation:conversation(s)};D('note').value='';refreshGuestRecovery();render();return {changed:restored.changed,blocked:copyQuarantineBlocked};},
   browserCopy(){if(guestRecovery)return null;try{const raw=localStorage.getItem(key),restored=restoreHistoricalCopy(key,JSON.parse(raw)||fresh(),raw);return restored.blocked?null:restored.copy;}catch{return fresh();}},
-  inspectHistoricalCopy,quarantineHistorical,hasQuarantineBlocked:()=>copyQuarantineBlocked,
+  inspectHistoricalCopy,quarantineHistorical,clearResolvedRecovery,hasQuarantineBlocked:()=>copyQuarantineBlocked,
   hasGuestRecovery:()=>guestRecovery,showToast,hideToast,
   hasGuestReadFailure:()=>guestReadFailed,
   validGuestCopy,

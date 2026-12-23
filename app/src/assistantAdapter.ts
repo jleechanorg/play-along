@@ -12,6 +12,7 @@ import type { ChatModelAdapter, ChatModelRunResult, ThreadAssistantMessagePart }
 import { localTurn, flexibleGame, localTurnSignal, noVariationsSignal, disengagedSignal, cleanInterest, explicitMechanicMaterialSignal, guaranteeSignal, freezeCushionSignal, developmentalConcern, fixPronounGrammar, repairTruncatedPlay, playIsTruncated, contextAck, mirrorPronouns, statedPronoun } from './logic.ts';
 import { buildAsk, guestHeaders, msgParts, msgText, outcomeOf, parseAnswer, previousCards, updateSession, type Answer, type GameCardData, OUTCOME_RECEIPT_LIMIT, type Msg, type Outcome, type Session } from './transport.ts';
 import { runStreamingTurn } from './streaming.ts';
+import { validDeliberateAge } from './state.ts';
 
 const sleep = (ms: number) => new Promise<void>(r => setTimeout(r, ms));
 
@@ -369,6 +370,7 @@ export function createAssistantChatModel(opts: {
       // outcome is an explicit practice action, not an untyped private note.
       const excluded = !outcome && localTurnSignal(text);
       const session = { ...opts.getSession() };
+      if (!validDeliberateAge(session.ageMonths)) { session.ageKnown = false; session.ageAsks = 0; }
       const receiptId = outcome ? lastUser?.id : undefined;
       if (receiptId && (recordedOutcomes.has(receiptId) || session.outcomeReceiptIds?.includes(receiptId))) {
         yield { content: [{ type: 'text', text: 'That outcome is already recorded. Try the next game or tell me what happened.' }] };
