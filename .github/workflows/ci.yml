@@ -1,9 +1,8 @@
-name: CI
+name: Exact recovery preservation preflight
 
 on:
   push:
-    branches: [main]
-  workflow_dispatch:
+    branches: [test/jlc-wa-recovery-0938]
 
 permissions:
   contents: read
@@ -19,9 +18,150 @@ jobs:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
         with:
           persist-credentials: false
+          fetch-depth: 3
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
         with:
           node-version: 22.14.0
+      - name: Exact source candidate and proof-only guard
+        working-directory: .
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD^)" = "e0bc2781dc6f5d056d139194f6913a3e7a7f4602"
+          test "$(git rev-parse HEAD^^)" = "d65865f61d0c6f22ed03d129f47ad556197c316f"
+          test "$(git diff --name-only HEAD^ HEAD)" = ".github/workflows/ci.yml"
+          test "$(git hash-object dist/index.html)" = "8df6f04561449136c9d02451a8dfb2b4971ea2c2"
+          test "$(git hash-object app/src/cloudSync.ts)" = "2fc6a674e144a57c46972cf3ac036ef38bc21ced"
+          test "$(git hash-object dist/cloud.mjs)" = "087bcabfc3a01d8c13211d5f78ab937ccf6edc3a"
+          test "$(git hash-object app/tests/cloud-sync.test.mjs)" = "e6320e7cc92b503f89ede11914392674a5050054"
+          test "$(git hash-object scripts/harness.mjs)" = "e42afd51ec899d6982d2c6c66018a0a6bbdb171b"
+      - name: Discriminating Web RED recovery cases
+        working-directory: .
+        run: |
+          set -euo pipefail
+          source_sha="e0bc2781dc6f5d056d139194f6913a3e7a7f4602"
+          base_sha="d65865f61d0c6f22ed03d129f47ad556197c316f"
+          restore() {
+            for file in dist/index.html dist/cloud.mjs scripts/harness.mjs; do
+              git show "$source_sha:$file" > "$file"
+            done
+          }
+          trap restore EXIT
+          git show "$base_sha:dist/index.html" > dist/index.html
+          test "$(git hash-object dist/index.html)" = "140d377358dcdc863b3daa85df78c6ce9d4f160b"
+          log="$RUNNER_TEMP/recovery-red-scope.log"
+          if node scripts/harness.mjs > "$log" 2>&1; then echo "Missing RED"; exit 1; fi
+          grep -F 'AssertionError [ERR_ASSERTION]: signed-in reset must not erase guest recovery' "$log"
+          python3 - <<'PY'
+          import pathlib
+          p=pathlib.Path("scripts/harness.mjs")
+          s=p.read_text()
+          a=s.index("{\n const original=' { \"legacyRecovery\": \"fictional recovery\" } ';")
+          b=s.index("for(const fail of [false,true]){\n const original=' { \"legacyRecovery\": \"fictional guest recovery\" }",a)
+          assert b>a
+          p.write_text(s[:a]+s[b:])
+          PY
+          log="$RUNNER_TEMP/recovery-red-guest.log"
+          if node scripts/harness.mjs > "$log" 2>&1; then echo "Missing RED"; exit 1; fi
+          grep -F 'AssertionError [ERR_ASSERTION]: guest recovery reset must first arm' "$log"
+          restore
+          git show "$base_sha:dist/cloud.mjs" > dist/cloud.mjs
+          test "$(git hash-object dist/cloud.mjs)" = "fbefb235356475c2efd39846dd45c69061151697"
+          log="$RUNNER_TEMP/recovery-red-cloud.log"
+          if node scripts/harness.mjs > "$log" 2>&1; then echo "Missing RED"; exit 1; fi
+          grep -F 'AssertionError [ERR_ASSERTION]: exact late pending retained: replace' "$log"
+          restore
+          trap - EXIT
+          git diff --exit-code -- dist/index.html dist/cloud.mjs scripts/harness.mjs
+      - name: Expo exact old pending recovery RED controls
+        working-directory: .
+        run: |
+          set -euo pipefail
+          source_sha="e0bc2781dc6f5d056d139194f6913a3e7a7f4602"
+          base_sha="d65865f61d0c6f22ed03d129f47ad556197c316f"
+          restore() { git show "$source_sha:app/src/cloudSync.ts" > app/src/cloudSync.ts; }
+          trap restore EXIT
+          git show "$base_sha:app/src/cloudSync.ts" > app/src/cloudSync.ts
+          test "$(git hash-object app/src/cloudSync.ts)" = "dcf568b681d30fa47193ac3596a5d85e6730ebe2"
+          log="$RUNNER_TEMP/recovery-red-expo.log"
+          if (cd app && node --experimental-strip-types --test --test-name-pattern='^late pending recovery' tests/cloud-sync.test.mjs) > "$log" 2>&1; then echo "Missing RED"; exit 1; fi
+          grep -E '^not ok [0-9]+ - late pending recovery' "$log"
+          test "$(grep -Ec '^not ok [0-9]+ - late pending recovery' "$log")" = 11
+          grep -F '# fail 11' "$log"
+          restore
+          trap - EXIT
+          git diff --exit-code -- app/src/cloudSync.ts
+      - name: Exact earlier candidate RED controls
+        working-directory: .
+        run: |
+          set -euo pipefail
+          source_sha="e0bc2781dc6f5d056d139194f6913a3e7a7f4602"
+          restore() {
+            for file in dist/index.html dist/cloud.mjs scripts/harness.mjs app/src/cloudSync.ts; do
+              git show "$source_sha:$file" > "$file"
+            done
+          }
+          trap restore EXIT
+          python3 - <<'PY'
+          import json,pathlib
+          changes=json.loads(r'''{"dist/index.html":[[698,710,["    if(copyKey!==key||!guestRecovery){try{localStorage.setItem(copyKey,JSON.stringify(s));}catch{}}"]],[729,730,[]],[731,732,["  if(original!==null){","   let safe=false;","   try{const copy=JSON.parse(original);safe=validGuestCopy(copy)&&!inspectHistoricalCopy(copy).changed;}catch{}","   if((recovering||!safe)&&!quarantineHistorical(copyKey,original))throw new Error('recovery');","   if(localStorage.getItem(copyKey)!==original)throw new Error('recovery');","  }"]],[740,746,[]],[748,755,[]],[878,889,[]],[1467,1469,["  clearCopy(scopedKey){try{localStorage.removeItem(scopedKey);}catch{}}"]]],"dist/cloud.mjs":[[74,77,["      replace(c.key,JSON.parse(pending.payload));"]],[117,118,["  if(c.running||c.conflict||c.deleting||!current(c)||!c.latest)return;"]],[120,121,["    while(current(c)&&!c.deleting&&c.latest&&c.latest!==c.saved){"]],[130,131,["        if(!current(c))throw new Error('Obsolete account scope');"]],[132,133,["        if(!current(c))throw new Error('Obsolete account scope');"]],[140,143,[]],[165,166,[]],[167,168,[]],[179,180,[]],[181,185,["    clearPending(c);replace(c.key,null);ui.clearCopy(c.key);"]],[186,190,["  }catch(e){if(current(c))setStatus('Could not delete progress. Nothing was cleared from this browser.');}"]]]}''')
+          for path,edits in changes.items():
+              p=pathlib.Path(path)
+              lines=p.read_text().split("\n")
+              for start,end,replacement in reversed(edits):
+                  lines[start:end]=replacement
+              p.write_text("\n".join(lines))
+          PY
+          test "$(git hash-object dist/index.html)" = "2678ec9794fefc3765924223b6042e09018e04c1"
+          test "$(git hash-object dist/cloud.mjs)" = "751e486dd7f9d3f83a149f48bafa9e6f2b9249e5"
+          for action in delete render; do
+            git show "$source_sha:scripts/harness.mjs" > scripts/harness.mjs
+            ACTION="$action" python3 - <<'PY'
+          import os,pathlib
+          p=pathlib.Path("scripts/harness.mjs")
+          s=p.read_text()
+          old="for(const action of ['delete','render'])"
+          assert s.count(old)==1
+          p.write_text(s.replace(old,"for(const action of ['"+os.environ["ACTION"]+"'])"))
+          PY
+            log="$RUNNER_TEMP/recovery-red-active-$action.log"
+            if node scripts/harness.mjs > "$log" 2>&1; then echo "Missing RED"; exit 1; fi
+            grep -F "AssertionError [ERR_ASSERTION]: late scoped active recovery preserved: $action" "$log"
+          done
+          restore
+          python3 - <<'PY'
+          import json,pathlib
+          changes=json.loads(r'''{"app/src/cloudSync.ts":[[101,102,[]],[254,255,["    if (!u || !accountReady || running || deleting || resolving || status === 'conflict' || !latest) return;"]],[297,298,[]],[340,341,["      if (!u || status !== 'failed' || running || deleting || resolving) return;"]],[351,352,["        epoch++; uid = next; revision = 0; saved = ''; latest = null; safeRestoreProjection = null;"]],[394,395,["        catch { if (timer != null) { clearTimer(timer); timer = null; } setStatus('failed'); return; }"]],[396,397,[]],[403,405,["      catch { if (timer != null) { clearTimer(timer); timer = null; } setStatus('failed'); return; }"]],[455,456,[]],[463,464,[]],[466,467,[]],[471,474,[]]]}''')
+          for path,edits in changes.items():
+              p=pathlib.Path(path)
+              lines=p.read_text().split("\n")
+              for start,end,replacement in reversed(edits):
+                  lines[start:end]=replacement
+              p.write_text("\n".join(lines))
+          PY
+          test "$(git hash-object app/src/cloudSync.ts)" = "040d84477f49c70de9d43814c2dc9c01711cef06"
+          log="$RUNNER_TEMP/recovery-red-queued.log"
+          if (cd app && node --experimental-strip-types --test --test-name-pattern='^late pending recovery failed queued' tests/cloud-sync.test.mjs) > "$log" 2>&1; then echo "Missing RED"; exit 1; fi
+          grep -E '^not ok [0-9]+ - late pending recovery failed queued' "$log"
+          test "$(grep -Ec '^not ok [0-9]+ - late pending recovery failed queued' "$log")" = 2
+          grep -F '# fail 2' "$log"
+          restore
+          python3 - <<'PY'
+          import json,pathlib
+          changes=json.loads(r'''{"dist/cloud.mjs":[[74,77,["      replace(c.key,JSON.parse(pending.payload));"]],[117,118,["  if(c.running||c.conflict||c.deleting||!current(c)||!c.latest)return;"]],[120,121,["    while(current(c)&&!c.deleting&&c.latest&&c.latest!==c.saved){"]],[130,131,["        if(!current(c))throw new Error('Obsolete account scope');"]],[132,133,["        if(!current(c))throw new Error('Obsolete account scope');"]],[140,143,[]]]}''')
+          for path,edits in changes.items():
+              p=pathlib.Path(path)
+              lines=p.read_text().split("\n")
+              for start,end,replacement in reversed(edits):
+                  lines[start:end]=replacement
+              p.write_text("\n".join(lines))
+          PY
+          test "$(git hash-object dist/cloud.mjs)" = "badbba768623cd192b2c5ebc7eba7eef4884b886"
+          log="$RUNNER_TEMP/recovery-red-pending-restore.log"
+          if node scripts/harness.mjs > "$log" 2>&1; then echo "Missing RED"; exit 1; fi
+          grep -F 'AssertionError [ERR_ASSERTION]: blocked pending restore retains original pending' "$log"
+          restore
+          trap - EXIT
+          git diff --exit-code -- dist/index.html dist/cloud.mjs scripts/harness.mjs app/src/cloudSync.ts
       - name: JavaScript syntax and fixture checks
         working-directory: .
         run: node scripts/check.mjs
