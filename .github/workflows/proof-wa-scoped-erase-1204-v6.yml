@@ -1,0 +1,95 @@
+name: Exact candidate proof (erase, reset and backup fence)
+
+on:
+  push:
+    branches: [test/jlc-wa-scoped-erase-1204-v6]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  cargo-test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    defaults:
+      run:
+        working-directory: rust-backend
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
+          ref: 61fb81eeed3ef1a9629cf0f6f6edbec836852943
+          fetch-depth: 2
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: 22.14.0
+      - name: Exact candidate and discriminating RED controls
+        working-directory: .
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "61fb81eeed3ef1a9629cf0f6f6edbec836852943"
+          test "$(git rev-parse HEAD^{tree})" = "e25318b612f5d389b6932ae0a9280bbf6d862b8c"
+          test "$(git rev-parse HEAD^)" = "a8dd135c8b67e1f6b37e9ccbe59c1317a66e4be4"
+          git checkout a8dd135c8b67e1f6b37e9ccbe59c1317a66e4be4 -- app/App.tsx app/src/state.ts app/src/cloudSync.ts dist/index.html dist/cloud.mjs
+          expect_red() {
+            local marker="$1"; shift
+            set +e
+            local result; result=$("$@" 2>&1)
+            local rc=$?
+            set -e
+            printf '%s\n' "$result"
+            test "$rc" = 1
+            grep -F "$marker" <<< "$result"
+          }
+          expect_red 'reset must wait for older write and durable removals' node --experimental-strip-types --test --test-name-pattern='native reset drains older writes' app/tests/state-parity.test.mjs
+          expect_red 'explicit erase must establish tombstone despite malformed recovery' node --experimental-strip-types --test --test-name-pattern='explicit scoped account erase removes malformed' app/tests/cloud-sync.test.mjs
+          expect_red 'older acknowledgement cannot dispatch superseded queued state' node scripts/harness.mjs
+          git checkout 61fb81eeed3ef1a9629cf0f6f6edbec836852943 -- app/App.tsx app/src/state.ts app/src/cloudSync.ts dist/index.html dist/cloud.mjs
+          git diff --exit-code
+          git diff --cached --exit-code
+          test "$(git rev-parse HEAD)" = "61fb81eeed3ef1a9629cf0f6f6edbec836852943"
+          test "$(git write-tree)" = "e25318b612f5d389b6932ae0a9280bbf6d862b8c"
+      - name: JavaScript syntax and fixture checks
+        id: js_check
+        continue-on-error: true
+        working-directory: .
+        run: node scripts/check.mjs
+      - name: JavaScript interaction harness
+        id: js_harness
+        continue-on-error: true
+        working-directory: .
+        run: node scripts/harness.mjs
+      - name: Expo locked dependencies
+        id: expo_deps
+        continue-on-error: true
+        working-directory: app
+        run: npm ci --ignore-scripts --no-audit --no-fund
+      - name: Expo test suite
+        id: expo_test
+        continue-on-error: true
+        working-directory: app
+        run: npm test
+      - name: Expo typecheck
+        id: expo_typecheck
+        continue-on-error: true
+        working-directory: app
+        run: npm run typecheck
+      - name: Locked Rust tests
+        id: rust_test
+        continue-on-error: true
+        run: cargo test --locked
+
+      - name: Hard gate for every required candidate suite
+        if: always()
+        working-directory: .
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "${{ steps.js_check.outcome }}" = success
+          test "${{ steps.js_harness.outcome }}" = success
+          test "${{ steps.expo_deps.outcome }}" = success
+          test "${{ steps.expo_test.outcome }}" = success
+          test "${{ steps.expo_typecheck.outcome }}" = success
+          test "${{ steps.rust_test.outcome }}" = success
