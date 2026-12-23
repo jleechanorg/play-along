@@ -1170,3 +1170,35 @@ test('explicit complete erase is available even if malformed local recovery bloc
  assert.equal(h.sync.canEraseProgress(),true);await h.sync.eraseProgress(h.generation());
  assert.equal(b.docs.get('B').deleted,true);assert.equal(store.getItem(quarantineKey('B')),null);
 });
+
+test('auth switch during guest erase fingerprint cannot import the reserved guest',async t=>{
+ const store=memStore(),b=multiBackend({},null),h=harness(b,store);
+ h.sync.start();h.capture(actualGuest);
+ const original=store.getItem(guestKey);assert.ok(original);
+ const entered=deferred(),gate=deferred();
+ const digest=crypto.subtle.digest.bind(crypto.subtle);
+ t.mock.method(crypto.subtle,'digest',async(...args)=>{entered.resolve();await gate.promise;return digest(...args);});
+ const erasing=h.sync.eraseGuestProgress(h.generation());
+ let result;
+ try{
+   await entered.promise;
+   assert.equal(store.getItem(guestKey+':erase'),null,'digest is paused before durable marker');
+   assert.equal(h.sync.status(),'erasing');
+   b.emit('B');await settle();
+ }finally{gate.resolve();result=await erasing;}
+ assert.equal(result,false,'interrupted guest erase cannot claim success');
+ assert.equal(store.getItem(guestKey),original,'interrupted erase preserves exact original');
+ assert.equal(store.getItem(guestKey+':erase'),null);
+ assert.deepEqual(b.attempts,[],'pre-marker erase must prevent any guest import transaction');
+ assert.deepEqual(b.writes,[]);
+ assert.equal(b.docs.has('B'),false);
+ assert.equal(store.getItem(pendingKey('B')),null);
+ assert.equal(h.visible(),null);
+ assert.equal(h.sync.status(),'ready');
+ // A later explicit return to guest can still recover the original, and a
+ // newly confirmed successful erase eliminates any subsequent import.
+ b.emit(null);await settle();assert.equal(h.visible().session.interest,actualGuest.session.interest);
+ assert.equal(await h.sync.eraseGuestProgress(h.generation()),true);
+ assert.equal(store.getItem(guestKey),null);
+ await h.sync.signIn();await settle();assert.deepEqual(b.attempts,[]);
+});

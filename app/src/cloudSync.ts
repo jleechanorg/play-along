@@ -575,7 +575,10 @@ export function createCloudSync(opts: {
     start() {
       const stop = opts.backend.onAuth(next => {
         if (authKnown && next === uid) return;
-        const guestImport = authKnown && uid === null && guestLive() ? guestPayload : null;
+        // A guest erase reserves this controller synchronously, before its
+        // fingerprint await can publish the durable intent marker. Do not
+        // capture that guest for import even if auth changes before then.
+        const guestImport = authKnown && uid === null && !guestEraseBusy && !guestReadBlocked && guestLive() ? guestPayload : null;
         if (uid && accountReady && !running && !uncertain && !deleting && !resolving)
           try{if(noEraseIntent(uid))clearResolvedRecovery(uid, saved, revision);}catch{}
         authKnown = true;
