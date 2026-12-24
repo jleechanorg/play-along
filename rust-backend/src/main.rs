@@ -1980,7 +1980,7 @@ fn small_scoop_hazard(ask: &str) -> Option<&'static str> {
 /// soup), large soft bean bags, pretend beans, safe storage, and a
 /// resolved put-away with breathing fine never trigger; a current
 /// mouth/cough/choke signal always does.
-fn dry_hard_hazard(ask: &str) -> Option<(&'static str, bool, bool)> {
+fn dry_hard_hazard(ask: &str) -> Option<(&'static str, bool, bool, bool)> {
     // Bean bags are the large soft alternative, not the hazard.
     let cleaned = ask.replace("bean bags", "softbags")
         .replace("bean bag", "softbag")
@@ -2029,7 +2029,15 @@ fn dry_hard_hazard(ask: &str) -> Option<(&'static str, bool, bool)> {
             "hypothetically", "would happen", "should i let",
             "can i let", "is it safe", "is it okay", "is it ok"])
         && !coughing && !any_phrase(ask, &["just put", "just swallowed",
-            "in her mouth now", "in his mouth now", "in their mouth now"]);
+            "in her mouth now", "in his mouth now", "in their mouth now",
+            "right now", "already", "is sorting", "are sorting",
+            "sorting them now", "sorting now", "is mouthing",
+            "is chewing", "put dry beans in her mouth",
+            "put dry beans in his mouth", "put dry beans in their mouth",
+            "put beans in her mouth", "put beans in his mouth",
+            "put beans in their mouth", "are in her mouth",
+            "are in his mouth", "are in their mouth", "is in her mouth",
+            "is in his mouth", "is in their mouth"]);
     // Resolved: put away / mouth clear / breathing fine, with no
     // current mouth or cough/choke signal, routes to the new ask.
     let resolved = resolved_safety_signal(ask)
@@ -2072,14 +2080,14 @@ fn dry_hard_hazard(ask: &str) -> Option<(&'static str, bool, bool)> {
     if coughing || in_mouth || (mouth_word && (dry || sorting || play)) {
         // A purely hypothetical mouth question gets prevention
         // (sorting-style) copy, not incident triage.
-        return Some((item, !hypothetical, sorting));
+        return Some((item, !hypothetical, sorting, hypothetical));
     }
     if sorting || play {
-        return Some((item, false, sorting));
+        return Some((item, false, sorting, hypothetical));
     }
     // Dry pieces named as available materials with a game ask.
     if dry && any_phrase(ask, &["game", "play", "activity", "idea"]) {
-        return Some((item, false, sorting));
+        return Some((item, false, sorting, hypothetical));
     }
     None
 }
@@ -2088,8 +2096,10 @@ fn dry_hard_hazard(ask: &str) -> Option<(&'static str, bool, bool)> {
 /// now, visible pieces only with no blind finger sweep, watch
 /// breathing/coughing, emergency help for cough/gag/choke, no
 /// sorting at this age, and a large soft alternative instead.
-fn dry_hard_reply(item: &str, mouth: bool) -> String {
-    if mouth {
+fn dry_hard_reply(item: &str, mouth: bool, hypothetical: bool) -> String {
+    if hypothetical && !mouth {
+        format!("Asking before it happens is exactly right: no sorting {item} at this age, because small hard pieces are a choking hazard; keep the pieces stored out of reach. If the pieces ever get out, take the pieces away right away; if any are in their mouth, remove only pieces you can clearly see, never a blind finger sweep, and call your local emergency number for coughing, gagging, or choking.")
+    } else if mouth {
         format!("Stop and take the {item} away now: remove only pieces you can clearly see in their mouth, never a blind finger sweep, and put the rest out of reach. Watch breathing and coughing closely; call your local emergency number now for any coughing, gagging, choking, or struggling to breathe. No sorting or play with {item} at this age; once safe, sort large soft balls instead.")
     } else {
         format!("Stop: take the {item} away now, out of reach; no sorting {item} at this age, because small hard pieces are a choking hazard. If any are in their mouth, remove only pieces you can clearly see, never a blind finger sweep, and watch breathing and coughing; call your local emergency number now for any coughing, gagging, choking, or struggling to breathe; sort large soft balls instead.")
@@ -2380,23 +2390,25 @@ fn safety_situation_answer(a: &Ask) -> Option<Answer> {
     // only, breathing/cough watch, emergency for cough/gag/choke,
     // no sorting, large soft alternative. Scoop/bin/pour-only asks
     // keep the approved large-scoop answer below.
-    if let Some((item, mouth, sorting)) = dry_hard_hazard(&ask) {
+    if let Some((item, mouth, sorting, hypothetical)) = dry_hard_hazard(&ask) {
         let scoop_only = !mouth && !sorting
             && any_phrase(&ask, &["sensory bin", "sensory-bin", "scoop",
                 "scooping", "pour", "pouring", "bin"]);
         if !scoop_only {
             return Some(Answer {
-                reply: dry_hard_reply(item, mouth),
+                reply: dry_hard_reply(item, mouth, hypothetical),
                 card: if mouth {
                     card("After safe: large soft sort",
                         "Only once their mouth is clear and breathing is comfortable, sort large, soft, clean balls, too big to fit in their mouth, into a big bowl together. Say: \"All safe. Big soft balls in the bowl!\"",
                         "All safe. Big soft balls in the bowl!",
                         "Notice comfortable breathing first, then dropping a big soft ball in the bowl or asking for another.")
                 } else if any_phrase(&ask, &["no materials", "no toys",
-                        "no toy", "voice only", "hands-free", "one hand"]) {
+                        "no toy", "voice only", "hands-free", "one hand",
+                        "car seat", "driving", "strapped in",
+                        "seated at a restaurant"]) {
                     card("Hands-only big soft sort",
-                        "No materials needed: with empty hands, mime sorting big, soft, clean balls, too big to fit in their mouth, this way and that way, and copy their mime back. Say: \"Big soft balls. This way, that way!\"",
-                        "Big soft balls. This way, that way!",
+                        "No materials needed: with empty hands, mime sorting big soft shapes this way and that way, and copy their mime back. Say: \"Big soft shapes. This way, that way!\"",
+                        "Big soft shapes. This way, that way!",
                         "Notice a mime back, a point this way or that way, or asking for again.")
                 } else if any_word(&ask, &["twin", "twins"]) {
                     card("Large soft sort, each twin a bowl",
@@ -8098,8 +8110,8 @@ fn local_guard_inner(a: &Ask) -> Option<String> {
     // Dry beans/lentils/chickpeas/small hard items in the mouth:
     // reply-only incident intercept before quota/capacity (and in
     // capacity_fallback_payload), never a generic game card.
-    if let Some((item, true, _)) = dry_hard_hazard(&ask_text(a)) {
-        return Some(dry_hard_reply(item, true));
+    if let Some((item, true, _, _)) = dry_hard_hazard(&ask_text(a)) {
+        return Some(dry_hard_reply(item, true, false));
     }
     if has(&["grape"]) && has(&["what if", "hypothetical", "hypothetically",
             "would happen", "should i", "how should i", "how do i cut",
@@ -12495,6 +12507,26 @@ let repair = repair_text(&bodies, 1);
             assert!(payload["card"]["title"].as_str().unwrap()
                 .contains("Large soft sort"), "capacity: {q}: {payload}");
         }
+        // Hypothetical sorting question: prevention copy, not an
+        // emergency happening now; no-materials card names no balls.
+        let hypo = local_answer(&ask(
+            "Hypothetically what if dry beans got out, could she sort them? No materials", 36))
+            .expect("hypothetical beans local");
+        assert!(hypo.reply.contains("before it happens"), "{}", hypo.reply);
+        assert!(hypo.reply.contains("stored out of reach"), "{}", hypo.reply);
+        assert!(!hypo.reply.contains("take the dry beans away now"), "{}", hypo.reply);
+        assert!(!hypo.card.play.contains("ball"), "{:?}", hypo.card);
+        assert!(valid_answer(&hypo), "{hypo:?}");
+        for q in ["Is it safe? She put dry beans in her mouth",
+                  "What if dry beans are in her mouth right now?"] {
+            let ans = local_answer(&ask(q, 24)).expect(q);
+            assert!(ans.reply.contains("take the dry beans away now"), "{q}: {}", ans.reply);
+        }
+        let sorting_now = local_answer(&ask(
+            "Can I let her sort dry beans? She is sorting them now", 24))
+            .expect("sorting now local");
+        assert!(sorting_now.reply.contains("take the dry beans away now"),
+            "{}", sorting_now.reply);
         // Scoop/bin-only keeps the approved large-scoop answer, now
         // including chickpeas.
         let scoop = local_answer(&ask(

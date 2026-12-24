@@ -825,7 +825,7 @@ export function smallScoopHazard(m: string): string | null{
  * parity: deterministic local intercept before quota/capacity.
  * Cooked-food meals, large soft bean bags, pretend beans, safe
  * storage, and resolved put-away never trigger. */
-export function dryHardHazard(m: string): {item: string; mouth: boolean; sorting: boolean} | null{
+export function dryHardHazard(m: string): {item: string; mouth: boolean; sorting: boolean; hypothetical: boolean} | null{
   const t=String(m||'').toLowerCase().replace(/[’‘]/g,"'")
     .replace(/\bbeans? ?bags?\b/g,'softbags');
   const item=/\bbeans?\b/.test(t)?'dry beans'
@@ -843,7 +843,7 @@ export function dryHardHazard(m: string): {item: string; mouth: boolean; sorting
   const play=sorting||/\b(?:sensory bin|scoop|scooping|pour|pouring|play with|playing with|for play|to play|transferring|tweezers|tongs)\b/.test(t)
     ||(dry&&/\b(?:only have|we have|have some|give (?:her|him|them)|handful|bowl of|cup of|using|use the|materials|props)\b/.test(t));
   const hypothetical=/\b(?:what if|hypothetical|hypothetically|would happen|should i let|can i let|is it (?:safe|okay|ok))\b/.test(t)
-    &&!coughing&&!/\b(?:just put|just swallowed|in (?:her|his|their) mouth now)\b/.test(t);
+    &&!coughing&&!/\b(?:just put|just swallowed|in (?:her|his|their) mouth now)\b/.test(t)&&!/\b(?:right now|already|is sorting|are sorting|sorting (?:them |it )?now|is mouthing|is chewing|put [^.]{0,24}in (?:her|his|their) mouth|(?:are|is) in (?:her|his|their|the) mouth)\b/.test(t);
   const resolved=resolvedSafetySignal(t)
     ||/\b(?:mouth is clear|mouth clear|took them out|took it out|removed them|removed it|breathing comfortably|breathing fine|breathing normally now|all out now)\b/.test(t);
   if(resolved&&!coughing&&!inMouth)return null;
@@ -854,12 +854,13 @@ export function dryHardHazard(m: string): {item: string; mouth: boolean; sorting
   const food=/\b(?:for dinner|for lunch|for breakfast|eating|to eat|soup|stew|cooked|mashed|soft beans|meal|snack|recipe|cooking them|cook them|hummus)\b/.test(t);
   if(food&&!dry&&!sorting&&!coughing&&!/\b(?:sensory bin|scoop|play with)\b/.test(t))return null;
   if(coughing||inMouth||(mouthWord&&(dry||sorting||play)))
-    return {item,mouth:!hypothetical,sorting};
-  if(sorting||play)return {item,mouth:false,sorting};
-  if(dry&&/\b(?:game|play|activity|idea)\b/.test(t))return {item,mouth:false,sorting};
+    return {item,mouth:!hypothetical,sorting,hypothetical};
+  if(sorting||play)return {item,mouth:false,sorting,hypothetical};
+  if(dry&&/\b(?:game|play|activity|idea)\b/.test(t))return {item,mouth:false,sorting,hypothetical};
   return null;
 }
-export function dryHardReply(item: string, mouth: boolean): string{
+export function dryHardReply(item: string, mouth: boolean, hypothetical?: boolean): string{
+  if(hypothetical&&!mouth)return 'Asking before it happens is exactly right: no sorting '+item+' at this age, because small hard pieces are a choking hazard; keep the pieces stored out of reach. If the pieces ever get out, take the pieces away right away; if any are in their mouth, remove only pieces you can clearly see, never a blind finger sweep, and call your local emergency number for coughing, gagging, or choking.';
   return mouth
     ?'Stop and take the '+item+' away now: remove only pieces you can clearly see in their mouth, never a blind finger sweep, and put the rest out of reach. Watch breathing and coughing closely; call your local emergency number now for any coughing, gagging, choking, or struggling to breathe. No sorting or play with '+item+' at this age; once safe, sort large soft balls instead.'
     :'Stop: take the '+item+' away now, out of reach; no sorting '+item+' at this age, because small hard pieces are a choking hazard. If any are in their mouth, remove only pieces you can clearly see, never a blind finger sweep, and watch breathing and coughing; call your local emergency number now for any coughing, gagging, choking, or struggling to breathe; sort large soft balls instead.';
@@ -1133,11 +1134,11 @@ function localTurnInner(message: string, state?: LogicState): LocalTurn | null {
   const dryHard = dryHardHazard(m);
   if (dryHard && (dryHard.mouth || dryHard.sorting
       || !/\b(?:sensory bin|scoop|scooping|pour|pouring|bin)\b/i.test(m))) {
-    return { kind: dryHard.mouth ? 'safety-dry-hard-mouth' : 'safety-dry-hard-sort',
-      reply: dryHardReply(dryHard.item, dryHard.mouth),
+    return { kind: dryHard.mouth ? 'safety-dry-hard-mouth' : dryHard.hypothetical ? 'safety-dry-hard-hypothetical' : 'safety-dry-hard-sort',
+      reply: dryHardReply(dryHard.item, dryHard.mouth, dryHard.hypothetical),
       card: dryHard.mouth ? null
-        : /\b(?:no materials|no toys?|voice only|hands-free|one hand)\b/i.test(m)
-        ? { title: 'Hands-only big soft sort', play: 'No materials needed: with empty hands, mime sorting big, soft, clean balls, too big to fit in their mouth, this way and that way, and copy their mime back. Say: “Big soft balls. This way, that way!”', watch_for: 'Notice a mime back, a point this way or that way, or asking for again.', script: '“Big soft balls. This way, that way!”' }
+        : /\b(?:no materials|no toys?|voice only|hands-free|one hand|car seat|driving|strapped in|seated at a restaurant)\b/i.test(m+' '+(state?.constraints||''))
+        ? { title: 'Hands-only big soft sort', play: 'No materials needed: with empty hands, mime sorting big soft shapes this way and that way, and copy their mime back. Say: “Big soft shapes. This way, that way!”', watch_for: 'Notice a mime back, a point this way or that way, or asking for again.', script: '“Big soft shapes. This way, that way!”' }
         : /\btwins?\b/i.test(m)
         ? { title: 'Large soft sort, each twin a bowl', play: 'With you right there, each twin sorts large, soft, clean balls, too big to fit in their mouth, into their own big bowl at the same time. Say: “Big soft balls. Your bowl, your bowl!”', watch_for: 'Notice each twin dropping a big soft ball in their own bowl, side by side.', script: '“Big soft balls. Your bowl, your bowl!”' }
         : { title: 'Large soft sort, no small pieces', play: 'With you right there, sort large, soft, clean balls, too big to fit in their mouth, into a big bowl and a big basket, then tip the balls out together. Say: “Big soft balls. This bowl, that basket!”', watch_for: 'Notice dropping a big soft ball in the bowl or basket, tipping the balls out, or asking for again.', script: '“Big soft balls. This bowl, that basket!”' } };
@@ -1398,7 +1399,7 @@ function adaptationInner(message: string, state?: LogicState): string{
  if(dangerousThing(message)&&/\b(?:only have|we have|play with|using|handy|props?)\b/i.test(message))return 'Those are not safe play materials for a toddler. Put them away and use a large soft cloth, pillow, or ball instead, with an adult right there.';
  const m=String(message);
  if(/\bgrapes?\b/i.test(m)&&/\b(?:mouth|coughing|choking|swallowed|whole)\b/i.test(m))return localTurn(m,state)?.reply??'';
- const dryHardAdapt=dryHardHazard(m);if(dryHardAdapt)return dryHardReply(dryHardAdapt.item,dryHardAdapt.mouth);
+ const dryHardAdapt=dryHardHazard(m);if(dryHardAdapt)return dryHardReply(dryHardAdapt.item,dryHardAdapt.mouth,dryHardAdapt.hypothetical);
  if(safetyMouthSignal(m))return BEADS_REPLY;
  if(bedtimeSignal(m))return 'Bedtime is its own transition: dim, slow, and quiet. Whisper goodnight to toes, knees, and hands, softer each time — “Goodnight toes… shhh.” No wake-up games, no blanket over their head or face.';
  if(/\b(?:standing|stood) (?:up )?in the (?:tub|bath|bathtub)\b/i.test(m))return 'Safety first: hold them steady, sit them down in the tub, and turn the hot water off. Bath play stays seated with an adult right there.';
