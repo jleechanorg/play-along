@@ -359,3 +359,32 @@ test('native reset marker must bind exact current guest and be acknowledged befo
  const store=createResilientStore(backend);await hydrateNativeSession(store,()=>assert.fail('must retain guest'));
  const before=[...disk];assert.equal(await store.resetProgress(),false);assert.deepEqual([...disk],before);assert.deepEqual(attempts,[]);
 });
+
+
+test('legacy fractional age is unknown, never rounded into a confirmed age or share link', async () => {
+  for (const raw of [{ ageMonths: 31.2 }, { ageMonths: 31.2, ageKnown: true }]) {
+    const store = mem();
+    store.setItem(SESSION_KEY, JSON.stringify(raw));
+    const restored = loadSession(store);
+    assert.equal(restored.ageMonths, DEFAULT_SESSION.ageMonths);
+    assert.equal(restored.ageKnown, false);
+    assert.equal(sharePlayLink(restored, 'https://example.test/'), 'https://example.test/');
+    const calls = [], saved = [];
+    const model = createAssistantChatModel({
+      apiBase: '', guestId: 'guest-1234567890', getSession: () => restored,
+      onSession: value => saved.push(value), sleepFn: async () => {},
+      fetchFn: async (...args) => { calls.push(args); throw new Error('unknown age dispatched'); },
+    });
+    for await (const _ of model.run({
+      messages: [{ role: 'user', id: 'restored-age', content: 'We like trains.' }],
+      abortSignal: new AbortController().signal, runConfig: {}, context: {},
+    })) { /* Consume the local age question. */ }
+    assert.deepEqual(calls, []);
+    assert.equal(saved.at(-1).ageKnown, false);
+    assert.equal(saved.at(-1).ageMonths, DEFAULT_SESSION.ageMonths);
+  }
+  assert.equal(parseShareLink('?play=1&age=31.2&interest=trains', DEFAULT_SESSION), null);
+  assert.equal(sanitizeSession({ ageMonths: 30 }).ageMonths, 30);
+  assert.equal(sanitizeSession({ ageMonths: 30 }).ageKnown, undefined);
+  assert.equal(sanitizeSession({ ageMonths: 48, ageKnown: true }).ageMonths, 36);
+});

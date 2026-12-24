@@ -68,6 +68,7 @@ function clipMessageForWire(text: string): string {
 }
 
 export function buildAsk(messages: readonly Msg[], s: Session, turnId: string) {
+  if (!Number.isInteger(s.ageMonths)) throw new Error('Age must be a whole number of months.');
   const users = messages.filter(m => m.role === 'user');
   const last = users[users.length - 1];
   let budget = 1100; const history: { role: string; text: string }[] = [];
@@ -148,7 +149,7 @@ export function updateSession(s: Session, text: string, outcome?: Outcome): Sess
   if (outcome === 'alone') s.rung = Math.min(6, s.rung + 1);
   else if (outcome === 'notyet') s.rung = Math.max(1, s.rung - 1);
   const months = parseAgeMonths(text);
-  if (months !== null && months >= 6 && months <= 48) { s.ageMonths = Math.min(36, months); s.ageKnown = true; }
+  if (months !== null && Number.isInteger(months) && months >= 6 && months <= 48) { s.ageMonths = Math.min(36, months); s.ageKnown = true; }
   s.constraints = mergeConstraints(s.constraints, text);
   // Only explicit interest statements update the interest; story/again/
   // quieter/outcome phrases never do, and sensitive local turns never

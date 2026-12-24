@@ -24,7 +24,7 @@ export function loadGuestId(store: KV, makeId: () => string): string {
 }
 
 export const validDeliberateAge = (age: unknown): age is number =>
-  typeof age === 'number' && Number.isFinite(age) && age >= 6 && age <= 48;
+  typeof age === 'number' && Number.isInteger(age) && age >= 6 && age <= 48;
 
 export function sanitizeSession(raw: unknown): Session {
   const s = (raw && typeof raw === 'object' ? raw : {}) as Partial<Session>;
@@ -36,8 +36,8 @@ export function sanitizeSession(raw: unknown): Session {
   // Valid numeric legacy ages without a flag retain their old encoding.
   const validAge = validDeliberateAge(s.ageMonths);
   return {
-    ageMonths: typeof s.ageMonths === 'number' && Number.isFinite(s.ageMonths)
-      ? Math.min(36, Math.max(6, Math.round(s.ageMonths))) : DEFAULT_SESSION.ageMonths,
+    ageMonths: typeof s.ageMonths === 'number' && Number.isInteger(s.ageMonths)
+      ? Math.min(36, Math.max(6, s.ageMonths)) : DEFAULT_SESSION.ageMonths,
     track: TRACKS.includes(s.track as Track) ? s.track as Track : DEFAULT_SESSION.track,
     rung: Math.min(6, Math.max(1, Number.isFinite(Number(s.rung)) && s.rung!=null ? Math.round(Number(s.rung)) : DEFAULT_SESSION.rung)),
     interest: clean(s.interest, 120) ?? DEFAULT_SESSION.interest,

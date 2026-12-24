@@ -1,6 +1,6 @@
 import test from 'node:test'; import assert from 'node:assert';
 import { buildAsk, parseAnswer, QUICK_REPLIES, outcomeOf, updateSession } from '../src/transport.ts';
-import { parseAgeMonths } from '../src/logic.ts';
+import { parseAgeMonths, parseMonths } from '../src/logic.ts';
 import { DEFAULT_SESSION, loadSession, saveSession } from '../src/state.ts';
 import { createAssistantChatModel } from '../src/assistantAdapter.ts';
 test('buildAsk maps session+history, clamps age/rung', () => {
@@ -174,4 +174,55 @@ test('long ordinary Unicode input uses one valid request; a private suffix stays
   await run('private-tail', prefix + ' My child has a fever.');
   assert.equal(posts.length, 1, 'full-input privacy check must precede message clipping');
   assert.equal(saved.length, before);
+});
+
+test('compact fractional ages are refused at parse, session and wire boundaries', () => {
+  for (const parse of [parseMonths, parseAgeMonths]) {
+    assert.equal(parse('2.1y6m'), null);
+    assert.equal(parse('2y6m'), 30);
+    assert.equal(parse('1.5y6m'), 24);
+  }
+  const initial = { ...DEFAULT_SESSION, ageMonths: 12, ageKnown: true };
+  const kept = updateSession({ ...initial }, '2.1y6m');
+  assert.equal(kept.ageMonths, 12);
+  assert.equal(kept.ageKnown, true);
+  const unknown = updateSession({ ...DEFAULT_SESSION }, '2.1y6m');
+  assert.equal(unknown.ageKnown, false);
+  for (const ageMonths of [31.2, NaN, Infinity]) {
+    assert.throws(() => buildAsk([{ role: 'user', content: 'Hi' }], { ...initial, ageMonths }, 'turn-invalid-age'), /whole number of months/);
+  }
+});
+
+test('compact invalid age remains unknown or keeps known age before a valid correction', async () => {
+  for (const ageKnown of [true, false]) {
+    let current = { ...DEFAULT_SESSION, ageMonths: 12, ageKnown };
+    const calls = [], saved = [];
+    const model = createAssistantChatModel({
+      apiBase: '', guestId: 'guest-1234567890', getSession: () => current,
+      onSession: next => { current = next; saved.push(next); }, sleepFn: async () => {},
+      fetchFn: async (url, init) => {
+        calls.push({ url, body: JSON.parse(init.body) });
+        return new Response(JSON.stringify({ reply: 'Try a quiet game.', card: null }));
+      },
+    });
+    const run = async (id, content) => {
+      for await (const _ of model.run({
+        messages: [{ role: 'user', id, content }],
+        abortSignal: new AbortController().signal, runConfig: {}, context: {},
+      })) { /* Consume the reply. */ }
+    };
+    await run('invalid-compact', '2.1y6m');
+    assert.equal(current.ageMonths, 12);
+    assert.equal(current.ageKnown, ageKnown);
+    assert.deepEqual(calls.map(x => x.body.age_months), ageKnown ? [12] : []);
+    const before = saved.length, dispatched = calls.length;
+    await run('private-compact', 'My child is 2y6m. She has a fever.');
+    assert.equal(calls.length, dispatched);
+    assert.equal(saved.length, before);
+    assert.equal(current.ageMonths, 12);
+    await run('valid-compact', '2y6m');
+    assert.equal(current.ageMonths, 30);
+    assert.equal(current.ageKnown, true);
+    assert.equal(calls.at(-1).body.age_months, 30);
+  }
 });

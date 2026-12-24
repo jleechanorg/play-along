@@ -13,7 +13,10 @@ export function parseMonths(raw: string): number | null{
       x=>String(1+['one','two','three','four','five','six','seven','eight','nine','ten','eleven','twelve','thirteen','fourteen','fifteen','sixteen','seventeen','eighteen','nineteen','twenty'].indexOf(x)));
   if(/^([123])(?:\.5)?$/.test(t))return Number(t)*12;
   const compound=t.match(/^(\d+(?:\.\d+)?)\s*(?:years?|yrs?|y)(?:\s*(?:and\s+)?(\d+)\s*(?:months?|mos?|m))?$/);
-  if(compound)return Number(compound[1])*12+Number(compound[2]??0);
+  if(compound){
+    const months=Number(compound[1])*12+Number(compound[2]??0);
+    return Number.isInteger(months)?months:null;
+  }
   const half=t.match(/^(\d) and a half(?: years?)?$/);
   if(half)return Number(half[1])*12+6;
   const month=t.match(/^(\d+)(?:\s*(?:months?|mos?|m))?$/);
