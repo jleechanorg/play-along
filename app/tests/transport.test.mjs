@@ -98,3 +98,34 @@ test('private compound-age concern stays local and never changes the next-reques
   assert.doesNotMatch(JSON.stringify(calls[0].body), /fever|6 months old/i);
   assert.equal(saved.length, 1);
 });
+
+test('nonintegral compound ages never poison the integer request age', async () => {
+  const invalid = 'My child is 2.1 years and 6 months old';
+  assert.equal(parseAgeMonths(invalid), null, 'must not reinterpret just the month component');
+  assert.equal(parseAgeMonths('My child is 1.5 years and 6 months old'), 24);
+  for (const ageKnown of [true, false]) {
+    let current = { ...DEFAULT_SESSION, ageMonths: 12, ageKnown };
+    const calls = [];
+    const model = createAssistantChatModel({
+      apiBase: '', guestId: 'guest-1234567890', getSession: () => current,
+      onSession: session => { current = session; }, sleepFn: async () => {},
+      fetchFn: async (url, init) => {
+        calls.push({ url, body: JSON.parse(init.body) });
+        return new Response(JSON.stringify({ reply: 'Try a quiet game.', card: null }));
+      },
+    });
+    for await (const _ of model.run({
+      messages: [{ role: 'user', id: 'fractional-age', content: invalid }],
+      abortSignal: new AbortController().signal, runConfig: {}, context: {},
+    })) { /* Consume the local/remote reply. */ }
+    assert.equal(current.ageMonths, 12);
+    assert.equal(current.ageKnown, ageKnown);
+    if (ageKnown) {
+      assert.deepEqual(calls.map(x => x.url), ['/api/chat']);
+      assert.equal(calls[0].body.age_months, 12);
+      assert.ok(Number.isInteger(calls[0].body.age_months));
+    } else {
+      assert.deepEqual(calls, [], 'unknown age stays local until a valid age is supplied');
+    }
+  }
+});

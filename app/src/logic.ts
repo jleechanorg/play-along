@@ -26,7 +26,11 @@ export function parseAgeMonths(raw: string): number | null {
   const t = String(raw || '').toLowerCase().replace(/[’‘]/g, "'");
   // Match the whole compound age before either component, as on legacy web.
   const compound = t.match(/\b(?:a|one|two|three|four|\d+(?:\.\d+)?)\s*(?:years?|yrs?)\s+(?:and\s+)?(?:\d+|one|two|three|four|five|six|seven|eight|nine|ten|eleven)\s*(?:months?|mos?)\b/i);
-  if (compound) return parseMonths(compound[0].replace(/^a\s+/, 'one '));
+  if (compound) {
+    const months = parseMonths(compound[0].replace(/^a\s+/, 'one '));
+    // A fractional month is not an exact age for the integer wire field.
+    return Number.isInteger(months) ? months : null;
+  }
   const monthOld = t.match(/\b(\d{1,2})\s*[- ]months?[- ]old\b/);
   if (monthOld) { const n = Number(monthOld[1]); if (n >= 1 && n <= 60) return n; }
   const yearOld = t.match(/\b(\d(?:\.\d+)?)\s*[- ]years?[- ]old\b/);
