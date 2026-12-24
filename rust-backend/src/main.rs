@@ -11810,6 +11810,36 @@ let repair = repair_text(&bodies, 1);
             assert!(grape.contains("cut grapes lengthwise"), "{grape}");
         }
     #[test]
+    fn expo_ancillary_unicode_ask_deserializes_at_existing_bounds() {
+        // Exact JSON from Expo buildAsk: history has an exact-fit emoji,
+        // a clipped crossing emoji, and a repaired legacy lone surrogate.
+        let raw = include_str!("../tests/fixtures/expo_ancillary_unicode_ask.json");
+        let mut a: Ask = serde_json::from_str(raw).expect("Expo Ask must be valid JSON Unicode");
+        assert!(validate_input(&a));
+        assert_eq!(a.history.len(), 4);
+        assert_eq!(a.history[0].text, format!("{}🙂", "x".repeat(278)));
+        assert_eq!(a.history[1].text, "ready\u{fffd}");
+        assert_eq!(a.history[2].text, "y".repeat(279));
+        assert_eq!(a.history[3].text, "Try again.");
+        assert_eq!(a.previous_cards, vec![format!("{}🙂", "t".repeat(83))]);
+        assert_eq!(a.interest.as_deref().unwrap(), "i".repeat(119));
+        assert_eq!(a.note.as_deref().unwrap(), format!("{}🙂", "n".repeat(238)));
+        assert_eq!(a.constraints.as_deref().unwrap(), "c".repeat(159));
+        // Both actual chat routes normalize history and then validate.
+        truncate_history(&mut a);
+        assert!(validate_input(&a));
+        assert_eq!(a.history[0].text, format!("{}🙂", "x".repeat(278)));
+        assert_eq!(a.history[1].text, "ready\u{fffd}");
+        // The old JS slice could put this escape on the wire; serde rejects
+        // either half of an unpaired surrogate before route validation.
+        for escape in [r"\ud800", r"\udc00"] {
+            let bad = raw.replacen("ready\u{fffd}", &format!("ready{escape}"), 1);
+            assert_ne!(bad, raw);
+            assert!(serde_json::from_str::<Ask>(&bad).is_err());
+        }
+    }
+
+    #[test]
     fn history_truncation_instead_of_cap_400() {
         let mut a = ask_with("What can we play?", 24);
         a.history = (0..20).map(|i| HistoryTurn {

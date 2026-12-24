@@ -237,3 +237,65 @@ test('compact invalid age remains unknown or keeps known age before a valid corr
     assert.equal(calls.at(-1).body.age_months, 30);
   }
 });
+test('bounded ancillary Ask strings never split a surrogate or forward an already-unpaired surrogate', () => {
+  const ordinary = { ...DEFAULT_SESSION, ageMonths: 18, ageKnown: true };
+  const clipped = (n) => 'x'.repeat(n - 1) + '🙂z';
+  const cards = [
+    { role: 'user', content: clipped(280) },
+    { role: 'assistant', parts: [{ type: 'text', text: 'ready\ud800' }, { type: 'tool-call', toolName: 'game_card', args: { title: clipped(85) } }] },
+    { role: 'user', content: 'A game please' },
+  ];
+  const ask = buildAsk(cards, { ...ordinary, interest: clipped(120), note: clipped(240), constraints: clipped(160) }, 'turn-companion-fields');
+  // Preserve existing conservative UTF-16 ceilings, never emit half a pair.
+  assert.equal(ask.history[0].text, 'x'.repeat(279));
+  assert.equal(ask.history[1].text, 'ready\ufffd');
+  assert.deepEqual(ask.previous_cards, ['x'.repeat(84)]);
+  assert.equal(ask.interest, 'x'.repeat(119));
+  assert.equal(ask.note, 'x'.repeat(239));
+  assert.equal(ask.constraints, 'x'.repeat(159));
+  const priorDamaged = buildAsk([
+    { role: 'assistant', parts: [{ type: 'tool-call', toolName: 'game_card', args: { title: 'toy\udc00' } }] },
+    { role: 'user', content: 'A game please' },
+  ], { ...ordinary, interest: 'blocks\ud800', note: 'played\udc00', materials: 'soft toys\ud800' }, 'turn-damaged-fields');
+  assert.equal(priorDamaged.interest, 'blocks\ufffd');
+  assert.equal(priorDamaged.note, 'played\ufffd');
+  assert.equal(priorDamaged.constraints, 'only have soft toys\ufffd');
+  assert.deepEqual(priorDamaged.previous_cards, ['toy\ufffd']);
+  const exact = buildAsk([
+    { role: 'user', content: 'x'.repeat(278) + '🙂z' },
+    { role: 'assistant', parts: [{ type: 'tool-call', toolName: 'game_card', args: { title: 'x'.repeat(83) + '🙂z' } }] },
+    { role: 'user', content: 'A game please' },
+  ], { ...ordinary, interest: 'x'.repeat(118) + '🙂z' }, 'turn-exact-companion');
+  assert.equal(exact.history[0].text, 'x'.repeat(278) + '🙂');
+  assert.deepEqual(exact.previous_cards, ['x'.repeat(83) + '🙂']);
+  assert.equal(exact.interest, 'x'.repeat(118) + '🙂');
+});
+
+test('ordinary emoji history survives JSON dispatch instead of a malformed-body fallback', async () => {
+  const calls = [];
+  const model = createAssistantChatModel({
+    apiBase: '', guestId: 'guest-1234567890', getSession: () => ({ ...DEFAULT_SESSION, ageMonths: 18, ageKnown: true }),
+    sleepFn: async () => {},
+    fetchFn: async (url, init) => {
+      const body = JSON.parse(init.body);
+      calls.push(body);
+      // Rust serde_json rejects a JSON escape containing a lone surrogate.
+      const valid = body.history.every(row => row.text.isWellFormed());
+      return valid
+        ? new Response(JSON.stringify({ reply: 'Server accepted Unicode history.', card: null }))
+        : new Response('Malformed JSON Unicode', { status: 422 });
+    },
+  });
+  const updates = [];
+  for await (const update of model.run({
+    messages: [
+      { role: 'user', content: 'x'.repeat(279) + '🙂' },
+      { role: 'assistant', content: 'try a game' },
+      { role: 'user', id: 'current-emoji-history', content: 'A game please' },
+    ],
+    abortSignal: new AbortController().signal, runConfig: {}, context: {},
+  })) updates.push(update);
+  assert.equal(calls.length, 1);
+  assert.equal(calls[0].history[0].text, 'x'.repeat(279));
+  assert.equal(updates.at(-1).content[0].text, 'Server accepted Unicode history.');
+});
