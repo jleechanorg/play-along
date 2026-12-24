@@ -6475,10 +6475,20 @@ fn round3_fallback_answer(a: &Ask) -> Answer {
     // waiting room, named materials, outcome preservation, mouthing
     // sizing, hands-free, quiet, disengagement, story, generic.
     let (category, card) = if waiting {
-        ("waiting", card("Whispered waiting-room game",
-            "Seated in the waiting room in your chairs, just hands and voices, whispered: whisper one soft sound, wait, and copy their sound back softer. Say: \"Shhh\u{2026} whisper with me, right here in our chairs. Your turn, softly.\"",
-            "Shhh\u{2026} whisper with me, right here in our chairs. Your turn, softly.",
-            "Watch for a whispered sound back, a look, or settling in the chair."))
+        // A named interest stays in the card as a whispered pretend
+        // hello, never a prop to fetch; material nouns are excluded.
+        match interest_lead(a).map(|(noun, _)| noun)
+            .filter(|noun| !matches!(*noun, "tower" | "ball" | "soup")) {
+            Some(noun) => ("waiting", card(
+                &format!("Waiting-room whisper {noun}"),
+                &format!("Stay seated in your chairs, hands and voices only, whispered. Whisper a tiny {noun} hello together, pause, and copy their softest sound back even quieter. Then whisper-count the {noun} steps together: one, two, three, rest. Say: \"Shhh\u{2026} whisper hello, little {noun}. Your turn, softly.\""),
+                &format!("Shhh\u{2026} whisper hello, little {noun}. Your turn, softly."),
+                "Notice a whispered sound back, settling in their chair, or asking for another soft round.")),
+            None => ("waiting", card("Whispered waiting-room game",
+                "Seated in the waiting room in your chairs, just hands and voices, whispered: whisper one soft sound, wait, and copy their sound back softer. Say: \"Shhh\u{2026} whisper with me, right here in our chairs. Your turn, softly.\"",
+                "Shhh\u{2026} whisper with me, right here in our chairs. Your turn, softly.",
+                "Watch for a whispered sound back, a look, or settling in the chair.")),
+        }
     } else if !materials.is_empty()
         && !any_phrase(&ask, &["no materials", "no toys", "no toy"]) {
         let mats = materials.join(" and ");
@@ -11757,6 +11767,15 @@ let repair = repair_text(&bodies, 1);
             assert!(fb.reply.contains("waiting room") && fb.reply.contains("seated"), "{}", fb.reply);
             assert!(fb.reply.contains("Phone stays away while we wait"), "{}", fb.reply);
             assert!(fb.card.script.to_lowercase().contains("shhh"), "{}", fb.card.script);
+            assert!(valid_answer(&fb), "{fb:?}");
+            // Quiet waiting room keeps the stated interest in the
+            // card, seated instruction stated once.
+            let a = ask_with("Quiet waiting room game please, he loves dinosaurs, no toys", 36);
+            let fb = local_fallback_answer(&a);
+            assert!(fb.card.title.contains("dinosaur")
+                && fb.card.play.contains("dinosaur")
+                && fb.card.script.contains("dinosaur"), "{fb:?}");
+            assert_eq!(fb.card.play.matches("Stay seated").count(), 1, "{}", fb.card.play);
             assert!(valid_answer(&fb), "{fb:?}");
             // Outcome fallback preserves previous mechanic.
             let mut a = ask_with("Did it alone", 36);

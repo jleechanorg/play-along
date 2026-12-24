@@ -441,6 +441,12 @@ function contextGame(state,note,flex,interest,cycle){
  }
  if(/\bwaiting room\b/i.test(note)){
   const big=/\b(?:bouncing|wired|hyper|wiggly)\b/.test(hay);
+  const noun=(!/^(?:hands and voices|a favorite toy|playing together)$/.test(lead)&&!dangerousThing(lead)&&!/^(?:blocks?|blankets?|pillows?|socks?|cushions?|balls?|soup)$/.test(lead))?one:null;
+  if(noun)return mk(1,mins+'Waiting-room whisper '+noun,
+   'Stay seated in your chairs, hands and voices only, whispered. Whisper a tiny '+noun+' hello together, pause, and copy their softest sound back even quieter. '+(big?'Big energy goes into seated knee taps between whispers: tap, tap, rest. ':'')+'Then whisper-count the '+noun+' steps together: one, two, three, rest. Finish with hands resting and a goodbye wave when your name is called.',
+   '“Shhh… whisper hello, little '+noun+'. Your turn, softly.”',
+   'A whispered sound back, settling in their chair, or asking for another soft round.',
+   'Hands-and-voices only, sized for a waiting room, with their interest in it.');
   return mk(1,mins+'Waiting-room spot game',
    'Stay seated in your spot, hands and voices only, whispered. '+(big?'Big energy goes into seated knee taps: tap, tap, rest; shake hands out softly, then rest again.':'Tap knees softly, sway slow, then rest hands.')+' Copy whatever move they offer, in the spot. Finish with hands resting and a goodbye wave when your name is called.',
    big?'“Your spot! Tap, tap — rest. Shake, shake — rest!”':'“Soft tap, soft tap — rest. Again, quieter?”',

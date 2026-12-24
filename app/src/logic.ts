@@ -439,6 +439,15 @@ function contextGame(state: LogicState, note: string, flex: Flex, interest: stri
  }
  if(/\bwaiting room\b/.test(hay)){
   const big=/\b(?:bouncing|wired|hyper|wiggly)\b/.test(hay);
+  // A named interest stays in the card as a whispered pretend hello —
+  // never as a prop to fetch, and never a dangerous/materials noun.
+  const noun=(!/^(?:hands and voices|a favorite toy|playing together)$/.test(lead)
+    && !dangerousThing(lead) && !/^(?:blocks?|blankets?|pillows?|socks?|cushions?|balls?|soup)$/.test(lead)) ? one : null;
+  if(noun) return mk(1,mins+'Waiting-room whisper '+noun,
+   'Stay seated in your chairs, hands and voices only, whispered. Whisper a tiny '+noun+' hello together, pause, and copy their softest sound back even quieter. '+(big?'Big energy goes into seated knee taps between whispers: tap, tap, rest. ':'')+'Then whisper-count the '+noun+' steps together: one, two, three, rest.'+demand,
+   '“Shhh… whisper hello, little '+noun+'. Your turn, softly.”',
+   'A whispered sound back, settling in their chair, or asking for another soft round.',
+   'Hands-and-voices only, sized for a waiting room, with their interest in it.');
   return mk(1,mins+'Waiting-room spot game',
    'Stay seated in your spot, hands and voices only, whispered. '+(big?'Big energy goes into seated knee taps: tap, tap, rest; shake hands out softly, then rest again.':'Tap knees softly, sway slow, then rest hands.')+' Copy whatever move they offer, in the spot.'+demand,
    big?'“Your spot! Tap, tap — rest. Shake, shake — rest!”':'“Soft tap, soft tap — rest. Again, quieter?”',
@@ -1320,10 +1329,14 @@ function localTurnInner(message: string, state?: LogicState): LocalTurn | null {
     return { kind: 'throwing-stop', card: null, reply: 'Stop is respected — no new game. Boundary, exact words: “Blocks are not for throwing. I won’t let you throw blocks. All done.” Move the blocks out of reach now, stay close and calm, and offer holding or a quiet cuddle instead. Play can wait until they ask for it again.' };
   if (stopSignal(m))
     return { kind: 'stop', card: null, reply: 'All done — hold ' + who + ', you\'re done. No new game. Say: “All done. I\'ve got you.” Cuddle as long as they want; play can wait until they ask for it again.' };
-  if (waitingRoomSignal(m) && !disengagedSignal(m)) {
+  if (waitingRoomSignal(m) && !disengagedSignal(m)
+      && !dangerousMaterial(m) && !physicalDangerSignal(m) && !meltdownSignal(m)) {
     // A constraint request, not disengagement: seated in the waiting
-    // room, hands and voices, whispered, interest preserved. A phone
-    // demand is acknowledged with the exact words to say instead.
+    // room, hands and voices, whispered, interest preserved. Safety
+    // and meltdown turns keep their own routes below. A phone demand
+    // is acknowledged with the exact words to say instead. The card
+    // prompt already carries the seated instruction once — never
+    // prepend a second copy of it.
     const phone = /\bphone\b/i.test(m);
     const g = flexibleGame({ start: state?.start ?? 0, intake: state?.intake, ageMonths: state?.ageMonths, constraints: state?.constraints, outcome: state?.outcome }, m + ' no materials quieter whisper', 1);
     const script = g.script.includes('Shhh') || /whisper/i.test(g.script) ? g.script
@@ -1331,7 +1344,7 @@ function localTurnInner(message: string, state?: LogicState): LocalTurn | null {
     return { kind: 'waiting-room',
       reply: 'A waiting room is a seated, hands-and-voices game, right where you are in your chairs — nothing to fetch, nothing to hold, and whispered so it fits the room.'
         + (phone ? ' For the phone demand, here are the exact words to say instead: “Phone stays away while we wait. Whisper with me — your turn.” Then start the whispered game below, seated together.' : ' Here is one that fits the chairs and the wait, with the exact whispered words in the card.'),
-      card: { title: g.title, play: 'Seated in the waiting room in your chairs, just hands and voices, whispered. ' + g.prompt, watch_for: g.watch, script } };
+      card: { title: g.title, play: g.prompt, watch_for: g.watch, script } };
   }
   // Quiet story / seated restaurant: deterministic context game, not
   // disengagement and not a generic card. (Normal play: not local-only.)
