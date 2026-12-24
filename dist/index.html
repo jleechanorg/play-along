@@ -1202,6 +1202,7 @@ function localCoachReply(state,message){
  const danger=dangerousMaterial(message);if(danger)return dangerousReply(danger,game);
  if(tantrumTransitionSignal(message))return tantrumReply(message);
  if(siblingFightSignal(message))return 'Safety and comfort first: step between them, gently block any pushing, comfort the child who was pushed, and separate '+who+' to their own spots; move the contested toy out of reach to rest while everyone resets. Exact words to both: “I won’t let you push. Hands down. You are safe. That hurt — I will help you. Both at once, in your own spots.” Then the side-by-side game below — both at the same time, no shared toy to grab and no turns to wait for. '+game.title+' is on the card below. Say: '+game.script;
+ if(stopSignal(message)&&!throwingStopSignal(message))return 'All done — hold '+who+', you\'re done. No new game. Say: “All done. I\'ve got you.” Cuddle as long as they want; play can wait until they ask for it again.';
  if(throwingStopSignal(message))return 'Stop is respected — no new game. Boundary, exact words: “Blocks are not for throwing. I won’t let you throw blocks. All done.” Move the blocks out of reach now, stay close and calm, and offer holding or a quiet cuddle instead. Play can wait until they ask for it again.';
  if(physicalDangerSignal(message))return tip;
  if(storyRequestSignal(message)||/\brestaurant\b/i.test(message)){
@@ -1274,11 +1275,11 @@ function coachTurn(message,fallback,context=s,isOutcome=false,localOnly=false,ad
    persistConversation([...(s.conversation??[]),...privateRows(privateCategory,fallback,isOutcome?message:'')]);
    aiPending=coachQueue.length>0;render();void drainCoach();return;
   }
- const localByRule=localOnly||localOnlySignal(message)||siblingFightSignal(message)||throwingStopSignal(message)||tantrumTransitionSignal(message)||storyRequestSignal(message)||freezeCushionSignal(message)||guaranteeSignal(message)||/^not yet\b/i.test(message.trim())||/different game|what next|quieter|tell me a story|story please|restaurant/i.test(message);
+ const localByRule=localOnly||stopSignal(message)||localOnlySignal(message)||siblingFightSignal(message)||throwingStopSignal(message)||tantrumTransitionSignal(message)||storyRequestSignal(message)||freezeCushionSignal(message)||guaranteeSignal(message)||/^not yet\b/i.test(message.trim())||/different game|what next|quieter|tell me a story|story please|restaurant/i.test(message);
  const quotaPaused=quotaRemaining!==null&&quotaRemaining<=0;
  let text=fallback;
  const gameNow=context.intake?.stage==='play'?currentGame(context):null;
- if(gameNow&&!priorityReply(message)&&!text.includes(gameNow.title)&&!/story|all done|urgent safety|development question|both things at once|Blocks are not for throwing|step-by-step script|permission to stop/i.test(message))text+=' Next game inline below: '+gameNow.title+'.';
+ if(gameNow&&!stopSignal(message)&&!priorityReply(message)&&!text.includes(gameNow.title)&&!/story|all done|urgent safety|development question|both things at once|Blocks are not for throwing|step-by-step script|permission to stop/i.test(message))text+=' Next game inline below: '+gameNow.title+'.';
  if(quotaPaused&&!localByRule)text+=' (Live coach paused today, so this is a local reply — games still work.)';
  const assistant={role:'assistant',text,...(gameNow?{gameTitle:gameNow.title,cardSnapshot:{title:gameNow.title,setup:gameNow.setup,script:gameNow.script}}:{})};
  const rows=persistConversation([...(s.conversation??[]),{role:'user',text:message},assistant]);
@@ -1437,6 +1438,7 @@ D('note-form').onsubmit=e=>{
    const mats=matFlex.materials||['cushions','socks'].filter(w=>new RegExp('\\b'+w.replace(/s$/,'s?')+'\\b').test(note.toLowerCase())).join(' and ');
    if(mats)s={...s,flex:{...(s.flex||{}),materials:mats},intake:{...s.intake,interest:matFlex.interest||s.intake.interest}};
  }
+ if(stopSignal(note)&&!throwingStopSignal(note)){coachTurn(note,localCoachReply(s,note),s,false,true);return;}
  if(guaranteeSignal(note)){const game=guaranteeGame(s,note);s={...s,override:game,flex:game.flex};coachTurn(note,localCoachReply(s,note),s,false,true);return;}
  if(freezeCushionSignal(note)){const game=freezeCushionGame(s,note);s={...s,override:game,flex:game.flex};coachTurn(note,localCoachReply(s,note),s,false,true);return;}
  if(/^not yet\b/i.test(note.trim())){const game=flexibleGame(s,note,0);s={...s,override:game,flex:game.flex,intake:{...s.intake,interest:game.flex.interest}};coachTurn(note,'Not yet is useful information, not a failure — follow their lead, no pushing. You model the whole thing first, slowly, and they can watch, join late, or be all done; every one of those counts. '+game.title+' is on the card below. Say: '+game.script,s,false,true);return;}

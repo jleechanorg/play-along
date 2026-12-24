@@ -77,3 +77,22 @@ test('cleanCardText conjugates return/turn/ask for model cards', () => {
   assert.equal(cleanCardText('Then she return and he turn away'), 'Then she returns and he turns away');
   assert.equal(cleanCardText('Until they asks for more'), 'Until they ask for more');
 });
+
+test('not-yet prefix does not beat explicit done/sleepy stop', async () => {
+  const h = harness(base());
+  const a = await h.send('Not yet, she is done, sleepy and wiped out, no more');
+  assert.equal(h.fetches(), 0);
+  assert.equal(a.card, null);
+  assert.match(a.reply, /No new game/);
+  assert.doesNotMatch(a.reply, /peekaboo/i);
+});
+
+test('dist stop parity: done/sleepy gets stop reply before not-yet/flex card', async () => {
+  const { readFileSync } = await import('node:fs');
+  const dist = readFileSync(new URL('../../dist/index.html', import.meta.url), 'utf8');
+  assert.match(dist, /if\(stopSignal\(message\)&&!throwingStopSignal\(message\)\)return 'All done/);
+  const submit = dist.slice(dist.indexOf("D('note-form').onsubmit"));
+  const stopAt = submit.indexOf('stopSignal(note)');
+  const notYetAt = submit.indexOf("/^not yet\\b/i.test(note.trim())");
+  assert.ok(stopAt >= 0 && notYetAt > stopAt, 'dist submit checks stop before not-yet card');
+});

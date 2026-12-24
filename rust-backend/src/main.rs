@@ -3402,6 +3402,9 @@ fn pronoun_mirror(a: &Ask, answer: &mut Answer) {
             ("scream", "screams"), ("supply", "supplies"),
             ("pretend", "pretends"), ("signal", "signals"),
             ("wind", "winds"), ("pop", "pops"), ("stir", "stirs"),
+            ("light", "lights"), ("respond", "responds"),
+            ("connect", "connects"), ("enjoy", "enjoys"),
+            ("play", "plays"), ("use", "uses"), ("mouth", "mouths"),
         ] {
             *field = if base.contains(' ') {
                 replace_words(field, &[(base, sform)])
