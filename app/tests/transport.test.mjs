@@ -129,3 +129,49 @@ test('nonintegral compound ages never poison the integer request age', async () 
     }
   }
 });
+
+test('current wire message respects the Rust 1200-byte UTF-8 cap without splitting a code point', () => {
+  const cases = [
+    ['x'.repeat(1201), 'x'.repeat(1200)],
+    ['界'.repeat(401), '界'.repeat(400)],
+    ['x'.repeat(1196) + '🙂z', 'x'.repeat(1196) + '🙂'],
+    ['x'.repeat(1197) + '🙂z', 'x'.repeat(1197)],
+    ['x'.repeat(1197) + '\ud800z', 'x'.repeat(1197) + '\ufffd'],
+    ['hello🙂', 'hello🙂'],
+  ];
+  for (const [text, expected] of cases) {
+    const ask = buildAsk([{ role: 'user', content: text }], DEFAULT_SESSION, 'turn-utf8-message');
+    assert.equal(ask.message, expected);
+    assert.ok(Buffer.byteLength(ask.message, 'utf8') <= 1200);
+    assert.ok(ask.message.isWellFormed(), 'Rust must receive valid Unicode');
+  }
+});
+
+test('long ordinary Unicode input uses one valid request; a private suffix stays local before clipping', async () => {
+  const posts = [], saved = [];
+  const session = { ...DEFAULT_SESSION, ageMonths: 18, ageKnown: true };
+  const model = createAssistantChatModel({
+    apiBase: '', guestId: 'guest-1234567890', getSession: () => session,
+    onSession: value => saved.push(value), sleepFn: async () => {},
+    fetchFn: async (url, init) => {
+      posts.push({ url, body: JSON.parse(init.body) });
+      return new Response(JSON.stringify({ reply: 'Try a quiet game.', card: null }));
+    },
+  });
+  const run = async (id, content) => {
+    for await (const _ of model.run({
+      messages: [{ role: 'user', id, content }],
+      abortSignal: new AbortController().signal, runConfig: {}, context: {},
+    })) { /* Consume the reply. */ }
+  };
+  const prefix = '界'.repeat(401);
+  await run('ordinary-unicode', prefix);
+  assert.deepEqual(posts.map(x => x.url), ['/api/chat']);
+  assert.equal(posts[0].body.message, '界'.repeat(400));
+  assert.equal(Buffer.byteLength(posts[0].body.message, 'utf8'), 1200);
+  assert.equal(posts[0].body.age_months, 18);
+  const before = saved.length;
+  await run('private-tail', prefix + ' My child has a fever.');
+  assert.equal(posts.length, 1, 'full-input privacy check must precede message clipping');
+  assert.equal(saved.length, before);
+});

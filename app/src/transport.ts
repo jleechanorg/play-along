@@ -52,6 +52,21 @@ export function outcomeOf(message: Msg | undefined): Outcome | undefined {
   return action.id === 'tried' || action.id === 'unknown' ? 'notyet' : action.id;
 }
 
+// Rust validates message.len(), which counts UTF-8 bytes, not JS code units.
+// Iterate whole Unicode scalars without requiring a native TextEncoder.
+function clipMessageForWire(text: string): string {
+  let bytes = 0;
+  let clipped = '';
+  for (const scalar of text) {
+    const cp = scalar.codePointAt(0)!;
+    const width = cp <= 0x7f ? 1 : cp <= 0x7ff ? 2 : cp <= 0xffff ? 3 : 4;
+    if (bytes + width > 1200) break;
+    clipped += cp >= 0xd800 && cp <= 0xdfff ? '\uFFFD' : scalar;
+    bytes += width;
+  }
+  return clipped;
+}
+
 export function buildAsk(messages: readonly Msg[], s: Session, turnId: string) {
   const users = messages.filter(m => m.role === 'user');
   const last = users[users.length - 1];
@@ -75,7 +90,7 @@ export function buildAsk(messages: readonly Msg[], s: Session, turnId: string) {
   }
   const outcome = outcomeOf(last);
   return {
-    turn_id: turnId, message: msgText(last).slice(0, 1200),
+    turn_id: turnId, message: clipMessageForWire(msgText(last)),
     age_months: Math.min(36, Math.max(6, s.ageMonths)), track: s.track,
     rung: Math.min(6, Math.max(1, s.rung)),
     ...(s.interest ? { interest: s.interest.slice(0, 120) } : {}),
