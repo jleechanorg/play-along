@@ -426,3 +426,38 @@ test('sharing a restored unpaired surrogate normalizes only malformed text and k
   assert.equal(new URL(share.url).searchParams.get('age'), '18');
   assert.equal(sharePlayLink({ ...restored, ageKnown: false }, 'https://example.test/'), 'https://example.test/');
 });
+
+test('native saved conversation clipping stays scalar-safe at the existing 1200-unit boundary', async () => {
+  const exact = 'x'.repeat(1198) + '🙂';
+  const crossing = 'y'.repeat(1199);
+  const rows = [
+    { role: 'user', text: exact + 'z' },
+    { role: 'assistant', text: crossing + '🙂z', gameTitle: 'Ordinary title 🙂' },
+    { role: 'user', text: 'ready\ud800 and \udc00' },
+    { role: 'assistant', text: 'Ordinary reply 🙂' },
+    ...privateRows,
+  ];
+  const expected = [
+    { ...rows[0], text: exact },
+    { ...rows[1], text: crossing },
+    { ...rows[2], text: 'ready\ufffd and \ufffd' },
+    rows[3],
+  ];
+  const disk = nativeDisk(), writes = [];
+  disk.set(CONVERSATION_KEY, JSON.stringify(rows));
+  const backend = {
+    async getItem(key) { return disk.get(key) ?? null; },
+    async setItem(key, value) { writes.push([key, value]); disk.set(key, value); },
+    async removeItem(key) { disk.delete(key); },
+  };
+  const store = createResilientStore(backend);
+  const restored = await hydrateNativeSession(store, () => { throw new Error('must retain guest'); });
+  assert.equal(restored.guestId, nativeGuest);
+  assert.deepEqual(restored.conversation, expected);
+  assert.deepEqual(writes, [], 'passive restore does not rewrite saved state');
+  saveNativeConversation(store, [], rows);
+  const persisted = JSON.parse(disk.get(CONVERSATION_KEY));
+  assert.deepEqual(persisted, expected);
+  assert.ok(persisted.every(row => row.text.length <= 1200 && row.text.isWellFormed()));
+  assert.deepEqual(JSON.parse(JSON.stringify(boundConversation(rows))), expected);
+});

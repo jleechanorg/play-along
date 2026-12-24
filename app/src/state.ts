@@ -112,7 +112,7 @@ export function boundConversation(rows: readonly Row[], maxRows = 40, maxBytes =
     kept.push(r);
   }
   let out = kept.filter(r => r && (r.role === 'user' || r.role === 'assistant') && typeof r.text === 'string' && r.text.trim())
-    .map(r => ({ role: r.role, text: r.text.slice(0, 1200), ...(clean(r.gameTitle, 120) ? { gameTitle: clean(r.gameTitle, 120) } : {}) }))
+    .map(r => ({ role: r.role, text: clipUnicodeUnits(r.text, 1200), ...(clean(r.gameTitle, 120) ? { gameTitle: clean(r.gameTitle, 120) } : {}) }))
     .slice(-maxRows);
   while (out.length && JSON.stringify(out).length > maxBytes) out = out.slice(2);
   return out;
