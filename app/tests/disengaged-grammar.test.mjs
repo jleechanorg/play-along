@@ -1,0 +1,79 @@
+import test from 'node:test'; import assert from 'node:assert';
+import { localTurn, mirrorPronouns } from '../src/logic.ts';
+import { createAssistantChatModel, cleanCardText } from '../src/assistantAdapter.ts';
+
+// Varied-parent reject: disengaged he-grammar / done-sleepy.
+// mirrorPronouns converted they->he/she without verb agreement for
+// return/turn/ask (and template verbs drift/invent/scream/supply),
+// producing "if he return", "if he turn away", "until she ask".
+
+function harness(session) {
+  let fetches = 0;
+  const model = createAssistantChatModel({
+    apiBase: '', guestId: 'guest-1234567890', sleepFn: async () => {},
+    getSession: () => session, onSession: (s) => { session = s; },
+    fetchFn: async () => { fetches++; throw new Error('local turn must not fetch'); },
+  });
+  const history = [];
+  const send = async (text) => {
+    history.push({ id: 'u' + history.length, role: 'user', content: [{ type: 'text', text }] });
+    const out = [];
+    for await (const x of model.run({ messages: [...history], abortSignal: new AbortController().signal })) out.push(x);
+    const last = out[out.length - 1].content;
+    const reply = last[0].text;
+    const card = last.find(p => p.type === 'tool-call')?.args ?? null;
+    history.push({ id: 'a' + history.length, role: 'assistant',
+      content: card ? [{ type: 'text', text: reply }, { type: 'tool-call', toolName: 'game_card', args: card }]
+        : [{ type: 'text', text: reply }] });
+    return { reply, card };
+  };
+  return { send, fetches: () => fetches };
+}
+const base = (extra = {}) => ({ ageMonths: 36, ageKnown: true, track: 'social_pretend', rung: 3, interest: 'dinosaurs', ...extra });
+
+test('disengaged he grammar; done sleepy wiped is calm, no new peekaboo', async () => {
+  const h = harness(base());
+  const a = await h.send('He walked away and turned his back');
+  assert.equal(h.fetches(), 0);
+  assert.match(a.card.play, /if he returns/);
+  assert.match(a.card.play, /if he turns away/i);
+  assert.doesNotMatch(a.reply + a.card.play, /\bhe (return|turn)\b/);
+  const b = await h.send('She is done, sleepy and wiped out, no more');
+  assert.equal(h.fetches(), 0);
+  assert.equal(b.card, null);
+  assert.match(b.reply, /No new game/);
+  assert.match(b.reply, /hold her/);
+  assert.match(b.reply, /until she asks/);
+  assert.doesNotMatch(b.reply, /peekaboo|she ask\b/i);
+});
+
+test('mirrorPronouns conjugates template verbs, guards modals and nouns', () => {
+  assert.equal(mirrorPronouns('Only if they return on their own. If they turn away again, stop.', 'he'),
+    'Only if he returns on his own. If he turns away again, stop.');
+  assert.equal(mirrorPronouns('Play can wait until they ask for it again.', 'she'),
+    'Play can wait until she asks for it again.');
+  assert.equal(mirrorPronouns('End whenever they drift. They supply the problem; a line they invent.', 'she'),
+    'End whenever she drifts. She supplies the problem; a line she invents.');
+  assert.equal(mirrorPronouns('Buckle snugly even while they scream.', 'he'),
+    'Buckle snugly even while he screams.');
+  assert.equal(mirrorPronouns('If they just look, wait. If they gently knock, copy.', 'he'),
+    'If he just looks, wait. If he gently knocks, copy.');
+  assert.match(mirrorPronouns("If they aren't into it right now, stop.", 'she'), /she isn't into it/);
+  // Governed verbs stay base form.
+  assert.equal(mirrorPronouns('So he can return when ready.', 'he'), 'So he can return when ready.');
+  assert.equal(mirrorPronouns('He can listen and return later.', 'he'), 'He can listen and return later.');
+  assert.equal(mirrorPronouns('He must listen and return later.', 'he'), 'He must listen and return later.');
+  assert.equal(mirrorPronouns('Let him turn the page.', 'he'), 'Let him turn the page.');
+  // Nouns are not verbs.
+  assert.equal(mirrorPronouns('Wait for his turn, then her ask is clear.', 'he'),
+    'Wait for his turn, then her ask is clear.');
+  assert.doesNotMatch(mirrorPronouns('He enjoys songs and turn-taking games.', 'he'), /turns-taking/);
+  // Twins / unstated keep they-forms through localTurn.
+  const twins = localTurn('Twins walked away and turned their backs', { start: 0, ageMonths: 36 });
+  assert.doesNotMatch(twins.reply + (twins.card?.play || ''), /\b(he|she) (returns|turns)\b/);
+});
+
+test('cleanCardText conjugates return/turn/ask for model cards', () => {
+  assert.equal(cleanCardText('Then she return and he turn away'), 'Then she returns and he turns away');
+  assert.equal(cleanCardText('Until they asks for more'), 'Until they ask for more');
+});

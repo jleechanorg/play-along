@@ -119,10 +119,10 @@ export function cleanCardText(text: string): string {
     .replace(/\badd exactly one step: a two-step instruction they say back[^.]*\./gi, 'Stretch it once: first clap once together, then freeze — and let them pick the next move.')
     .replace(/\btwo-(?:part|step) instruction:\s*\.?/gi, 'First clap once together, then freeze.')
     .replace(/\bKeep the same mechanic[^.]*\./gi, 'Play it again together, a little slower.')
-    .replace(/\bthey (moves|walks|leans|answers|rests|hums|reaches|looks|watches|tries|loves|wants|says|goes|claps|taps|stomps|freezes|whispers|points|chooses|counts|pushes|pats|waves|settles|breathes|relaxes|joins|copies|starts|stops|rebuilds|knocks|stacks|tiptoes|hides|peeks|pours|drives|sings|dances|builds|carries|rolls|crashes)\b/gi,
+    .replace(/\bthey (moves|walks|leans|answers|rests|hums|reaches|looks|watches|tries|loves|wants|says|goes|claps|taps|stomps|freezes|whispers|points|chooses|counts|pushes|pats|waves|settles|breathes|relaxes|joins|copies|starts|stops|rebuilds|knocks|stacks|tiptoes|hides|peeks|pours|drives|sings|dances|builds|carries|rolls|crashes|returns|turns|asks|drifts|invents|screams|supplies)\b/gi,
       (_m, v: string) => 'they ' + v.replace(/ies$/i, 'y').replace(/(s|x|z|ch|sh)es$/i, '$1').replace(/s$/i, ''))
     .replace(/\bthem (breathing|settling|relaxing|leaning)\b/gi, 'their $1')
-    .replace(/\b(she|he) (rebuild|knock|stack|tiptoe|hide|peek|pour|drive|sing|dance|build|stomp|carry|roll|crash|move|walk|clap|tap|freeze|whisper|point|choose|count|push|pat|wave|settle|join|copy|start|stop)\b/gi,
+    .replace(/\b(she|he) (rebuild|knock|stack|tiptoe|hide|peek|pour|drive|sing|dance|build|stomp|carry|roll|crash|move|walk|clap|tap|freeze|whisper|point|choose|count|push|pat|wave|settle|join|copy|start|stop|return|turn|ask|drift|invent|scream|supply)(?![-\w])/gi,
       (_m, pron: string, v: string) => pron + ' ' + (/y$/i.test(v) && !/[aeiou]y$/i.test(v) ? v.replace(/y$/i, 'ies') : /(s|x|z|ch|sh)$/i.test(v) ? v + 'es' : v + 's'))
     .replace(/\s*[—–-]\s*\./g, '.')
     .replace(/:\s*\./g, '.')

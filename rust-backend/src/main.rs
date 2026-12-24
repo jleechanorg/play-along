@@ -3343,7 +3343,10 @@ fn pronoun_mirror(a: &Ask, answer: &mut Answer) {
         // them away" (beads) must not mirror to "put her away".
         const ITEM_PHRASES: &[&str] = &["put them away", "take them away",
             "move them away", "keep them away", "skip them",
-            "tip them back", "put it away", "take it away"];
+            "tip them back", "put it away", "take it away",
+            // Noun compound, never the verb: "he turn" phrase
+            // replacement must not yield "turns-taking".
+            "turn-taking"];
         for (i, phrase) in ITEM_PHRASES.iter().enumerate() {
             *field = replace_ci(field, phrase,
                 &format!("\u{e000}{i}\u{e001}"));
@@ -3355,6 +3358,7 @@ fn pronoun_mirror(a: &Ask, answer: &mut Answer) {
         }
         *field = replace_words(field, &[
             ("they're", be), ("they are", &format!("{subj} is")),
+            ("they aren't", &format!("{subj} isn't")),
             ("they", subj), ("them", obj), ("their", poss),
             ("theirs", poss),
         ]);
@@ -3393,12 +3397,23 @@ fn pronoun_mirror(a: &Ask, answer: &mut Answer) {
             ("jump", "jumps"), ("spin", "spins"),            ("giggle", "giggles"), ("laugh", "laughs"),
             ("crawl", "crawls"), ("walk", "walks"), ("run", "runs"), ("stay", "stays"),
             ("settle", "settles"), ("rest", "rests"),
+            ("return", "returns"), ("turn", "turns"), ("ask", "asks"),
+            ("drift", "drifts"), ("invent", "invents"),
+            ("scream", "screams"), ("supply", "supplies"),
+            ("pretend", "pretends"), ("signal", "signals"),
+            ("wind", "winds"), ("pop", "pops"), ("stir", "stirs"),
         ] {
             *field = if base.contains(' ') {
                 replace_words(field, &[(base, sform)])
             } else {
+                // Direct subject+verb, plus adverb-intervening forms
+                // ("if they just look" -> "if he just looks").
                 replace_words(field, &[
                     (&format!("{subj} {base}"), &format!("{subj} {sform}")),
+                    (&format!("{subj} just {base}"),
+                        &format!("{subj} just {sform}")),
+                    (&format!("{subj} gently {base}"),
+                        &format!("{subj} gently {sform}")),
                 ])
             };
         }
@@ -13205,6 +13220,21 @@ let repair = repair_text(&bodies, 1);
         pronoun_mirror(&ask("She loves blocks", 30), &mut lean);
         assert!(lean.card.watch_for.contains("leaning"), "{}", lean.card.watch_for);
         assert!(!lean.card.watch_for.contains("leansing"), "{}", lean.card.watch_for);
+        // Disengaged/stop grammar: return/turn/ask conjugate, adverb
+        // forms conjugate, aren't -> isn't, turn-taking stays a noun.
+        let mut stop = answer(
+            "All done - hold them, you're done. No new game. Cuddle as long as they want; play can wait until they ask for it again. Only if they return on their own; if they turn away again, stop. If they just look, wait. If they aren't into it, stop. He enjoys turn-taking games.".into(),
+            "Optional later".into(),
+            "Sit side by side. Say: \"All done is okay.\"".into(),
+            "Notice settling nearby.");
+        pronoun_mirror(&ask("He walked away and turned his back", 36), &mut stop);
+        assert!(stop.reply.contains("until he asks"), "{}", stop.reply);
+        assert!(stop.reply.contains("if he returns"), "{}", stop.reply);
+        assert!(stop.reply.contains("if he turns away"), "{}", stop.reply);
+        assert!(stop.reply.contains("If he just looks"), "{}", stop.reply);
+        assert!(stop.reply.contains("If he isn't into it"), "{}", stop.reply);
+        assert!(stop.reply.contains("turn-taking"), "{}", stop.reply);
+        assert!(!stop.reply.contains("turns-taking"), "{}", stop.reply);
         // Hide cue instead of stomp: hide variant, deduped, no stomp card.
         let mut hide = ask("She wants the dinosaur to hide instead of stomp, we have blocks", 30);
         hide.interest = Some("dinosaurs and blocks".into());

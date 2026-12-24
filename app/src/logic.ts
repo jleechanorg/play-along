@@ -1083,15 +1083,21 @@ export function mirrorPronouns(text: string, pronoun: 'he'|'she'|'they'): string
  t=t.replace(/\bthey (sat|listened|played|laughed|rested|snuggled) together\b/gi,
    (_m,v:string)=>subj+' '+v.toLowerCase()+' with a friend');
  t=t.replace(/\bthey're\b/gi,subj+"'s").replace(/\bthey are\b/gi,subj+' is')
+  .replace(/\bthey aren't\b/gi,subj+" isn't").replace(/\btheirs\b/gi,poss)
   .replace(/\btheir\b/gi,poss).replace(/\bthem\b/gi,obj).replace(/\bthey\b/gi,subj);
- const verbs: Record<string,string>={offer:'offers',choose:'chooses',settle:'settles',move:'moves',join:'joins',copy:'copies',count:'counts',pick:'picks',lead:'leads',want:'wants',look:'looks',reach:'reaches',watch:'watches',try:'tries',say:'says',wave:'waves',pat:'pats',push:'pushes',freeze:'freezes',whisper:'whispers',point:'points',answer:'answers',rest:'rests',lean:'leans',relax:'relaxes',start:'starts',stop:'stops',keep:'keeps',take:'takes',make:'makes',give:'gives',show:'shows',tell:'tells',build:'builds',roar:'roars',march:'marches',clap:'claps',tap:'taps',sway:'sways',eat:'eats',hide:'hides',find:'finds',carry:'carries',sort:'sorts',roll:'rolls',hold:'holds',need:'needs',seem:'seems',feel:'feels',love:'loves',enjoy:'enjoys',connect:'connects',mouth:'mouths',use:'uses',play:'plays',like:'likes',do:'does',stand:'stands',sit:'sits',go:'goes',come:'comes',get:'gets',put:'puts',have:'has',sing:'sings',dance:'dances',peek:'peeks',pour:'pours',follow:'follows',crash:'crashes',wiggle:'wiggles',splash:'splashes',climb:'climbs',jump:'jumps',spin:'spins',giggle:'giggles',laugh:'laughs',crawl:'crawls',walk:'walks',run:'runs',stomp:'stomps',breathe:'breathes',stay:'stays'};
+ const verbs: Record<string,string>={offer:'offers',choose:'chooses',settle:'settles',move:'moves',join:'joins',copy:'copies',count:'counts',pick:'picks',lead:'leads',want:'wants',look:'looks',reach:'reaches',watch:'watches',try:'tries',say:'says',wave:'waves',pat:'pats',push:'pushes',freeze:'freezes',whisper:'whispers',point:'points',answer:'answers',rest:'rests',lean:'leans',relax:'relaxes',start:'starts',stop:'stops',keep:'keeps',take:'takes',make:'makes',give:'gives',show:'shows',tell:'tells',build:'builds',roar:'roars',march:'marches',clap:'claps',tap:'taps',sway:'sways',eat:'eats',hide:'hides',find:'finds',carry:'carries',sort:'sorts',roll:'rolls',hold:'holds',need:'needs',seem:'seems',feel:'feels',love:'loves',enjoy:'enjoys',connect:'connects',mouth:'mouths',use:'uses',play:'plays',like:'likes',do:'does',stand:'stands',sit:'sits',go:'goes',come:'comes',get:'gets',put:'puts',have:'has',sing:'sings',dance:'dances',peek:'peeks',pour:'pours',follow:'follows',crash:'crashes',wiggle:'wiggles',splash:'splashes',climb:'climbs',jump:'jumps',spin:'spins',giggle:'giggles',laugh:'laughs',crawl:'crawls',walk:'walks',run:'runs',stomp:'stomps',breathe:'breathes',stay:'stays',return:'returns',turn:'turns',ask:'asks',drift:'drifts',invent:'invents',scream:'screams',supply:'supplies',knock:'knocks'};
  for(const [base,sform] of Object.entries(verbs)){
-   t=t.replace(new RegExp('\\b'+subj+' '+base+'\\b','gi'),subj+' '+sform);
+   // (?![-\w]) keeps nouns like "turn-taking" from conjugating.
+   t=t.replace(new RegExp('\\b'+subj+' '+base+'(?![-\\w])','gi'),subj+' '+sform);
+   // Adverb between subject and verb: "if they just look" mirrors to
+   // "if he just looks", never "if he just look".
+   t=t.replace(new RegExp('\\b'+subj+' (just|gently) '+base+'(?![-\\w])','gi'),
+     (_m:string,adv:string)=>subj+' '+adv.toLowerCase()+' '+sform);
    // Conjugate a coordinated second verb only when it is not governed
    // by a modal/infinitive: "so he can listen, point, or whisper"
    // keeps whisper; "he stomps and freeze" becomes freezes.
-   t=t.replace(new RegExp('\\b('+subj+' [^.!?]{0,60}?\\b(?:and|or) )'+base+'\\b','gi'),
-     (m:string,pre:string)=>/\b(?:can|could|will|would|should|may|might|to|let|lets|help|helps)\b/i.test(pre)?m:pre+sform);
+   t=t.replace(new RegExp('\\b('+subj+' [^.!?]{0,60}?\\b(?:and|or) )'+base+'(?![-\\w])','gi'),
+     (m:string,pre:string)=>/\b(?:can|could|will|would|should|may|might|must|shall|to|let|lets|help|helps)\b/i.test(pre)?m:pre+sform);
  }
  t=t.replace(/(^|[.!?]["”']?\s+)(he|she)\b/g,(_m,pre,pr)=>pre+pr.charAt(0).toUpperCase()+pr.slice(1));
  if(authority)t=t.replace(/\u0001AUTHORITY\u0001/g,authority);
