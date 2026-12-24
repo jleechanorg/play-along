@@ -535,7 +535,13 @@ export function createAssistantChatModel(opts: {
         }
       }
       if (!isLocalAnswer) answer = dedupeAnswer(answer, previousCards(msgs), session.interest, { silent: streamed, ageMonths: session.ageMonths, constraints: session.constraints, outcome, note: text });
-      opts.onCard?.(answer.card);
+      // The runtime applies each yielded update before asking for the next one.
+      // Publish the active card only after the final update is consumed. Stop
+      // during reveal (or before the runtime accepts that update) keeps the
+      // previously active card, including for a cancelled cardless reply.
+      const publishCard = () => {
+        if (!abortSignal.aborted && (!opts.canRun || opts.canRun())) opts.onCard?.(answer.card);
+      };
 
       if (streamed) {
         // Sentences already arrived live; attach the card with no
@@ -547,6 +553,7 @@ export function createAssistantChatModel(opts: {
             ? [{ type: 'text', text: answer.reply }, gameCardPart(answer.card, 'game-card-' + turnId)]
             : [{ type: 'text', text: answer.reply }],
         };
+        publishCard();
         return;
       }
       const chunks = revealChunks(answer.reply);
@@ -563,6 +570,7 @@ export function createAssistantChatModel(opts: {
         };
         if (!last && step) await wait(step);
       }
+      publishCard();
     },
   };
 }

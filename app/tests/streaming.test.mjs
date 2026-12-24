@@ -348,3 +348,89 @@ test('adapter: failed explicit help outcome retains the scaffolded local card, o
     else assert.doesNotMatch(script, /Together, slowly\. I start, you finish/);
   }
 });
+
+
+test('adapter: stopping a progressive reveal leaves the prior active card', async () => {
+  const ctl = new AbortController();
+  const calls = [];
+  const prior = { title: 'Previously visible game' };
+  let active = prior;
+  const model = createAssistantChatModel({
+    apiBase: '', guestId: 'guest-1234567890', getSession: session,
+    sleepFn: async () => {}, streamingSupported: false,
+    fetchFn: async url => { calls.push(url); return new Response(JSON.stringify(ANSWER)); },
+    onCard: card => { active = card; },
+  });
+  const gen = model.run({ messages: [msg('user', 'hi')], abortSignal: ctl.signal, runConfig: {}, context: {} });
+  const first = await gen.next();
+  assert.match(first.value.content[0].text, /▍$/);
+  const activeBeforeStop = active;
+  ctl.abort();
+  assert.equal((await gen.next()).done, true);
+  assert.strictEqual(activeBeforeStop, prior, 'unseen card must not become active during reveal');
+  assert.strictEqual(active, prior, 'Stop preserves the last visible card/outcome association');
+  assert.deepEqual(calls, ['/api/chat']);
+});
+
+test('adapter: card activation follows accepted final update on JSON and SSE', async () => {
+  for (const streamingSupported of [false, true]) {
+    for (const card of [ANSWER.card, null]) {
+      const response = { ...ANSWER, card };
+      const calls = [], published = [];
+      const model = createAssistantChatModel({
+        apiBase: '', guestId: 'guest-1234567890', getSession: session,
+        sleepFn: async () => {}, streamingSupported,
+        fetchFn: async url => {
+          calls.push(url);
+          return streamingSupported
+            ? sseResponse([sentence('What a fun hiding game.'), sse('answer', response)])
+            : new Response(JSON.stringify(response));
+        },
+        onCard: value => { published.push(value); },
+      });
+      const gen = model.run({ messages: [msg('user', 'hi')], abortSignal: new AbortController().signal, runConfig: {}, context: {} });
+      let final;
+      for (;;) {
+        const next = await gen.next();
+        if (next.done) break;
+        assert.deepEqual(published, [], 'runtime has not applied this update yet');
+        if (!next.value.content[0].text.endsWith('▍')) final = next.value.content;
+      }
+      assert.ok(final);
+      assert.equal(published.length, 1, 'one activation after final consumption');
+      assert.deepEqual(published[0], card ? final.find(part => part.type === 'tool-call').args : null);
+      assert.deepEqual(calls, [streamingSupported ? '/api/chat/stream' : '/api/chat']);
+    }
+  }
+});
+
+test('adapter: Stop before accepting final card or cardless update does not replace prior card', async () => {
+  for (const streamingSupported of [false, true]) {
+    for (const card of [ANSWER.card, null]) {
+      const ctl = new AbortController();
+      const prior = { title: 'Visible prior game' };
+      let active = prior;
+      const response = { ...ANSWER, card };
+      const model = createAssistantChatModel({
+        apiBase: '', guestId: 'guest-1234567890', getSession: session,
+        streamingSupported, sleepFn: async () => {},
+        fetchFn: async () => streamingSupported
+          ? sseResponse([sentence('What a fun hiding game.'), sse('answer', response)])
+          : new Response(JSON.stringify(response)),
+        onCard: value => { active = value; },
+      });
+      const gen = model.run({ messages: [msg('user', 'hi')], abortSignal: ctl.signal, runConfig: {}, context: {} });
+      for (;;) {
+        const next = await gen.next();
+        assert.equal(next.done, false);
+        if (!next.value.content[0].text.endsWith('▍')) {
+          // The pinned runtime checks abort before applying the yielded update.
+          ctl.abort();
+          await gen.return();
+          break;
+        }
+      }
+      assert.strictEqual(active, prior, 'discarded final update must not alter active card');
+    }
+  }
+});
