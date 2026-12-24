@@ -957,7 +957,7 @@ function persistConversation(rows){
  while(s.conversation.length&&JSON.stringify(s).length>79000)s={...s,conversation:s.conversation.slice(2)};
  return s.conversation;
 }
-function emergencySignal(m){return /\b(?:swallowed|choking|poison|bleeding|seizure|not breathing|trouble breathing|hit (?:his|her|their) head|fell off|alone in the (?:bath|bathtub)|boiling water)\b/i.test(String(m));}
+function emergencySignal(m){return /\b(?:swallowed|choking|poison|bleeding|seizure|not breathing|trouble breathing|hit (?:his|her|their) head|fell off|alone in the (?:bath|bathtub)|boiling water|unresponsive|limp|blue lips|lips are blue|can'?t breathe|struggling to breathe|allergic reaction|anaphylaxis)\b/i.test(String(m));}
 function dangerousThing(m){if(resolvedSafetySignal(m))return false;return /\b(?:coins?|plastic bags?|marbles?|pills?|medicine|button batteries|batteries|hot water|hot stove|stove ?top|burner|oven|boiling|sharp|broken glass|small parts|beads?|small magnets?|magnets?|knives|knife|bleach|cords?|balloons?|blind cords?|string|rope|chemicals?|cleaning)\b/i.test(String(m));}
 function dangerousMaterial(m){
  const t=String(m||'');
@@ -1018,12 +1018,19 @@ function privateTurnCategory(message){
     ||pastaDrainSignal(message)||waterCookingSignal(message)||smallScoopHazard(message))return 'Safety question';
   const m=String(message||'').toLowerCase().replace(/[’‘]/g,"'");
   if(/\b(?:full name|home address|(?:his|her|their|(?:my|our) (?:child|toddler|baby|son|daughter|kid)(?:'s)?) name is|(?:she|he|they|my child|my toddler) (?:is|are) named|phone number|email address|date of birth|what data do you (?:store|keep|save)|data do you store|should i tell you (?:his|her|their|my)|store about my child|privacy|delete (?:my|our) data)\b/.test(m)
-  ||/\b(?:she|he|they|(?:my|our) (?:child|toddler|baby|son|daughter|kid|\d{1,2}[- ]month[- ]old)) (?:was|were) born on\s+(?:\d{1,4}[\/.-]\d{1,2}\b|\d{1,2}(?:st|nd|rd|th)? (?:of )?(?:jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|jun(?:e)?|jul(?:y)?|aug(?:ust)?|sep(?:t(?:ember)?)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?)\b|(?:jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|jun(?:e)?|jul(?:y)?|aug(?:ust)?|sep(?:t(?:ember)?)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?)\.? \d{1,2}\b)/.test(m))return 'Private details';
+  ||/\b(?:she|he|they|(?:my|our) (?:child|toddler|baby|son|daughter|kid|\d{1,2}[- ]month[- ]old)) (?:was|were) born on\s+(?:\d{1,4}[\/.-]\d{1,2}\b|\d{1,2}(?:st|nd|rd|th)? (?:of )?(?:jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|jun(?:e)?|jul(?:y)?|aug(?:ust)?|sep(?:t(?:ember)?)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?)\b|(?:jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|jun(?:e)?|jul(?:y)?|aug(?:ust)?|sep(?:t(?:ember)?)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?)\.? \d{1,2}\b)/.test(m)
+  ||/\b(?:do|does|did|will|would) you (?:ever )?(?:keep|save|store|collect|retain|record)\b[^?.]{0,40}\b(?:name|school|photos?|pictures?|medical|health|address)\b/.test(m)
+  ||/\b(?:do|does|did|will|would) you (?:ever )?(?:keep|save|store|collect|retain|record) (?:any )?(?:records?|data|information|info|details?) (?:about|on|with|for)\b[^?.]{0,30}\b(?:her|him|them|my|our|child|toddler|name|school|medical|photos?)\b/.test(m)
+  ||/\bwhat (?:else )?(?:do|does|will|would) you (?:keep|save|store|collect|retain|record)\b(?:[^?.]{0,30}\babout (?:her|him|them|my|our)\b|[^?.]{0,50}\b(?:photos?|medical|name|school|records?|data|info)\b)/.test(m)
+  ||/\b(?:is|are|was|were)\b[^?.]{0,50}\b(?:school name|her name|his name|their name|photos?|pictures?|medical|records?|data)\b[^?.]{0,30}\b(?:saved|stored|kept|recorded|uploaded|in the cloud|on (?:a|the) server|online)\b/.test(m)
+  ||/\bshould i (?:share|tell|give|send|upload)\b[^?.]{0,30}\b(?:with you|to you|here)\b/.test(m)
+  ||/\bshould i share (?:her|his|their) (?:name|school|photos?|medical|details?)\b/.test(m)
+  ||/\b(?:do|does|will|would) you (?:share|send|upload|sell)\b[^?.]{0,40}\b(?:data|info|information|photos?|name|school|medical|records?)\b/.test(m))return 'Private details';
   return null;
 }
 function privateReply(message,state,category){
   return category==='Private details'
-    ? 'Please keep names, contact details and other personal information out of this demo. You can tell me an age or what they like playing with, without identifying them.'
+    ? 'Good question — please don\'t share their full name, home address, date of birth, school, photos, or medical details here; PlayAlong never needs them. In plain language: your session and chat are saved in this browser on this device. If you sign in with Google, an optional cloud backup of that progress is saved to your account so another device can load it, and you can erase it with the delete-saved control. Ordinary play messages may be sent to the AI model service to write the reply; safety, developmental-concern, medical, and privacy messages like this one are answered on this device only, are not sent to the model or the server, and their details are excluded from the saved conversation and cloud backup. Just an age and a favorite toy is plenty.'
     : safetyMouthSignal(message)&&!combinedBeadsClimbSignal(message)?adaptation(message,state)||localCoachReply(state,message):localCoachReply(state,message);
 }
 function privateRows(category,reply,receipt=''){
