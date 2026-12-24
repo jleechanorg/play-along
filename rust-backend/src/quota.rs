@@ -196,17 +196,6 @@ pub fn service_doc(project: &str, day: u64) -> String {
 pub fn principal_doc(project: &str, day: u64, uid: &str) -> String {
     format!("{}/principals/{}", service_doc(project, day), hash_uid(uid))
 }
-fn int_field(doc: Option<&Value>, name: &str) -> usize {
-    doc.and_then(|d| d.pointer(&format!("/fields/{name}/integerValue")))
-        .and_then(|v| v.as_str()).and_then(|s| s.parse().ok()).unwrap_or(0)
-}
-fn turn_ids(doc: Option<&Value>) -> Option<Vec<String>> {
-    let d = doc?;
-    Some(d.pointer("/fields/turn_ids/arrayValue/values")
-        .and_then(|v| v.as_array()).map(|a| a.iter()
-            .filter_map(|x| x.get("stringValue").and_then(|s| s.as_str()).map(str::to_owned)).collect())
-        .unwrap_or_default())
-}
 fn fields(service_used: usize, distinct: usize, expire: &str) -> Value {
     json!({"service_used":{"integerValue":service_used.to_string()},
         "distinct_principals":{"integerValue":distinct.to_string()},
@@ -232,30 +221,8 @@ pub fn expire_rfc3339(day: u64) -> String {
     format!("{y:04}-{m:02}-{d:02}T00:00:00Z")
 }
 
-/// Map :batchGet results to (service, principal) by document name.
-/// Firestore does NOT guarantee batchGet response order matches request order,
-/// so positional parsing could silently swap/reset counts. Entries are
-/// {"found":{"name":...}} or {"missing":"<name>"}; unmatched names ignored.
-pub fn map_batch_get(got: &Value, svc_name: &str, prin_name: &str) -> (Option<Value>, Option<Value>) {
-    let mut svc = None;
-    let mut prin = None;
-    if let Some(entries) = got.as_array() {
-        for e in entries {
-            if let Some(found) = e.get("found") {
-                match found.get("name").and_then(|n| n.as_str()) {
-                    Some(n) if n == svc_name => svc = Some(found.clone()),
-                    Some(n) if n == prin_name => prin = Some(found.clone()),
-                    _ => {}
-                }
-            }
-            // "missing" entries carry the name and simply leave the slot None.
-        }
-    }
-    (svc, prin)
-}
-
-/// A refund may be confirmed only by an exact result for each requested
-/// document. Missing/duplicate/malformed results are not absent turn IDs.
+/// Observe exact results by document name, never by response order.
+/// Missing/duplicate/malformed results do not establish absence.
 fn exact_batch_result<'a>(got: &'a Value, name: &str) -> Option<Option<&'a Value>> {
     let mut result = None;
     for entry in got.as_array()? {
@@ -280,8 +247,11 @@ fn exact_field_value<'a>(value: &'a Value, tag: &str) -> Option<&'a Value> {
     obj.get(tag)
 }
 
-fn verified_refund_state(got: &Value, svc_name: &str, prin_name: &str)
-    -> Option<(usize, usize, Vec<String>)> {
+fn verified_quota_state(got: &Value, svc_name: &str, prin_name: &str)
+    -> Option<(usize, usize, Option<Vec<String>>)> {
+    // Exactly one observation per requested document; extra/unknown rows
+    // cannot be silently ignored as valid empty state.
+    if got.as_array()?.len() != 2 { return None; }
     let service = exact_batch_result(got, svc_name)?;
     let principal = exact_batch_result(got, prin_name)?;
     let (used, distinct) = match service {
@@ -310,7 +280,7 @@ fn verified_refund_state(got: &Value, svc_name: &str, prin_name: &str)
         || ids.iter().collect::<std::collections::HashSet<_>>().len() != ids.len() {
         return None;
     }
-    Some((used, distinct, ids))
+    Some((used, distinct, principal.map(|_| ids)))
 }
 
 struct CachedToken { url: String, deadline: Instant, token: String }
@@ -448,25 +418,19 @@ impl FirestoreQuota {
                 _ => TxnOutcome::Fatal(QuotaError::Unavailable),
             };
         }
-        let (svc_owned, prin_owned) = map_batch_get(&got, &svc, &prin);
-        let svc_doc = svc_owned.as_ref();
-        let prin_doc = prin_owned.as_ref();
-        let (service_used, distinct, refund_ids) = if refund {
-            match verified_refund_state(&got, &svc, &prin) {
-                Some(observed) => observed,
-                None => {
-                    self.log_failure("refund_readback", attempt, refund, Some(code), None);
-                    self.rollback(token, &txn).await;
-                    return TxnOutcome::Fatal(QuotaError::Unavailable);
-                }
+        let (service_used, distinct, observed_ids) = match verified_quota_state(&got, &svc, &prin) {
+            Some(observed) => observed,
+            None => {
+                self.log_failure(if refund { "refund_readback" } else { "reserve_readback" },
+                                 attempt, refund, Some(code), None);
+                self.rollback(token, &txn).await;
+                return TxnOutcome::Fatal(QuotaError::Unavailable);
             }
-        } else {
-            (int_field(svc_doc, "service_used"), int_field(svc_doc, "distinct_principals"), Vec::new())
         };
         let expire = expire_rfc3339(day);
         let kind = if guest { "guest" } else { "parent" };
         let (new_service, new_distinct, ids) = if refund {
-            match plan_refund(service_used, &refund_ids, turn_id) {
+            match plan_refund(service_used, observed_ids.as_deref().unwrap_or(&[]), turn_id) {
                 RefundPlan::Commit { service_used: s, turn_ids: ids } => (s, distinct, ids),
                 RefundPlan::Noop { used, service_used: s } => {
                     self.rollback(token, &txn).await;
@@ -474,7 +438,7 @@ impl FirestoreQuota {
                 }
             }
         } else {
-            match plan_reserve(service_used, distinct, turn_ids(prin_doc).as_deref(),
+            match plan_reserve(service_used, distinct, observed_ids.as_deref(),
                                limit, turn_id, may_have_committed) {
                 Ok(ReservePlan::Commit(o)) => (o.service_used, o.distinct_principals, o.turn_ids),
                 Ok(ReservePlan::AlreadyCommitted { used, service_used: s }) => {
@@ -560,10 +524,10 @@ impl FirestoreQuota {
             json!({"documents":[&svc, &prin]}), self.call_timeout(deadline)).await
             .map_err(|_| QuotaError::Unavailable)?;
         if code != 200 { return Err(QuotaError::Unavailable); }
-        let (svc_doc, prin_doc) = map_batch_get(&got, &svc, &prin);
-        let used = turn_ids(prin_doc.as_ref()).map_or(0, |v| v.len());
-        Ok(status_json(used, limit, uid.starts_with("guest:"),
-            int_field(svc_doc.as_ref(), "service_used")))
+        let (service_used, _, observed_ids) =
+            verified_quota_state(&got, &svc, &prin).ok_or(QuotaError::Unavailable)?;
+        let used = observed_ids.as_ref().map_or(0, Vec::len);
+        Ok(status_json(used, limit, uid.starts_with("guest:"), service_used))
     }
 }
 #[cfg(test)]
@@ -600,28 +564,21 @@ mod tests {
             "service_used":{"integerValue":"117"},"distinct_principals":{"integerValue":"3"}}}});
         let prin_found = json!({"found":{"name":prin,"fields":{
             "turn_ids":{"arrayValue":{"values":[{"stringValue":"t1"},{"stringValue":"t2"}]}}}}});
-        // Reversed order (principal first): positional parsing would read
-        // service_used=0 and reset the cap; name mapping must not.
+        // Reversed order must yield the same observed counts.
         for got in [json!([prin_found.clone(), svc_found.clone()]),
                     json!([svc_found.clone(), prin_found.clone()])] {
-            let (s, p) = map_batch_get(&got, &svc, &prin);
-            assert_eq!(int_field(s.as_ref(), "service_used"), 117);
-            assert_eq!(int_field(s.as_ref(), "distinct_principals"), 3);
-            assert_eq!(turn_ids(p.as_ref()).unwrap().len(), 2);
+            assert_eq!(verified_quota_state(&got, &svc, &prin),
+                Some((117, 3, Some(vec!["t1".to_owned(), "t2".to_owned()]))));
         }
-        // Missing principal + found service, and vice versa, either order.
-        let got = json!([{"missing":prin}, svc_found.clone()]);
-        let (s, p) = map_batch_get(&got, &svc, &prin);
-        assert_eq!(int_field(s.as_ref(), "service_used"), 117);
-        assert!(p.is_none());
-        let got = json!([prin_found, {"missing":svc}]);
-        let (s, p) = map_batch_get(&got, &svc, &prin);
-        assert!(s.is_none());
-        assert_eq!(turn_ids(p.as_ref()).unwrap().len(), 2);
-        // Unknown names ignored; empty/garbage -> both None.
+        assert_eq!(verified_quota_state(&json!([{"missing":prin}, svc_found]), &svc, &prin),
+            Some((117, 3, None)));
+        // A principal without its day document is inconsistent.
+        assert_eq!(verified_quota_state(&json!([prin_found, {"missing":svc}]), &svc, &prin), None);
+        assert_eq!(verified_quota_state(&json!([{"missing":svc},{"missing":prin}]), &svc, &prin),
+            Some((0, 0, None)));
         let got = json!([{"found":{"name":"projects/p/databases/(default)/documents/other/1","fields":{}}}]);
-        assert_eq!(map_batch_get(&got, &svc, &prin), (None, None));
-        assert_eq!(map_batch_get(&json!({}), &svc, &prin), (None, None));
+        assert_eq!(verified_quota_state(&got, &svc, &prin), None);
+        assert_eq!(verified_quota_state(&json!({}), &svc, &prin), None);
     }
     #[test] fn status_shape() {
         let s = status_json(3, 10, true, 119);
@@ -706,6 +663,9 @@ mod tests {
     #[derive(Clone, PartialEq, Debug)]
     enum CommitBehavior { Apply, Abort, ApplyAfterDelayMs(u64), Fail500 }
 
+    #[derive(Clone, Copy)]
+    enum BatchReadFault { Partial, Duplicate, WrongDocument, MalformedField }
+
     #[derive(Default)]
     struct Fake {
         service_used: usize, distinct: usize, turn_ids: Vec<String>,
@@ -714,6 +674,7 @@ mod tests {
         token_fetches: usize, commit_script: VecDeque<CommitBehavior>,
         begin_delay_ms: u64,
         malformed_batch_get: bool,
+        batch_read_fault: Option<BatchReadFault>,
     }
 
     fn spawn_fake(fake: Fake) -> (String, Arc<Mutex<Fake>>) {
@@ -792,7 +753,16 @@ mod tests {
                 json!({"found":{"name":prin_name,"fields":{"turn_ids":{"arrayValue":
                     {"values":f.turn_ids.iter().map(|i| json!({"stringValue":i})).collect::<Vec<_>>()}}}}})
             } else { json!({"missing":prin_name}) };
-            return (200, json!([svc, prin]));
+            let reply = match f.batch_read_fault {
+                Some(BatchReadFault::Partial) => json!([svc]),
+                Some(BatchReadFault::Duplicate) => json!([svc.clone(), svc]),
+                Some(BatchReadFault::WrongDocument) => json!([svc, {"missing":"other"}]),
+                Some(BatchReadFault::MalformedField) =>
+                    json!([{"found":{"name":svc_name,"fields":{"service_used":{"stringValue":"120"},
+                        "distinct_principals":{"integerValue":"1"}}}}, prin]),
+                None => json!([svc, prin]),
+            };
+            return (200, reply);
         }
         if path.ends_with(":rollback") {
             f.rollbacks += 1;
@@ -998,12 +968,12 @@ mod tests {
     }
 
     #[test]
-    fn refund_requires_exact_and_well_formed_documents() {
+    fn quota_requires_exact_and_well_formed_documents() {
         let service = json!({"found":{"name":"svc","fields":{
             "service_used":{"integerValue":"3"},"distinct_principals":{"integerValue":"1"}}}});
         let principal = json!({"found":{"name":"prin","fields":{"turn_ids":{"arrayValue":{}}}}});
-        assert_eq!(verified_refund_state(&json!([service, principal]), "svc", "prin"), Some((3, 1, vec![])));
-        assert_eq!(verified_refund_state(&json!([{"missing":"svc"},{"missing":"prin"}]), "svc", "prin"), Some((0, 0, vec![])));
+        assert_eq!(verified_quota_state(&json!([service, principal]), "svc", "prin"), Some((3, 1, Some(vec![]))));
+        assert_eq!(verified_quota_state(&json!([{"missing":"svc"},{"missing":"prin"}]), "svc", "prin"), Some((0, 0, None)));
         for invalid in [
             json!([service]),
             json!([service, principal, {"missing":"prin"}]),
@@ -1016,7 +986,51 @@ mod tests {
             json!([{"found":{"name":"svc","fields":{"service_used":{"integerValue":"3"},"distinct_principals":{"integerValue":"1","nullValue":null}}}}, principal]),
             json!([{"missing":"svc"}, principal]),
         ] {
-            assert_eq!(verified_refund_state(&invalid, "svc", "prin"), None, "{invalid}");
+            assert_eq!(verified_quota_state(&invalid, "svc", "prin"), None, "{invalid}");
+        }
+    }
+
+    #[tokio::test]
+    async fn reserve_and_status_reject_unverified_reads_without_overwriting_counts() {
+        for fault in [None, Some(BatchReadFault::Partial), Some(BatchReadFault::Duplicate),
+                      Some(BatchReadFault::WrongDocument), Some(BatchReadFault::MalformedField)] {
+            let (base, state) = spawn_fake(Fake {
+                service_used: SERVICE_LIMIT, distinct: 1, turn_ids: vec!["old-turn".into()],
+                service_exists: true, principal_exists: true,
+                malformed_batch_get: fault.is_none(), batch_read_fault: fault,
+                ..Default::default() });
+            let q = fake_quota(&base);
+            let uid = "guest:fake-guest-0011";
+            assert_eq!(q.status(19, uid, 10).await, Err(QuotaError::Unavailable));
+            assert_eq!(q.reserve(19, uid, 10, "new-turn").await, Err(QuotaError::Unavailable));
+            let f = state.lock().unwrap();
+            assert_eq!(f.commits, 0);
+            assert_eq!(f.rollbacks, 1);
+            assert_eq!(f.service_used, SERVICE_LIMIT);
+            assert_eq!(f.distinct, 1);
+            assert_eq!(f.turn_ids, vec!["old-turn".to_string()]);
+        }
+    }
+
+    #[tokio::test]
+    async fn reserve_and_status_preserve_explicit_missing_and_found_empty_principals() {
+        for (service_exists, principal_exists, starting_distinct) in
+            [(false, false, 0), (true, false, 2), (true, true, 2)] {
+            let starting_used = if service_exists { 2 } else { 0 };
+            let (base, state) = spawn_fake(Fake {
+                service_exists, principal_exists, service_used: starting_used,
+                distinct: starting_distinct, ..Default::default() });
+            let q = fake_quota(&base);
+            let uid = "guest:fake-guest-0012";
+            let status = q.status(19, uid, 10).await.unwrap();
+            assert_eq!(status["used"], 0);
+            assert_eq!(status["service_remaining"], SERVICE_LIMIT - starting_used);
+            let result = q.reserve(19, uid, 10, "new-turn").await.unwrap();
+            assert_eq!(result["used"], 1);
+            assert_eq!(result["service_remaining"], SERVICE_LIMIT - starting_used - 1);
+            let f = state.lock().unwrap();
+            assert_eq!(f.commits, 1);
+            assert_eq!(f.distinct, starting_distinct + usize::from(!principal_exists));
         }
     }
 }
