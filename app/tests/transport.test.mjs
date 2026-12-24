@@ -1,5 +1,8 @@
 import test from 'node:test'; import assert from 'node:assert';
-import { buildAsk, parseAnswer, QUICK_REPLIES, outcomeOf } from '../src/transport.ts';
+import { buildAsk, parseAnswer, QUICK_REPLIES, outcomeOf, updateSession } from '../src/transport.ts';
+import { parseAgeMonths } from '../src/logic.ts';
+import { DEFAULT_SESSION, loadSession, saveSession } from '../src/state.ts';
+import { createAssistantChatModel } from '../src/assistantAdapter.ts';
 test('buildAsk maps session+history, clamps age/rung', () => {
   const a = buildAsk([{role:'user',content:'hi'},{role:'assistant',content:'hello'},{role:'user',content:'more'}],
     {ageMonths:99,track:'memory',rung:9,interest:'cats'}, 'turn-1234567890');
@@ -34,4 +37,64 @@ test('only four explicit per-message outcome intents authorize the wire enum', (
     assert.equal(buildAsk([tapped],s,'turn-id').outcome,['alone','help','notyet','notyet'][i]);
     assert.equal(buildAsk([tapped,typed],s,'turn-id').outcome,undefined);
   }
+});
+
+test('compound ages match legacy web before individual months or years', () => {
+  const cases = [
+    ['My child is 2 years and 6 months old', 30],
+    ['She is two years and six months old, likes blocks', 30],
+    ['A year and six months, please', 18],
+    ['He is 2 yrs 6 mos old', 30],
+    ['My child is one year five months old', 17],
+    ['My child is 18 months old', 18],
+    ['My child is 2 years old', 24],
+    ['one year', 12],
+    ['We only have 2 minutes', null],
+  ];
+  for (const [text, months] of cases) {
+    assert.equal(parseAgeMonths(text), months, text);
+  }
+});
+
+test('compound age persists and supplies the correct bounded next-request age', () => {
+  const data = new Map();
+  const store = { getItem: k => data.get(k) ?? null, setItem: (k, v) => data.set(k, v), removeItem: k => data.delete(k) };
+  const session = updateSession({ ...DEFAULT_SESSION }, 'My child is 2 years and 6 months old');
+  assert.equal(session.ageKnown, true);
+  saveSession(store, session);
+  const restored = loadSession(store);
+  assert.equal(restored.ageMonths, 30);
+  assert.equal(buildAsk([{ role: 'user', content: 'A game please' }], restored, 'turn-compound-age').age_months, 30);
+  const older = updateSession({ ...restored }, 'My child is 3 years and 6 months old');
+  assert.equal(older.ageMonths, 36, 'existing upper age cap remains');
+});
+
+test('private compound-age concern stays local and never changes the next-request age', async () => {
+  let current = { ...DEFAULT_SESSION, ageMonths: 12, ageKnown: true };
+  const saved = [], calls = [];
+  const model = createAssistantChatModel({
+    apiBase: '', guestId: 'guest-1234567890', getSession: () => current,
+    sleepFn: async () => {},
+    onSession: session => { current = session; saved.push(session); },
+    fetchFn: async (url, init) => {
+      calls.push({ url, body: JSON.parse(init.body) });
+      return new Response(JSON.stringify({ reply: 'Try a quiet game.', card: null }));
+    },
+  });
+  const run = async messages => {
+    const updates = [];
+    for await (const update of model.run({ messages, abortSignal: new AbortController().signal, runConfig: {}, context: {} })) updates.push(update);
+    return updates;
+  };
+  const concern = { role: 'user', id: 'concern', content: 'My child is 2 years and 6 months old. She has a fever.' };
+  const updates = await run([concern]);
+  assert.ok(updates.length > 0, 'existing local guidance remains');
+  assert.deepEqual(calls, []);
+  assert.deepEqual(saved, []);
+  assert.equal(current.ageMonths, 12);
+  await run([concern, { role: 'assistant', content: updates.at(-1).content[0].text }, { role: 'user', id: 'ordinary', content: 'A game please' }]);
+  assert.deepEqual(calls.map(x => x.url), ['/api/chat']);
+  assert.equal(calls[0].body.age_months, 12);
+  assert.doesNotMatch(JSON.stringify(calls[0].body), /fever|6 months old/i);
+  assert.equal(saved.length, 1);
 });

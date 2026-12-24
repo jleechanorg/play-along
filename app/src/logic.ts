@@ -24,6 +24,9 @@ export function parseMonths(raw: string): number | null{
  * quieter please" -> 14, "He's 2 and only says a few words" -> 24. */
 export function parseAgeMonths(raw: string): number | null {
   const t = String(raw || '').toLowerCase().replace(/[’‘]/g, "'");
+  // Match the whole compound age before either component, as on legacy web.
+  const compound = t.match(/\b(?:a|one|two|three|four|\d+(?:\.\d+)?)\s*(?:years?|yrs?)\s+(?:and\s+)?(?:\d+|one|two|three|four|five|six|seven|eight|nine|ten|eleven)\s*(?:months?|mos?)\b/i);
+  if (compound) return parseMonths(compound[0].replace(/^a\s+/, 'one '));
   const monthOld = t.match(/\b(\d{1,2})\s*[- ]months?[- ]old\b/);
   if (monthOld) { const n = Number(monthOld[1]); if (n >= 1 && n <= 60) return n; }
   const yearOld = t.match(/\b(\d(?:\.\d+)?)\s*[- ]years?[- ]old\b/);
