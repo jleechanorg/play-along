@@ -182,6 +182,15 @@ test('compact fractional ages are refused at parse, session and wire boundaries'
     assert.equal(parse('2y6m'), 30);
     assert.equal(parse('1.5y6m'), 24);
   }
+  for (const prefix of ['My child is ', "She's ", 'My daughter is ']) {
+    assert.equal(parseAgeMonths(prefix + '2.1y6m'), null);
+    assert.equal(parseAgeMonths(prefix + '2y6m'), 30);
+    assert.equal(parseAgeMonths(prefix + '1.5y6m'), 24);
+  }
+  assert.equal(parseAgeMonths('My child is 2'), 24);
+  assert.equal(parseAgeMonths('My child is 2 years and 6 months old'), 30);
+  assert.equal(parseAgeMonths('My child is 18 months old'), 18);
+  assert.equal(parseAgeMonths('I only have 2 minutes'), null);
   const initial = { ...DEFAULT_SESSION, ageMonths: 12, ageKnown: true };
   const kept = updateSession({ ...initial }, '2.1y6m');
   assert.equal(kept.ageMonths, 12);
@@ -211,16 +220,18 @@ test('compact invalid age remains unknown or keeps known age before a valid corr
         abortSignal: new AbortController().signal, runConfig: {}, context: {},
       })) { /* Consume the reply. */ }
     };
-    await run('invalid-compact', '2.1y6m');
-    assert.equal(current.ageMonths, 12);
-    assert.equal(current.ageKnown, ageKnown);
-    assert.deepEqual(calls.map(x => x.body.age_months), ageKnown ? [12] : []);
+    for (const invalid of ['2.1y6m', 'My child is 2.1y6m']) {
+      await run('invalid-compact-' + calls.length + invalid, invalid);
+      assert.equal(current.ageMonths, 12);
+      assert.equal(current.ageKnown, ageKnown);
+    }
+    assert.deepEqual(calls.map(x => x.body.age_months), ageKnown ? [12, 12] : []);
     const before = saved.length, dispatched = calls.length;
     await run('private-compact', 'My child is 2y6m. She has a fever.');
     assert.equal(calls.length, dispatched);
     assert.equal(saved.length, before);
     assert.equal(current.ageMonths, 12);
-    await run('valid-compact', '2y6m');
+    await run('valid-compact', 'My child is 2y6m');
     assert.equal(current.ageMonths, 30);
     assert.equal(current.ageKnown, true);
     assert.equal(calls.at(-1).body.age_months, 30);

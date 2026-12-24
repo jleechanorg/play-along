@@ -34,6 +34,9 @@ export function parseAgeMonths(raw: string): number | null {
     // A fractional month is not an exact age for the integer wire field.
     return Number.isInteger(months) ? months : null;
   }
+  // An explicit compact age after a child-age prefix precedes the bare-year fallback.
+  const compact = t.match(/\b(?:he's|she's|hes|shes|he is|she is|they're|they are|my (?:child|kid|baby|son|daughter) is|just turned|turned)\s+(\d+(?:\.\d+)?\s*y\s*\d+\s*m)\b/);
+  if (compact) return parseMonths(compact[1]);
   const monthOld = t.match(/\b(\d{1,2})\s*[- ]months?[- ]old\b/);
   if (monthOld) { const n = Number(monthOld[1]); if (n >= 1 && n <= 60) return n; }
   const yearOld = t.match(/\b(\d(?:\.\d+)?)\s*[- ]years?[- ]old\b/);
