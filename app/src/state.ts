@@ -1,6 +1,7 @@
 // Pure parity state: guest identity, session persistence, child mode.
 // Storage is injected (web localStorage or hydrated native AsyncStorage)
 // so this module stays testable with no RN imports.
+import { clipUnicodeUnits } from './unicode.ts';
 import { storyText, localTurnSignal, sensitiveReplySignal } from './logic.ts';
 import { OUTCOME_RECEIPT_LIMIT, validOutcomeReceiptId, type Session, type Track } from './transport.ts';
 
@@ -11,7 +12,7 @@ export const SESSION_KEY = 'playalong:session:v1';
 // adapter ask for age instead of silently playing as a 36-month-old.
 export const DEFAULT_SESSION: Session = { ageMonths: 24, track: 'communication', rung: 2, interest: 'playing together', ageKnown: false };
 const TRACKS: Track[] = ['memory', 'communication', 'problem_solving', 'social_pretend'];
-const clean = (v: unknown, max: number) => typeof v === 'string' ? v.replace(/[\u0000-\u001f\u007f]/g, ' ').trim().slice(0, max) || undefined : undefined;
+const clean = (v: unknown, max: number) => typeof v === 'string' ? clipUnicodeUnits(v.replace(/[\u0000-\u001f\u007f]/g, ' ').trim(), max) || undefined : undefined;
 
 // Server accepts guest ids matching /^[A-Za-z0-9_-]{16,64}$/ (dist parity).
 export function validGuestId(id: unknown): id is string { return typeof id === 'string' && /^[A-Za-z0-9_-]{16,64}$/.test(id); }
@@ -84,7 +85,7 @@ export function parseShareLink(search: string, base: Session): Session | null {
     if (q.get('play') !== '1') return null;
     const age = Number(q.get('age'));
     if (!validDeliberateAge(age)) return null;
-    const interest = String(q.get('interest') || 'a favorite toy').replace(/[<>"']/g, '').trim().slice(0, 120) || 'a favorite toy';
+    const interest = clipUnicodeUnits(String(q.get('interest') || 'a favorite toy').replace(/[<>"']/g, '').trim(), 120) || 'a favorite toy';
     return sanitizeSession({ ...base, ageMonths: Math.min(36, Math.round(age)), interest, ageKnown: true });
   } catch { return null; }
 }

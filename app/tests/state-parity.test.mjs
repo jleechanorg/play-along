@@ -388,3 +388,41 @@ test('legacy fractional age is unknown, never rounded into a confirmed age or sh
   assert.equal(sanitizeSession({ ageMonths: 30 }).ageKnown, undefined);
   assert.equal(sanitizeSession({ ageMonths: 48, ageKnown: true }).ageMonths, 36);
 });
+
+test('sharing an ordinary typed or imported emoji interest keeps the existing cap without a URI error', () => {
+  const known = { ...DEFAULT_SESSION, ageMonths: 18, ageKnown: true };
+  const base = 'https://example.test/';
+  for (const [interest, expected] of [
+    ['x'.repeat(119) + '🙂z', 'x'.repeat(119)],
+    ['x'.repeat(118) + '🙂z', 'x'.repeat(118) + '🙂'],
+    ['soft toys 🙂', 'soft toys 🙂'],
+  ]) {
+    const entered = updateSession({ ...known }, 'My child likes ' + interest);
+    const imported = parseShareLink('?play=1&age=18&interest=' + encodeURIComponent(interest), known);
+    for (const session of [entered, imported, { ...known, interest }]) {
+      const store = mem();
+      saveSession(store, session);
+      const restored = loadSession(store);
+      const msg = shareMessage(restored, base);
+      assert.equal(restored.interest, expected);
+      assert.ok(restored.interest.isWellFormed());
+      assert.ok(msg.text.isWellFormed());
+      assert.equal(new URL(msg.url).searchParams.get('interest'), expected);
+      assert.equal(parseShareLink(new URL(msg.url).search, known).interest, expected);
+      assert.equal(new URL(msg.url).searchParams.get('age'), '18');
+    }
+  }
+});
+
+test('sharing a restored unpaired surrogate normalizes only malformed text and keeps other session fields', () => {
+  const store = mem();
+  const previous = { ageMonths: 18, ageKnown: true, track: 'memory', rung: 3, interest: 'blocks\ud800 and balls\udc00', note: 'played\ud800', materials: 'soft toys\udc00', constraints: 'quiet\ud800' };
+  store.setItem(SESSION_KEY, JSON.stringify(previous));
+  const restored = loadSession(store);
+  const share = shareMessage(restored, 'https://example.test/');
+  assert.deepEqual(restored, { ...previous, interest: 'blocks\ufffd and balls\ufffd', note: 'played\ufffd', materials: 'soft toys\ufffd', constraints: 'quiet\ufffd' });
+  assert.ok(share.text.isWellFormed());
+  assert.equal(new URL(share.url).searchParams.get('interest'), 'blocks\ufffd and balls\ufffd');
+  assert.equal(new URL(share.url).searchParams.get('age'), '18');
+  assert.equal(sharePlayLink({ ...restored, ageKnown: false }, 'https://example.test/'), 'https://example.test/');
+});

@@ -1,6 +1,7 @@
 // Pure adapter: chat messages + PlayAlong session -> Rust Ask; Answer JSON
 // validation. UI-runtime specific streaming lives in assistantAdapter.ts;
 // the Rust backend returns one JSON document (reply + game card), not SSE.
+import { clipUnicodeUnits } from './unicode.ts';
 import { parseAgeMonths, interestUpdate, localTurnSignal, sensitiveReplySignal, developmentalConcern, medicalSignal, injectionSignal, privacySignal, mergeConstraints, cleanInterestCandidate, parseFlex, fixPronounGrammar, repairTruncatedPlay, playIsTruncated } from './logic.ts';
 
 export type Track = 'memory' | 'communication' | 'problem_solving' | 'social_pretend';
@@ -33,25 +34,12 @@ export function msgText(m: Msg): string {
   return msgParts(m).filter(p => p.type === 'text').map(p => p.text ?? '').join('');
 }
 
-// Preserve ancillary fields' existing UTF-16 budgets without cutting a
-// surrogate pair in half. Normalize an already-unpaired surrogate (e.g.
-// legacy restored profile text) before JSON serialization for Rust.
-function clipWireUnits(text: string, maxUnits: number): string {
-  let clipped = '';
-  for (const scalar of text) {
-    if (clipped.length + scalar.length > maxUnits) break;
-    const cp = scalar.codePointAt(0)!;
-    clipped += cp >= 0xd800 && cp <= 0xdfff ? '\uFFFD' : scalar;
-  }
-  return clipped;
-}
-
 export function previousCards(messages: readonly Msg[]): string[] {
   const out: string[] = [];
   for (const m of messages) for (const part of msgParts(m)) {
     if (part.type === 'tool-call' && part.toolName === 'game_card') {
       const t = (part.args as Partial<GameCardData> | undefined)?.title;
-      if (typeof t === 'string' && t.trim()) out.push(clipWireUnits(t.trim(), 85));
+      if (typeof t === 'string' && t.trim()) out.push(clipUnicodeUnits(t.trim(), 85));
     }
   }
   return out.slice(-6);
@@ -99,7 +87,7 @@ export function buildAsk(messages: readonly Msg[], s: Session, turnId: string) {
     kept.push(prior[i]);
   }
   for (const m of kept.slice(-6).reverse()) {
-    const text = clipWireUnits(msgText(m).replace(/[\u0000-\u001f\u007f]/g, ' '), Math.min(280, budget));
+    const text = clipUnicodeUnits(msgText(m).replace(/[\u0000-\u001f\u007f]/g, ' '), Math.min(280, budget));
     if (text.trim()) { history.unshift({ role: m.role === 'assistant' ? 'assistant' : 'user', text }); budget -= text.length; }
   }
   const outcome = outcomeOf(last);
@@ -107,10 +95,10 @@ export function buildAsk(messages: readonly Msg[], s: Session, turnId: string) {
     turn_id: turnId, message: clipMessageForWire(msgText(last)),
     age_months: Math.min(36, Math.max(6, s.ageMonths)), track: s.track,
     rung: Math.min(6, Math.max(1, s.rung)),
-    ...(s.interest ? { interest: clipWireUnits(s.interest, 120) } : {}),
-    ...(s.note ? { note: clipWireUnits(s.note, 240) } : {}), history,
+    ...(s.interest ? { interest: clipUnicodeUnits(s.interest, 120) } : {}),
+    ...(s.note ? { note: clipUnicodeUnits(s.note, 240) } : {}), history,
     previous_cards: previousCards(kept), // same privacy boundary as text history
-    ...((s.constraints || s.materials) ? { constraints: clipWireUnits([s.constraints, s.materials ? 'only have ' + s.materials : ''].filter(Boolean).join('; '), 160) } : {}),
+    ...((s.constraints || s.materials) ? { constraints: clipUnicodeUnits([s.constraints, s.materials ? 'only have ' + s.materials : ''].filter(Boolean).join('; '), 160) } : {}),
     ...(outcome ? { outcome } : {}),
   };
 }

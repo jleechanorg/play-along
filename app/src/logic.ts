@@ -1,5 +1,6 @@
 // Pure PlayAlong logic extracted verbatim from dist/index.html (Expo logic port).
 // No React, DOM, storage, or network dependencies. Parity: app/tests/logic-parity.test.mjs
+import { clipUnicodeUnits } from './unicode.ts';
 export interface Flex { minutes?: number; energy?: 'calm' | 'big'; materials?: string; mode?: 'no-toy'; months?: number; interest?: string; noMaterials?: boolean; zeroPrep?: boolean; }
 export interface LogicState { flex?: Flex; intake?: { interest?: string }; start: number; storyVariant?: number; ageMonths?: number; ageKnown?: boolean; outcome?: 'alone' | 'help' | 'notyet'; constraints?: string; prevTitles?: readonly string[]; }
 export interface Game { track: number; title: string; prompt: string; script: string; watch: string; why: string; }
@@ -221,7 +222,7 @@ export function cleanInterestCandidate(raw: string): string | null {
  if(/^(?:it|that|this|the game|playing|together|a little story|a story|story|a game|a song|again|quieter|no materials|no toys?|not yet|did it alone|with help)\b/.test(x))return null;
  if(/\b(?:this time|no materials|not into it)\b/.test(x))return null;
  if(/\b(?:i'?m|i am|failing|terrible|bad (?:mum|mom|parent)|guilt|lap|leaning|melting down|tantrum)\b/.test(x))return null;
- return x.slice(0,120);
+ return clipUnicodeUnits(x,120);
 }
 
 export function interestUpdate(note: string): string | null{
