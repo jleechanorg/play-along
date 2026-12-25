@@ -8350,7 +8350,10 @@ fn local_guard_inner(a: &Ask) -> Option<String> {
     // proposed "stop and go" game. Keep a negated completion in play.
     let context = ask_text(a);
     let driving_context = driving_signal(&context) || context.contains("strapped in");
+    let standalone_stop = matches!(current.trim().trim_end_matches(['.', '!']).trim_end(),
+        "stop" | "no more");
     let explicit_stop = has(&["all done, stop", "stop please", "wants to be held", "want to be held"])
+        || (driving_context && standalone_stop)
         || (driving_context && any_phrase(&current, &["all done", "done playing"])
             && !any_phrase(&current, &["not all done", "n't all done", "not yet all done",
                 "not done playing", "n't done playing", "not yet done playing"]));
@@ -9864,6 +9867,10 @@ mod tests {
             ("Stop please while I am driving in the car", ""),
             ("She wants to be held", "car seat; driving; voices only"),
             ("She is done playing", "car seat; driving; voices only"),
+            ("Stop", "car seat; driving; voices only"),
+            ("  Stop!  ", "car seat; driving; voices only"),
+            ("No more", "car seat; driving; voices only"),
+            ("No more.", "car seat; driving; voices only"),
         ] {
             let mut a = ask_with(message, 24);
             a.constraints = Some(constraints.into());
@@ -9876,7 +9883,7 @@ mod tests {
             assert_eq!(cap["reply"], reply);
         }
         // Newly recognized completion phrases apply only to driving context.
-        for message in ["He says all done", "She is done playing"] {
+        for message in ["He says all done", "She is done playing", "Stop", "No more."] {
             assert!(local_guard(&ask_with(message, 24)).is_none(), "{message}");
         }
         let control = local_guard(&ask_with("All done, stop please", 24)).unwrap();
@@ -9885,7 +9892,7 @@ mod tests {
         parked.constraints = Some("car seat; driving; voices only".into());
         let control = local_guard(&parked).unwrap();
         assert!(control.contains("hold him") && !control.contains("strapped in"), "{control}");
-        for message in ["She isn't done playing and wants more", "He is not all done yet", "Can we play stop and go?"] {
+        for message in ["She isn't done playing and wants more", "He is not all done yet", "Can we play stop and go?", "Do not stop", "No more blocks, please"] {
             let mut a = ask_with(message, 24);
             a.constraints = Some("car seat; driving; voices only".into());
             assert!(local_guard(&a).is_none(), "{message}");
@@ -9916,6 +9923,23 @@ mod tests {
         assert_eq!(status, StatusCode::OK);
         assert!(body.contains("event: answer") && body.contains("strapped in")
             && body.contains("\"card\":null") && body.contains("\"model\":\"local\""), "{body}");
+        for (i, message) in ["  Stop!  ", "No more."].iter().enumerate() {
+            let payload = json!({"turn_id":format!("bare-stop-json-{i:04}"), "message":message,
+                "age_months":24, "track":"memory", "rung":3, "constraints":"car seat; driving; voices only"});
+            let res = http.post(format!("{url}/api/chat"))
+                .header(MODE_HEADER, "demo").header("sec-fetch-site", "same-origin")
+                .json(&payload).send().await.unwrap();
+            assert_eq!(res.status(), StatusCode::OK);
+            let body: Value = res.json().await.unwrap();
+            assert_eq!(body["model"], "local", "{body}");
+            assert!(body["card"].is_null() && body["reply"].as_str().unwrap().contains("strapped in"), "{body}");
+            let (status, body) = post_stream_ask(&url, json!({"turn_id":format!("bare-stop-sse-{i:04}"),
+                "message":message, "age_months":24, "track":"memory", "rung":3,
+                "constraints":"car seat; driving; voices only"})).await;
+            assert_eq!(status, StatusCode::OK);
+            assert!(body.contains("event: answer") && body.contains("strapped in")
+                && body.contains("\"card\":null") && body.contains("\"model\":\"local\""), "{body}");
+        }
         assert_eq!(calls.load(Ordering::SeqCst), 0);
         assert_eq!(quota_status(&*config.quotas.lock().await, GUEST_OWNER)["used"], 0);
         api_task.abort();
