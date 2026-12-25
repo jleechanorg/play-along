@@ -70,12 +70,15 @@ const CONSTRAINT_MATERIALS=['cushions','socks','pillows','blanket','blocks'];
  * story/pretend mentions are never inventory. */
 function positiveMaterials(low: string): string[] {
   if (/\b(?:story|pretend|imagine|hypothetical\w*)\b/.test(low)) return [];
+  if (/\b(?:what if|tomorrow|in the wash|put (?:the |them |it )?away|don'?t want|do not want)\b/.test(low)) return [];
+  if (/\bhave to\b/.test(low)) return [];
   if (!/\b(?:only have|we have|just have|now have|have|only|using|with|across|now|loves?|likes?|into|freeze|got|found)\b/.test(low)) return [];
   return CONSTRAINT_MATERIALS.filter(w => {
     const item = w.replace(/s$/, 's?');
     if (!new RegExp('\\b' + item + '\\b').test(low)) return false;
     if (new RegExp('\\b(?:no|not|without|never)\\s+(?:a\\s+|any\\s+|the\\s+)?' + item + '\\b').test(low)) return false;
     if (new RegExp('\\bhave no\\s+' + item + '\\b').test(low)) return false;
+    if (new RegExp("(?:don'?t|do not|haven'?t|have not|no longer) have\\s+(?:a\\s+|any\\s+|the\\s+)?" + item + '\\b').test(low)) return false;
     // Blocks need possession framing: "build a nest with blocks" is a
     // game request, not a durable inventory declaration.
     if (w === 'blocks' && !/\b(?:have|only|using|now|got|found)\b/.test(low)) return false;
@@ -86,7 +89,8 @@ function positiveMaterials(low: string): string[] {
  * "hands-free now" is availability; "hands-free game please" is a
  * restriction and is parsed as voices only, never as availability. */
 function handsAvailableSignal(low: string): boolean {
-  return /\b(?:both hands (?:are )?free|hands (?:are )?free now|hands free now|hands-free now|can use (?:my )?hands|use hands now|not voices? only|no longer voices? only|voices? only no more)\b/.test(low);
+  if (/\bhands are not free\b/.test(low)) return false;
+  return /\b(?:both hands (?:are )?free|my hands are free|hands are free|hands (?:are )?free now|hands free now|hands-free now|hands free again|can use (?:both |my )?hands|use hands now|not voices? only|no longer (?:voices? only|hands full)|voices? only no more)\b/.test(low);
 }
 function voicesOnlySignal(low: string): boolean {
   if (handsAvailableSignal(low)) return false;
@@ -109,9 +113,9 @@ export function parseConstraints(note: string): string {
   if (voicesOnlySignal(low)) out.push('voices only');
   // Parent-subject hands-full only: "she's holding the baby doll" is the
   // child with a doll, and "hands full of blocks" is carrying, not busy.
-  if (/\b(?:my hands (?:are )?full|both hands (?:are )?(?:busy|full)|i'?m holding the baby|i am holding the baby)\b/.test(low)
+  if (!/\b(?:not|no longer|isn'?t|aren'?t|never)\b[^.,;]{0,20}\bhands full\b/.test(low) && (/\b(?:my hands (?:are )?full|both hands (?:are )?(?:busy|full)|i'?m holding the baby|i am holding the baby)\b/.test(low)
     || (/\bhands full\b/.test(low) && !/\bhands full of\b/.test(low))
-    || (/\bholding the baby\b/.test(low) && !/\b(?:she|he|they)(?:'s| is| are)? holding\b/.test(low) && !/\bbaby doll\b/.test(low)))
+    || (/\bholding the baby\b/.test(low) && !/\b(?:she|he|they)(?:'s| is| are)? holding\b/.test(low) && !/\bbaby doll\b/.test(low))))
     out.push('hands full');
   // Restrictive one-hand only; "one hand free" is capability.
   else if (/\b(?:one hand only|only one hand|one hand busy|other hand (?:is )?(?:busy|full|holding)|phone in one hand)\b/.test(low))
@@ -172,8 +176,42 @@ export function mergeConstraints(prev: string | undefined, note: string): string
     for (const x of [...set]) if (x.startsWith('materials:')) set.delete(x);
     if (hadVoicesOnly) set.add('voices only');
   }
+  // One hand free after hands-full/voices-only is a downgrade to the
+  // one-hand tier, not a stack.
+  if (/\bone hand free\b/.test(low) && (hadVoicesOnly || [...set].includes('hands full'))) {
+    set.delete('voices only'); set.delete('hands full'); set.add('one hand');
+  }
+  // Hands tier is mutually exclusive: voices-only > hands-full > one-hand.
+  if (set.has('voices only')) { set.delete('hands full'); set.delete('one hand'); }
+  else if (set.has('hands full')) set.delete('one hand');
+  // Materials named in the same breath as voices-only are suppressed;
+  // under a persisted voices-only, blocks (caregiver prop) are dropped
+  // but a later blanket for the child stays.
+  if (voicesOnlySignal(low)) for (const x of [...set]) if (x.startsWith('materials:')) set.delete(x);
+  if (set.has('voices only')) {
+    for (const x of [...set]) if (x.startsWith('materials:')) {
+      const kept = x.slice('materials:'.length).split(' and ').map(v => v.trim()).filter(v => v && v !== 'blocks');
+      set.delete(x);
+      if (kept.length) set.add('materials: ' + kept.join(' and '));
+    }
+  }
   if (set.has('no materials')) for (const x of [...set]) if (x.startsWith('materials:')) set.delete(x);
-  return set.size ? [...set].join('; ') : undefined;
+  // Whole-label cap at the 160-char wire bound: drop lowest-priority
+  // labels whole, never sever a token mid-word.
+  const dropOrder = ['wild energy', 'shy', 'seated', 'seated at a restaurant'];
+  let joined = [...set].join('; ');
+  for (const label of dropOrder) {
+    if (joined.length <= 160) break;
+    if (set.delete(label)) joined = [...set].join('; ');
+  }
+  for (const pred of [(x: string) => x.endsWith('minutes'), (x: string) => x.startsWith('counts to '),
+      (x: string) => x.startsWith('materials:'), (x: string) => x === 'no full-sentence demands',
+      (x: string) => x === 'both at the same time', (x: string) => x === 'no turn-taking']) {
+    if (joined.length <= 160) break;
+    for (const x of [...set]) if (pred(x)) set.delete(x);
+    joined = [...set].join('; ');
+  }
+  return set.size ? joined : undefined;
 }
 
 /** Explicit mechanic + material ask (freeze game with cushions): the
@@ -988,7 +1026,7 @@ export function contextAck(note: string): string{
  const t=String(note||'').toLowerCase(); const parts: string[]=[];
  if(/\b(?:skeptical|skeptic|doubt|not sure (?:this|it) works|does this (?:really )?work|will this work)\b/.test(t))parts.push('Fair to be skeptical — try this one small game and judge by what happens, no promises');
  const obj=statedPronoun(note)==='she'?'her':statedPronoun(note)==='he'?'him':'them';
- if(/\b(?:hands (?:are )?full|one hand|holding the baby|no hands|hands-free|voice only)\b/.test(t))parts.push('No hands needed with your hands full — stay seated and use voices only, nothing to fetch or hold');
+ if(/\b(?:hands (?:are )?full|one hand|holding the baby|no hands|hands-free|voices? only)\b/.test(t))parts.push('No hands needed with your hands full — stay seated and use voices only, nothing to fetch or hold');
  if(/\b(?:exhausted|wiped out|no energy|running on empty|sleep deprived|so tired|really tired)\b/.test(t))parts.push('You sound exhausted, so this asks as little of you as possible: stay seated, use your voice, and let '+obj+' do the moving — wiggling, rocking, or reaching, no walking needed');
  return parts.length?parts.join('. ')+'. ':'';
 }

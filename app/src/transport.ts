@@ -161,7 +161,7 @@ export function updateSession(s: Session, text: string, outcome?: Outcome): Sess
     const flex = parseFlex(text);
     if (flex.materials) s.materials = flex.materials;
     else if (flex.interest && /\b(?:cushions?|socks?|pillows?)\b/i.test(flex.interest)) s.materials = flex.interest;
-    if (/\b(?:no materials|no toys?|hands and voices only)\b/i.test(text)) s.materials = undefined;
+    if (/\b(?:no materials|no toys?|hands and voices only|voices only)\b/i.test(text) || /\b(?:voices only|hands full)\b/.test(s.constraints || '')) s.materials = undefined;
   }
   return s;
 }

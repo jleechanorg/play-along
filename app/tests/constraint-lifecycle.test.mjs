@@ -88,3 +88,28 @@ test('lifecycle: safety turn does not flip its own card via same-turn merge', as
   assert.doesNotMatch(card.play, /\bballs?\b|\bbowl\b|\bbasket\b/i);
   assert.match(session.constraints, /no materials/);
 });
+
+test('lifecycle follow-up: release variants, downgrade, negation, possession false-positives', () => {
+  assert.doesNotMatch(mergeConstraints('hands full', 'my hands are free') || '', /hands full/);
+  assert.doesNotMatch(mergeConstraints('voices only', 'hands free again') || '', /voices only/);
+  assert.doesNotMatch(mergeConstraints('voices only', 'I can use both hands now') || '', /voices only/);
+  assert.equal(mergeConstraints('hands full', 'one hand free now'), 'one hand');
+  assert.doesNotMatch(parseConstraints('not voices only anymore'), /voices only/);
+  assert.doesNotMatch(parseConstraints('no longer hands full'), /hands full/);
+  assert.doesNotMatch(mergeConstraints(undefined, "we don't have blocks") || '', /materials:/);
+  assert.doesNotMatch(mergeConstraints('no materials; no blocks', 'we have to put the blocks away') || '', /materials:/);
+  assert.match(mergeConstraints('no materials; no blocks', 'we have to put the blocks away'), /no blocks/);
+  const wash = mergeConstraints('no materials', 'bedtime, blanket is in the wash, voices only');
+  assert.match(wash, /voices only/); assert.doesNotMatch(wash, /materials:/);
+  assert.doesNotMatch(mergeConstraints('voices only', 'we have blocks') || '', /materials:/);
+});
+
+test('lifecycle follow-up: tier exclusivity and 160-char whole-label cap', () => {
+  assert.equal(mergeConstraints(undefined, 'voices only, my hands are full, one hand only'), 'voices only');
+  const big = mergeConstraints(
+    'quieter; twins; both at the same time; no turn-taking; no full-sentence demands; counts to 20; 30 minutes; shy; wild energy; seated',
+    'voices only, we have cushions and socks and pillows and blanket and blocks');
+  assert.ok(big.length <= 160, big);
+  assert.match(big, /voices only/);
+  for (const part of big.split('; ')) assert.ok(part.trim().length > 1, big);
+});
