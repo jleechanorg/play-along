@@ -118,3 +118,29 @@ test('reviewer2: help path gated, wider claims, title, subject guards', async ()
   assert.doesNotMatch(contextAck("she's exhausted, dinosaur game"), /You sound exhausted/);
   assert.match(contextAck('I’m tired, dinosaur game'), /You sound exhausted/);
 });
+
+test('fully stripped card fields never restore the unsupported context, including help', async () => {
+  const { dedupeAnswer } = await import('../src/assistantAdapter.ts');
+  const opts = { note: 'She loves dinosaurs, what can we play?', ageMonths: 36 };
+  const invented = { reply: 'With your hands full, no walking needed.', card: {
+    ...card,
+    play: 'With your hands full, no walking needed.',
+    watch_for: 'Notice her response with your hands full.',
+  } };
+  for (const result of [coherentAnswer(invented, 'dinosaurs', opts),
+      dedupeAnswer(invented, [], 'dinosaurs', { ...opts, outcome: 'help' })]) {
+    assert.ok(result.card?.play.trim());
+    assert.ok(result.card?.watch_for.trim());
+    assert.doesNotMatch([result.reply, result.card.play, result.card.watch_for].join(' '), /hands full|no walking/);
+  }
+  const helped = dedupeAnswer(invented, [], 'dinosaurs', { ...opts, outcome: 'help' });
+  assert.equal(helped.card.title, card.title, 'help retains the game instead of swapping mechanics');
+  const stated = dedupeAnswer(invented, [], 'dinosaurs', { ...opts, note: 'My hands are full', outcome: 'help' });
+  assert.equal(stated.card.play, invented.card.play);
+  assert.equal(stated.card.watch_for, invented.card.watch_for);
+  const safety = { ...card, play: 'With your hands full, keep the beads out of reach.' };
+  assert.match(coherentAnswer({ reply: 'Try it below.', card: safety }, 'dinosaurs', opts).card.play, /out of reach/);
+  const watchOnly = coherentAnswer({ reply: 'Try the dinosaur game below.', card: { ...card, watch_for: invented.card.watch_for } }, 'dinosaurs', opts);
+  assert.equal(watchOnly.card.play, card.play);
+  assert.doesNotMatch(watchOnly.card.watch_for, /hands full/);
+});
