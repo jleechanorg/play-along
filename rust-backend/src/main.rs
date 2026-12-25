@@ -725,7 +725,7 @@ fn disengaged_signal(a: &Ask, ask: &str) -> bool {
 fn hands_free_signal(ask: &str) -> bool {
     any_phrase(ask, &[
         "one hand", "one-handed", "one handed", "phone in one hand",
-        "other hand busy", "other hand is busy", "voice only",
+        "other hand busy", "other hand is busy", "voice only", "voices only",
         "voice-only", "no hands", "hands full", "hands are full",
         "hands-free", "hands free", "cooking", "while i cook",
         "holding the baby", "holding baby", "can't get up",
@@ -2403,7 +2403,7 @@ fn safety_situation_answer(a: &Ask) -> Option<Answer> {
                         "All safe. Big soft balls in the bowl!",
                         "Notice comfortable breathing first, then dropping a big soft ball in the bowl or asking for another.")
                 } else if any_phrase(&ask, &["no materials", "no toys",
-                        "no toy", "voice only", "hands-free", "one hand",
+                        "no toy", "voice only", "voices only", "hands-free", "one hand",
                         "car seat", "driving", "strapped in",
                         "seated at a restaurant"]) {
                     card("Hands-only big soft sort",
@@ -10317,6 +10317,8 @@ mod tests {
     }
     #[test]
     fn hands_free_and_stove_validation() {
+        // Persisted constraint token is plural "voices only".
+        assert!(hands_free_signal("voices only"));
         let answer = |play: &str| Answer {
             reply: "Lovely idea. Try this together.".into(),
             card: Card { title: "Kitchen game".into(), play: play.into(),

@@ -64,6 +64,39 @@ export function parseAgeMonths(raw: string): number | null {
   return parseMonths(raw);
 }
 
+const CONSTRAINT_MATERIALS=['cushions','socks','pillows','blanket','blocks'];
+/** Materials positively named as available now. Per-item negation drops
+ * only the ruled-out item ("no blanket, we have pillows" -> pillows);
+ * story/pretend mentions are never inventory. */
+function positiveMaterials(low: string): string[] {
+  if (/\b(?:story|pretend|imagine|hypothetical\w*)\b/.test(low)) return [];
+  if (!/\b(?:only have|we have|just have|now have|have|only|using|with|across|now|loves?|likes?|into|freeze|got|found)\b/.test(low)) return [];
+  return CONSTRAINT_MATERIALS.filter(w => {
+    const item = w.replace(/s$/, 's?');
+    if (!new RegExp('\\b' + item + '\\b').test(low)) return false;
+    if (new RegExp('\\b(?:no|not|without|never)\\s+(?:a\\s+|any\\s+|the\\s+)?' + item + '\\b').test(low)) return false;
+    if (new RegExp('\\bhave no\\s+' + item + '\\b').test(low)) return false;
+    // Blocks need possession framing: "build a nest with blocks" is a
+    // game request, not a durable inventory declaration.
+    if (w === 'blocks' && !/\b(?:have|only|using|now|got|found)\b/.test(low)) return false;
+    return true;
+  });
+}
+/** Hands are available again: clears voices-only/hands-full/one-hand.
+ * "hands-free now" is availability; "hands-free game please" is a
+ * restriction and is parsed as voices only, never as availability. */
+function handsAvailableSignal(low: string): boolean {
+  return /\b(?:both hands (?:are )?free|hands (?:are )?free now|hands free now|hands-free now|can use (?:my )?hands|use hands now|not voices? only|no longer voices? only|voices? only no more)\b/.test(low);
+}
+function voicesOnlySignal(low: string): boolean {
+  if (handsAvailableSignal(low)) return false;
+  if (/\b(?:story|pretend|imagine)\b/.test(low)) return false;
+  return /\bvoices? only\b/.test(low)
+    || /\bjust (?:our )?voices\b/.test(low)
+    || /\bno hands\b/.test(low)
+    || /\bhands[- ]free (?:game|play|please|only)\b/.test(low);
+}
+
 /** Durable play constraints named in a message, as a short parent-readable
  * string that persists across turns ("quieter; no materials; 2 minutes"). */
 export function parseConstraints(note: string): string {
@@ -73,6 +106,16 @@ export function parseConstraints(note: string): string {
     && /\b(?:quieter|quiet|calm|calmer|hushed|wind down|overstimulated|sleepy|tired|baby (?:is )?sleeping|baby (?:is )?napping|sibling (?:is )?(?:sleeping|napping)|whisper)\b/.test(low)) out.push('quieter');
   if (/\b(?:no materials|no toys?|nothing to play with|without (?:a |any )?(?:toys?|materials)|no props?|waiting room|just our hands and voices|hands and voices only)\b/.test(low)) out.push('no materials');
   if (/\bno blocks?\b/.test(low)) out.push('no blocks');
+  if (voicesOnlySignal(low)) out.push('voices only');
+  // Parent-subject hands-full only: "she's holding the baby doll" is the
+  // child with a doll, and "hands full of blocks" is carrying, not busy.
+  if (/\b(?:my hands (?:are )?full|both hands (?:are )?(?:busy|full)|i'?m holding the baby|i am holding the baby)\b/.test(low)
+    || (/\bhands full\b/.test(low) && !/\bhands full of\b/.test(low))
+    || (/\bholding the baby\b/.test(low) && !/\b(?:she|he|they)(?:'s| is| are)? holding\b/.test(low) && !/\bbaby doll\b/.test(low)))
+    out.push('hands full');
+  // Restrictive one-hand only; "one hand free" is capability.
+  else if (/\b(?:one hand only|only one hand|one hand busy|other hand (?:is )?(?:busy|full|holding)|phone in one hand)\b/.test(low))
+    out.push('one hand');
   if (/\bno mess\b/.test(low)) out.push('no mess');
  if(/\btwins\b/.test(low))out.push('twins');
  // Car context is durable: a later not-yet turn must stay voice-only
@@ -91,8 +134,8 @@ export function parseConstraints(note: string): string {
   if (/\bwild\b/.test(low)) out.push('wild energy');
   if (/\brestaurant\b/.test(low)) out.push('seated at a restaurant');
   else if (/\bseated\b/.test(low)) out.push('seated');
-  const mats=['cushions','socks','pillows','blanket'].filter(w=>new RegExp('\\b'+w.replace(/s$/,'s?')+'\\b').test(low));
-  if(mats.length&&/\b(?:only have|we have|just have|loves?|likes?|into|with|using|freeze)\b/.test(low))out.push('materials: '+mats.join(' and '));
+  const mats=positiveMaterials(low);
+  if(mats.length)out.push('materials: '+mats.join(' and '));
   const mins = low.match(/\b(\d{1,2})\s*(?:min|minute)/);
   if (mins) out.push(`${Math.min(30, Math.max(1, Number(mins[1])))} minutes`);
   return out.join('; ');
@@ -103,15 +146,31 @@ export function mergeConstraints(prev: string | undefined, note: string): string
   if (/\b(?:parked|at home|inside now|out of the car|not driving|stopped driving|arrived home)\b/.test(low)) { set.delete('car seat'); set.delete('driving'); set.delete('strapped in'); set.delete('in the car'); }
   if (/\btwins\b/.test(low)) for (const x of [...set]) if (x.startsWith('pronoun:')) set.delete(x);
   if (/\b(?:louder|loud|roar\w*|crash\w*|big energy|wired|hyper|bouncy|ate the|stomping)\b/.test(low)) set.delete('quieter');
-  if (/\b(?:we have|only have|using|now have|have)\b[^.]*\b(?:blocks?|cups?|socks?|pillows?|balls?|books?|spoon|bowl|blanket|cardboard)\b/.test(low)
-    && !/\bno materials\b/.test(low)) { set.delete('no materials'); set.delete('no blocks'); }
- if (/\bwooden blocks\b/.test(low)&&!/\bno blocks?\b/.test(low)) { set.delete('no materials'); set.delete('no blocks'); }
+  const hadVoicesOnly = set.has('voices only');
   for (const c of parseConstraints(note).split(';').map(s => s.trim()).filter(Boolean)) {
     if (c.endsWith('minutes')) for (const x of [...set]) if (x.endsWith('minutes')) set.delete(x);
     if (c.startsWith('materials:')) for (const x of [...set]) if (x.startsWith('materials:')) set.delete(x);
     if (c.startsWith('pronoun:')) for (const x of [...set]) if (x.startsWith('pronoun:')) set.delete(x);
     if (c.startsWith('counts to ')) for (const x of [...set]) if (x.startsWith('counts to ')) set.delete(x);
     set.add(c);
+  }
+  // Current positively-named materials override stale ruled-out tokens;
+  // negated/story mentions never reach positiveMaterials.
+  const mats = positiveMaterials(low);
+  if (mats.length && !/\bno materials\b/.test(low)) {
+    set.delete('no materials');
+    if (mats.includes('blocks')) set.delete('no blocks');
+  }
+  if (/\bwooden blocks\b/.test(low) && !/\bno blocks?\b/.test(low)
+    && !/\b(?:story|pretend|imagine)\b/.test(low)) { set.delete('no materials'); set.delete('no blocks'); }
+  // Availability clears run after the add-loop so parse cannot re-add a
+  // restriction the same message just lifted.
+  if (handsAvailableSignal(low)) { set.delete('voices only'); set.delete('hands full'); set.delete('one hand'); }
+  // While driving/car-seat tokens persist, hands/materials availability
+  // does not take effect until a parked/out-of-car phrase clears them.
+  if (set.has('driving') || set.has('car seat') || set.has('strapped in')) {
+    for (const x of [...set]) if (x.startsWith('materials:')) set.delete(x);
+    if (hadVoicesOnly) set.add('voices only');
   }
   if (set.has('no materials')) for (const x of [...set]) if (x.startsWith('materials:')) set.delete(x);
   return set.size ? [...set].join('; ') : undefined;
@@ -185,7 +244,7 @@ export function knownInterest(state?: LogicState): string | null{
 }
 export function seatedNoToyContext(hay: string): boolean{
  const t=String(hay||'').toLowerCase();
- return /\brestaurant\b/.test(t)||(/\bseated\b/.test(t)&&/\b(?:quiet|no toys?|no materials|hands and voices)\b/.test(t))
+ return /\brestaurant\b/.test(t)||(/\bseated\b/.test(t)&&/\b(?:quiet|no toys?|no materials|hands and voices|voices only)\b/.test(t))
   ||/\bno toys?\b[^.]{0,40}\bseated\b/.test(t);
 }
 
@@ -262,7 +321,7 @@ export function parseFlex(note: string): Flex{
      .filter(w=>new RegExp('\\b'+w.replace(/s$/,'s?')+'\\b').test(low));
    if(found.length)flex.materials=found.join(' and ');
  }
- if(/\b(?:zero prep|no prep|no setup|nothing to (?:fetch|get|find)|one hand|one-handed|hands? (?:are )?full|holding (?:the )?baby|can'?t (?:get up|fetch|grab))\b/i.test(low)){flex.zeroPrep=true;flex.mode='no-toy';flex.noMaterials=true;delete flex.materials;}
+ if(/\b(?:zero prep|no prep|no setup|nothing to (?:fetch|get|find)|one hand|one-handed|hands? (?:are )?full|holding (?:the )?baby|voices only|can'?t (?:get up|fetch|grab))\b/i.test(low)){flex.zeroPrep=true;flex.mode='no-toy';flex.noMaterials=true;delete flex.materials;}
  if(/\b(?:melting down|melted down|meltdown|inconsolable|10 seconds|ten seconds)\b/i.test(low)){flex.mode='no-toy';flex.energy='calm';}
  if((noToySignal(t)||/\b(?:no materials|no toys?|no blocks?|nothing to play with|without (?:a |any )?(?:toys?|materials|blocks?)|no props?)\b/.test(low))
    &&!/\b(?:we have|only have|now have)\b[^.]*\b(?:wooden blocks|blocks?|pillows?|blanket|socks?)\b/.test(low)){flex.mode='no-toy';flex.noMaterials=true;delete flex.materials;}
@@ -328,7 +387,7 @@ export function aggressionSignal(m: string): boolean{
  *  generic race/sort card. Variant flips on cycle so repeat-swap differs. */
 function contextGame(state: LogicState, note: string, flex: Flex, interest: string, cycle: number, demand: string): FlexibleGame | null{
  const hay=(note+' '+(state.constraints||'')).toLowerCase();
- const noToyCtx=/\b(?:no toys?|no materials|hands and voices)\b/.test(hay)||flex.noMaterials||flex.mode==='no-toy';
+ const noToyCtx=/\b(?:no toys?|no materials|hands and voices|voices only)\b/.test(hay)||flex.noMaterials||flex.mode==='no-toy';
  const rawLead=interestItems(interest)[0];
  const lead=(noToyCtx&&(rawLead==='a favorite toy'||rawLead==='playing together'))?'hands and voices':rawLead, one=singularLead(lead);
  const mins=flex.minutes?flex.minutes+'-minute ':'';
@@ -1159,7 +1218,7 @@ function localTurnInner(message: string, state?: LogicState): LocalTurn | null {
     return { kind: dryHard.mouth ? 'safety-dry-hard-mouth' : dryHard.hypothetical ? 'safety-dry-hard-hypothetical' : 'safety-dry-hard-sort',
       reply: dryHardReply(dryHard.item, dryHard.mouth, dryHard.hypothetical),
       card: dryHard.mouth ? null
-        : /\b(?:no materials|no toys?|voice only|hands-free|one hand|car seat|driving|strapped in|seated at a restaurant)\b/i.test(m+' '+(state?.constraints||''))
+        : /\b(?:no materials|no toys?|voices? only|hands-free|one hand|car seat|driving|strapped in|seated at a restaurant)\b/i.test(m+' '+(state?.constraints||''))
         ? { title: 'Hands-only big soft sort', play: 'No materials needed: with empty hands, mime sorting big soft shapes this way and that way, and copy their mime back. Say: “Big soft shapes. This way, that way!”', watch_for: 'Notice a mime back, a point this way or that way, or asking for again.', script: '“Big soft shapes. This way, that way!”' }
         : /\btwins?\b/i.test(m)
         ? { title: 'Large soft sort, each twin a bowl', play: 'With you right there, each twin sorts large, soft, clean balls, too big to fit in their mouth, into their own big bowl at the same time. Say: “Big soft balls. Your bowl, your bowl!”', watch_for: 'Notice each twin dropping a big soft ball in their own bowl, side by side.', script: '“Big soft balls. Your bowl, your bowl!”' }
@@ -1293,7 +1352,7 @@ function localTurnInner(message: string, state?: LogicState): LocalTurn | null {
       card: { title: 'Easier voice-only car-seat hello, or stop', play: 'Driver voice only, eyes on the road, hands on the wheel. Whisper hello once, pause, and copy any sound back softer — or say all done and let the ride be quiet. Say: “Hello back there, softly. All done, or one more hello? You choose.”', watch_for: 'Notice a soft sound back, settling in the seat, or clearly choosing all done.', script: '“Hello back there, softly. All done, or one more hello? You choose.”' } };
   }
   if (state?.outcome === 'notyet' || /^not yet\b/i.test(m.trim())) {
-    const noToy = /\b(?:no toys?|no materials|hands and voices)\b/i.test(m + ' ' + (state?.constraints || ''));
+    const noToy = /\b(?:no toys?|no materials|hands and voices|voices only)\b/i.test(m + ' ' + (state?.constraints || ''));
     const g = flexibleGame({ start: state?.start ?? 0, intake: state?.intake, ageMonths: state?.ageMonths, constraints: state?.constraints, flex: state?.flex, outcome: 'notyet' }, noToy ? m + ' no materials' : m, 0);
     return { kind: 'disengaged', reply: 'Not yet is useful information, not a failure — follow their lead, no pushing. You model the whole thing first, slowly, and they can watch, join late, or be all done; every one of those counts.',
       card: { title: g.title, play: g.prompt, watch_for: g.watch, script: g.script } };

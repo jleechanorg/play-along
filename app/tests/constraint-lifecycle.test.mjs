@@ -1,0 +1,90 @@
+import test from 'node:test'; import assert from 'node:assert';
+import { mergeConstraints, parseConstraints } from '../src/logic.ts';
+import { createAssistantChatModel } from '../src/assistantAdapter.ts';
+
+// Materials/constraint lifecycle: current materials and free hands clear
+// stale constraints; negated/story mentions never invent inventory.
+
+test('lifecycle: voices-only persists, blanket clears no-materials, free hands + blocks clear voices-only', () => {
+  let c = mergeConstraints(undefined, 'no materials, voices only');
+  assert.match(c, /no materials/); assert.match(c, /voices only/);
+  c = mergeConstraints(c, 'Bedtime, we have a blanket now');
+  assert.doesNotMatch(c, /no materials/);
+  assert.match(c, /materials: blanket/);
+  c = mergeConstraints(c, 'Both hands are free now, we have blocks');
+  assert.doesNotMatch(c, /voices only/);
+  assert.match(c, /materials: blocks/);
+});
+
+test('lifecycle: hands-free availability is not a restriction; negated voices-only clears', () => {
+  assert.doesNotMatch(mergeConstraints('voices only', 'hands free now') || '', /voices only/);
+  assert.doesNotMatch(mergeConstraints('voices only', 'Both hands free now, not voices only anymore') || '', /voices only/);
+  const c = mergeConstraints(undefined, "I'm hands-free now, we have blocks");
+  assert.doesNotMatch(c || '', /voices only/);
+  assert.match(c, /materials: blocks/);
+  assert.match(parseConstraints('voices only please'), /voices only/);
+  assert.match(parseConstraints('hands-free game please'), /voices only/);
+});
+
+test('lifecycle: per-material negation drops only the negated item', () => {
+  assert.equal(mergeConstraints(undefined, 'no blanket, we have pillows now'), 'materials: pillows');
+  assert.equal(mergeConstraints(undefined, 'we have no blanket, only pillows now'), 'materials: pillows');
+  const c = mergeConstraints('no materials', 'only blanket and pillows, no blocks');
+  assert.doesNotMatch(c, /no materials/);
+  assert.match(c, /materials: pillows and blanket/);
+  assert.match(c, /no blocks/);
+  assert.doesNotMatch(c, /materials:[^;]*blocks/);
+});
+
+test('lifecycle: positively named blocks clear no-blocks; only-blocks records materials', () => {
+  const c = mergeConstraints('no blocks', 'only blocks now');
+  assert.doesNotMatch(c, /no blocks/);
+  assert.match(c, /materials: blocks/);
+});
+
+test('lifecycle: one hand free is capability, one hand only persists; doll is not hands-full', () => {
+  const free = mergeConstraints(undefined, 'I have one hand free, we have blocks');
+  assert.doesNotMatch(free || '', /one hand/);
+  assert.match(free, /materials: blocks/);
+  assert.match(parseConstraints('one hand only, she loves dinosaurs'), /one hand/);
+  assert.match(parseConstraints('phone in one hand'), /one hand/);
+  assert.doesNotMatch(parseConstraints("she's holding the baby doll, we have pillows"), /hands full/);
+  assert.match(parseConstraints('my hands are full, holding the baby'), /hands full/);
+  assert.doesNotMatch(parseConstraints('hands full of blocks'), /hands full/);
+});
+
+test('lifecycle: story/pretend mentions never clear or record materials', () => {
+  assert.match(mergeConstraints('no materials', 'Tell a story about a blanket across the river'), /no materials/);
+  assert.doesNotMatch(mergeConstraints(undefined, 'Pretend we have blocks') || '', /materials:/);
+  assert.doesNotMatch(parseConstraints('just voices in the story please'), /voices only/);
+});
+
+test('lifecycle: driving context keeps voices-only and adds no materials until parked', () => {
+  const c = mergeConstraints('car seat; driving; voices only', 'Both hands are free now, we have blocks');
+  assert.match(c, /voices only/);
+  assert.doesNotMatch(c, /materials:/);
+  const parked = mergeConstraints(c, 'Parked now, both hands free, we have blocks');
+  assert.doesNotMatch(parked, /voices only|driving|car seat/);
+  assert.match(parked, /materials: blocks/);
+});
+
+test('lifecycle: safety turn does not flip its own card via same-turn merge', async () => {
+  let session = { ageMonths: 36, ageKnown: true, interest: 'dinosaurs', constraints: 'no materials' };
+  let fetches = 0;
+  const model = createAssistantChatModel({
+    apiBase: '', guestId: 'guest-1234567890', sleepFn: async () => {},
+    getSession: () => session, onSession: (s) => { session = s; },
+    fetchFn: async () => { fetches++; throw new Error('local turn must not fetch'); },
+  });
+  const out = [];
+  for await (const x of model.run({
+    messages: [{ id: 'u1', role: 'user', content: [{ type: 'text', text: 'Hypothetically what if dry beans got out, we have a blanket now' }] }],
+    abortSignal: new AbortController().signal,
+  })) out.push(x);
+  assert.equal(fetches, 0);
+  const last = out[out.length - 1].content;
+  const card = last.find(p => p.type === 'tool-call')?.args ?? null;
+  assert.ok(card, 'hypothetical beans gets alternative card');
+  assert.doesNotMatch(card.play, /\bballs?\b|\bbowl\b|\bbasket\b/i);
+  assert.match(session.constraints, /no materials/);
+});

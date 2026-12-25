@@ -166,7 +166,7 @@ function replacementCard(prevTitles: readonly string[], clashTitle: string,
   const hay = `${opts?.constraints ?? ''} ${opts?.note ?? ''}`.toLowerCase();
   const loud = /\b(?:roar\w*|loud\w*|crash\w*|stomp\w*|big energy|ate the)\b/.test(String(opts?.note ?? '').toLowerCase());
   const quiet = !loud && /\b(?:quieter|quiet|calm|hushed|whisper|baby (?:is )?sleeping|napping)\b/.test(hay);
-  const noMaterials = /\b(?:no materials|no toys?|waiting room|hands and voices)\b/.test(hay);
+  const noMaterials = /\b(?:no materials|no toys?|waiting room|hands and voices|voices only)\b/.test(hay);
   const clash = (title: string) => prevTitles.some(t => similarTitle(t, title) || sameMechanic(t, title));
   for (let cycle = 0; cycle <= 11; cycle++) {
     const g = flexibleGame(
@@ -376,7 +376,11 @@ export function createAssistantChatModel(opts: {
         yield { content: [{ type: 'text', text: 'That outcome is already recorded. Try the next game or tell me what happened.' }] };
         return;
       }
-      if (!developmentalConcern(text)) {
+      // Excluded local-only turns (safety/privacy/stop/...) must not merge
+      // constraints into even the in-memory copy: a same-turn "we have a
+      // blanket now" would clear no-materials before localTurn reads it
+      // and flip the safety card to invented props.
+      if (!developmentalConcern(text) && !excluded) {
         updateSession(session, text, outcome);
         if (receiptId) {
           recordedOutcomes.add(receiptId);
