@@ -1023,7 +1023,7 @@ export function statedPronoun(m: string): 'he' | 'she' | 'they' {
  if(he&&!she)return 'he'; if(she&&!he)return 'she'; return 'they';
 }
 export function contextAckParts(note: string): string[]{
- const t=String(note||'').toLowerCase().replace(/[’‘]/g,"'"); const parts: string[]=[];
+ const t=String(note||'').toLowerCase().replace(/[’‘]/g,"'").replace(/\bhands full of \w+/g,'carrying things').replace(/\b(?:she|he|they)(?:'s| is| are) (?:exhausted|tired|wiped out)\b/g,'child is sleepy'); const parts: string[]=[];
  if(/\b(?:skeptical|skeptic|doubt|not sure (?:this|it) works|does this (?:really )?work|will this work)\b/.test(t))parts.push('Fair to be skeptical — try this one small game and judge by what happens, no promises');
  const obj=statedPronoun(note)==='she'?'her':statedPronoun(note)==='he'?'him':'them';
  const handsNegated=/\b(?:hands (?:are )?not full|not hands full|hands (?:are )?free|both hands free|no longer hands full)\b/.test(t);

@@ -5446,16 +5446,21 @@ fn prev_mechanic(a: &Ask) -> Option<(&'static str, String)> {
 /// by the ack below. Safety sentences are never dropped. Mirrors
 /// stripInventedContext in app/src/assistantAdapter.ts.
 fn strip_invented_context(text: &str, stated: &str) -> String {
+    strip_invented_context_scoped(text, stated, true)
+}
+fn strip_invented_context_scoped(text: &str, stated: &str, reply_scope: bool) -> String {
     let hands_released = any_phrase(stated, &["hands are not full",
         "hands not full", "not hands full", "hands free now",
         "hands are free now", "both hands free", "both hands are free",
         "no longer hands full"]);
     let hands_stated = !hands_released && (any_phrase(stated,
-        &["hands full", "hands are full", "holding the baby",
+        &["hands are full", "holding the baby",
           "holding baby", "one-handed", "no hands",
           "voices only", "voice only", "carrier", "nursing",
           "arms full", "arms are full", "driving", "car seat",
           "strapped in", "in the car"])
+        || (stated.contains("hands full")
+            && !stated.contains("hands full of"))
         || (stated.contains("one hand")
             && !stated.contains("one hand free")));
     // Hands-full / car-seat / voices-only context makes "no walking
@@ -5467,11 +5472,17 @@ fn strip_invented_context(text: &str, stated: &str) -> String {
           "crutches", "non-weight-bearing"]);
     let tired_negated = any_phrase(stated, &["not tired",
         "not exhausted", "no longer tired", "no longer exhausted"]);
-    let exhausted_stated = !tired_negated && any_phrase(stated,
-        &["exhausted", "wiped out", "no energy", "running on empty",
+    let child_tired = any_phrase(stated, &["she's exhausted",
+        "he's exhausted", "they're exhausted", "she is exhausted",
+        "he is exhausted", "she's tired", "he's tired",
+        "she's wiped out", "he's wiped out"]);
+    let exhausted_stated = !tired_negated && (any_phrase(stated,
+        &["no energy", "running on empty",
           "running on fumes", "sleep deprived", "so tired",
           "really tired", "i'm tired", "i am tired", "i'm beat",
-          "dead on my feet", "barely awake"]);
+          "dead on my feet", "barely awake"])
+        || (!child_tired && any_phrase(stated,
+            &["exhausted", "wiped out", "so tired", "really tired"])));
     let kept: Vec<String> = split_sentences(text).into_iter()
         .filter(|sentence| {
             let low = norm_text(sentence);
@@ -5485,16 +5496,23 @@ fn strip_invented_context(text: &str, stated: &str) -> String {
                     "hands free"]) {
                 return false;
             }
+            if reply_scope && !hands_stated && any_phrase(&low,
+                    &["holding the baby", "holding baby", "one-handed",
+                      "voices only", "voice only"]) {
+                return false;
+            }
             if !walking_stated && any_phrase(&low, &["no walking",
-                    "not walking", "without walking",
+                    "not walking", "not yet walking", "without walking",
                     "no need to walk", "no need to get up"]) {
                 return false;
             }
             if !exhausted_stated && any_phrase(&low,
-                    &["you sound exhausted", "since you're exhausted",
+                    &["you sound exhausted", "you sound wiped out",
+                      "you sound tired", "sounds exhausting",
+                      "since you're exhausted",
                       "because you're exhausted", "since you're tired",
                       "because you're tired", "you must be exhausted",
-                      "you must be tired"]) {
+                      "you must be tired", "you must be wiped out"]) {
                 return false;
             }
             true
@@ -5515,9 +5533,9 @@ fn repair_answer(a: &Ask, answer: &mut Answer) {
     {
         let stated = ask_text(a);
         answer.reply = strip_invented_context(&answer.reply, &stated);
-        let play = strip_invented_context(&answer.card.play, &stated);
+        let play = strip_invented_context_scoped(&answer.card.play, &stated, false);
         if !play.is_empty() { answer.card.play = play; }
-        let watch = strip_invented_context(&answer.card.watch_for, &stated);
+        let watch = strip_invented_context_scoped(&answer.card.watch_for, &stated, false);
         if !watch.is_empty() { answer.card.watch_for = watch; }
     }
     answer.card.script = clean_text(&answer.card.script);

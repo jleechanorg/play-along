@@ -93,3 +93,28 @@ test('card play invented claim stripped, script untouched', () => {
   assert.match(a.card.play, /Stomp like a dinosaur/);
   assert.equal(a.card.script, card.script);
 });
+
+test('reviewer2: help path gated, wider claims, title, subject guards', async () => {
+  const { dedupeAnswer } = await import('../src/assistantAdapter.ts');
+  const help = dedupeAnswer({ reply: 'With your hands full, no walking needed. Hold the block steady for her.', card },
+    [], 'dinosaurs', { outcome: 'help', note: 'With help', ageMonths: 36 });
+  assert.doesNotMatch(help.reply, /hands full|no walking/);
+  assert.match(help.reply, /Hold the block steady/);
+  for (const reply of [
+    'Sounds exhausting, so stay seated. Try the dinosaur game below.',
+    "Since you're holding the baby, just whisper. Try the dinosaur game below.",
+    "She's not yet walking, so no need to walk anywhere. Try the dinosaur game below.",
+    'One-handed and voice-only, nothing to fetch. Try the dinosaur game below.',
+  ]) {
+    const a = coherentAnswer({ reply, card }, 'dinosaurs', { note: 'She loves dinosaurs', ageMonths: 36 });
+    assert.doesNotMatch(a.reply, /exhausting|holding the baby|not yet walking|One-handed/, reply);
+    assert.match(a.reply, /dinosaur game below/, reply);
+  }
+  const titled = coherentAnswer({ reply: 'Try it below.', card: { ...card, title: 'Hands full dinosaur stomp' } },
+    'dinosaurs', { note: 'She loves dinosaurs', ageMonths: 36 });
+  assert.doesNotMatch(titled.card.title, /hands full/i);
+  assert.match(titled.card.title, /dinosaur stomp/i);
+  assert.doesNotMatch(contextAck('hands full of blocks, dinosaur game'), /hands full/);
+  assert.doesNotMatch(contextAck("she's exhausted, dinosaur game"), /You sound exhausted/);
+  assert.match(contextAck('I’m tired, dinosaur game'), /You sound exhausted/);
+});

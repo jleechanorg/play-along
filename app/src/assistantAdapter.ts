@@ -194,8 +194,8 @@ export function dedupeAnswer(answer: Answer, prevTitles: readonly string[], inte
   // for a mismatched card. Safety/disengaged/local turns are never
   // deduped and never get a "switch it up" prefix.
   if (opts?.local) return { reply: cleanReply(cleanCardText(answer.reply)), card: { ...answer.card, title: cleanCardText(answer.card.title), play: cleanCardText(answer.card.play), watch_for: cleanCardText(answer.card.watch_for), script: cleanCardText(answer.card.script) } };
-  if (opts?.outcome === 'help') return answer;
-  if (opts?.note && (localTurnSignal(opts.note) || disengagedSignal(opts.note))) return answer;
+  if (opts?.outcome === 'help') return applyContextGate(answer, opts);
+  if (opts?.note && (localTurnSignal(opts.note) || disengagedSignal(opts.note))) return applyContextGate(answer, opts);
   if (keepsMechanic(opts)) {
     const coherent = coherentAnswer(answer, interest, { ...opts, prevTitles });
     return { reply: cleanReply(coherent.reply), card: coherent.card };
@@ -233,8 +233,10 @@ export function dedupeAnswer(answer: Answer, prevTitles: readonly string[], inte
  * is dropped if ANY claim in it is unstated; stated parts are
  * re-acknowledged by contextAckParts. Safety sentences are never
  * dropped, however they are phrased. */
-export function stripInventedContext(reply: string, note: string, constraints?: string): string {
-  const stated = `${note || ''} ${constraints || ''}`.toLowerCase().replace(/[’‘]/g, "'");
+export function stripInventedContext(reply: string, note: string, constraints?: string, scope: 'reply' | 'card' = 'reply'): string {
+  const stated = `${note || ''} ${constraints || ''}`.toLowerCase().replace(/[’‘]/g, "'")
+    .replace(/\bhands full of \w+/g, 'carrying things')
+    .replace(/\b(?:she|he|they)(?:'s| is| are) (?:exhausted|tired|wiped out)\b/g, 'child is sleepy');
   const handsReleased = /\b(?:hands (?:are )?not full|not hands full|hands (?:are )?free now|both hands (?:are )?free|no longer hands full)\b/.test(stated);
   const handsStated = !handsReleased && /\b(?:hands (?:are )?full|holding (?:the )?baby|one hand(?! free)|one-handed|no hands|voices? only|carrier|nursing|arms (?:are )?full|driving|car seat|strapped in|in the car)\b/.test(stated);
   // Hands-full / car-seat / voices-only context makes "no walking
@@ -247,11 +249,52 @@ export function stripInventedContext(reply: string, note: string, constraints?: 
     if (safety.test(sentence)) return true;
     const low = sentence.toLowerCase();
     if (!handsStated && /\bhands (?:are )?full\b|\bno hands needed\b|\bhands[- ]free\b/.test(low)) return false;
-    if (!walkingStated && /\bno walking(?: needed)?\b|\bnot walking\b|\bwithout walking\b|\bno need to (?:walk|get up)\b/.test(low)) return false;
-    if (!exhaustedStated && /\byou sound exhausted\b|\b(?:since|because) you'?re (?:exhausted|tired)\b|\byou must be (?:exhausted|tired)\b/.test(low)) return false;
+    if (scope === 'reply' && !handsStated && /\bholding (?:the )?baby\b|\bone-handed\b|\bvoices? only\b/.test(low)) return false;
+    if (!walkingStated && /\bno walking(?: needed)?\b|\bnot (?:yet )?walking\b|\bwithout walking\b|\bno need to (?:walk|get up)\b/.test(low)) return false;
+    if (!exhaustedStated && /\byou sound (?:exhausted|wiped out|tired)\b|\bsounds exhausting\b|\b(?:since|because) you'?re (?:exhausted|tired|wiped out)\b|\byou must be (?:exhausted|tired|wiped out)\b/.test(low)) return false;
     return true;
   });
   return kept.join(' ').trim();
+}
+
+
+/** Strip invented context + per-part stated ack, without the inner
+ * mechanic gate: for dedupe paths that must preserve the card
+ * (with-help consolidation, disengaged model replies). Local
+ * authoritative answers never pass through here. */
+export function applyContextGate(answer: Answer, opts?: DedupeOpts): Answer {
+  const note = opts?.note ?? '';
+  let out: Answer = {
+    reply: stripInventedContext(answer.reply, note, opts?.constraints),
+    card: answer.card ? { ...answer.card,
+      title: stripInventedTitle(answer.card.title, note, opts?.constraints),
+      play: stripInventedContext(answer.card.play, note, opts?.constraints, 'card') || answer.card.play,
+      watch_for: stripInventedContext(answer.card.watch_for, note, opts?.constraints, 'card') || answer.card.watch_for,
+    } : null,
+  };
+  if (out.card && !out.reply.trim())
+    out = { ...out, reply: `Try ${out.card.title} below — ${firstSentence(out.card.play)}.` };
+  const parts = contextAckParts(note).filter((part) => {
+    const low = out.reply.toLowerCase();
+    if (/skeptical/.test(part)) return !/skeptic/.test(low);
+    if (/hands full/.test(part)) return !/hands full/.test(low);
+    if (/exhausted/.test(part)) return !/exhaust/.test(low);
+    return true;
+  });
+  if (parts.length)
+    out = { ...out, reply: cleanReply(parts.join('. ') + '. ' + out.reply) };
+  return out;
+}
+
+/** Title claim phrases removed in place; empty title falls back. */
+export function stripInventedTitle(title: string, note: string, constraints?: string): string {
+  const stripped = stripInventedContext(title, note, constraints, 'card');
+  if (stripped && stripped === title) return title;
+  const cleaned = title
+    .replace(/\b(?:with )?(?:your )?hands (?:are )?full\b/gi, '')
+    .replace(/\bno walking(?: needed)?\b/gi, '')
+    .replace(/\s{2,}/g, ' ').replace(/^[\s—–-]+|[\s—–-]+$/g, '').trim();
+  return cleaned || 'Play together';
 }
 
 /** Final coherence gate for model answers: invented context is
@@ -263,8 +306,9 @@ export function coherentAnswer(answer: Answer, interest?: string, opts?: DedupeO
   const stripped: Answer = {
     reply: stripInventedContext(answer.reply, note, opts?.constraints),
     card: answer.card ? { ...answer.card,
-      play: stripInventedContext(answer.card.play, note, opts?.constraints) || answer.card.play,
-      watch_for: stripInventedContext(answer.card.watch_for, note, opts?.constraints) || answer.card.watch_for,
+      title: stripInventedTitle(answer.card.title, note, opts?.constraints),
+      play: stripInventedContext(answer.card.play, note, opts?.constraints, 'card') || answer.card.play,
+      watch_for: stripInventedContext(answer.card.watch_for, note, opts?.constraints, 'card') || answer.card.watch_for,
     } : null,
   };
   let out = coherentAnswerInner(stripped, interest, opts);
