@@ -41,7 +41,7 @@ test('adversarial beads/climbing/stop: safety only, no generic card', () => {
   }
   assert.match(localTurn('He keeps climbing furniture near water at the pool edge.').reply, /arm's reach/);
   const stop = localTurn('all done, stop please, she wants to be held');
-  assert.equal(stop.card, null); assert.match(stop.reply, /hold her, you're done/); assert.match(stop.reply, /No new game/);
+  assert.equal(stop.card, null); assert.match(stop.reply, /hold her only when you are safely stopped/i); assert.match(stop.reply, /No new game/);
   const gone = localTurn('she ignored it and crawled away');
   assert.ok(gone.reply.length > 30); assert.match(gone.reply, /follow her lead/);
   assert.ok(gone.card?.script.includes('“'), 'exact script shown');

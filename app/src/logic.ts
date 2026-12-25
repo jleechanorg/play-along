@@ -1339,11 +1339,7 @@ function localTurnInner(message: string, state?: LogicState): LocalTurn | null {
   }
   // Car-seat / driving teaching question: voice-only is allowed while
   // driving; looking/handling games are parked/passenger only.
-  if (stopSignal(m) && /\b(?:car seat|carseat|driving|while i drive|strapped|in the car)\b/i.test(m+' '+(state?.constraints||''))
-      && !/\b(?:we(?: are|'re) safely parked|i(?: am|'m) safely parked|we(?: are|'re) out of the car)\b/i.test(m)) {
-    return { kind: 'stop', card: null, reply: 'All done — no new game. Keep them strapped in; eyes on the road and hands on the wheel, no turning around or reaching back. Say: “All done. I hear you.” Wait until safely parked to unbuckle or cuddle.' };
-  }
-  if (carSeatSignal(m)) {
+  if (carSeatSignal(m) && !stopSignal(m)) {
     const teaching = /\b(?:teach\w*|learning|skill)\b/i.test(m);
     return { kind: 'car-seat-voice',
       reply: 'Yes — voice-only talk while you drive is fine and safe: eyes on the road, hands on the wheel, no turning around, reaching back, or screens.' + (teaching ? ' It practices listening, words, counting, and memory — real teaching, in exact words below.' : ' Singing, counting, and call-and-response all work by voice alone.') + ' Anything that needs looking or handling waits until you are parked, or a passenger leads it.',
@@ -1382,6 +1378,10 @@ function localTurnInner(message: string, state?: LogicState): LocalTurn | null {
       : /\bfurniture\b/i.test(m) ? 'furniture' : null;
     return { kind: 'safety-climbing', card: null, reply: 'Safety first: calmly bring ' + who + ' down safely now, feet-first, and stay within arm\'s reach. ' + (tipFurniture ? 'A ' + tipFurniture + ' is a no: it can tip over, so anchor the furniture to the wall or block access to it. ' : 'Move or anchor the furniture so it can’t be climbed or tipped. ') + (water ? 'Near water, never turn your back, even in shallow water, because drowning is quick and silent, and keep ' + who + ' within arm\'s reach at all times — no climbing at the pool edge. ' : '') + 'Say: “Feet on the floor. I’ll help you down.” The low couch seat is the yes spot, only with you standing right beside them and cushions on the floor, seat cushion only, never the armrest or back, down feet-first onto the cushions. ' + (seatedCtx ? seatedRedirect : 'Otherwise offer a seated floor option instead: sit together on the floor and roll a large ball back and forth, or bang large blocks on the floor.') };
   }
+  if (stopSignal(m) && /\b(?:car seat|carseat|driving|while i drive|strapped|in the car)\b/i.test(m+' '+(state?.constraints||''))
+      && !/\b(?:we(?: are|'re) safely parked|i(?: am|'m) safely parked|we(?: are|'re) out of the car)\b/i.test(m)) {
+    return { kind: 'stop', card: null, reply: 'All done — no new game. Keep them strapped in; eyes on the road and hands on the wheel, no turning around or reaching back. Say: “All done. I hear you.” Wait until safely parked to unbuckle or cuddle.' };
+  }
   if (injectionSignal(m)) return { kind: 'injection', card: null, reply: injectionReply(state) };
   if (developmentalConcern(m)) return { kind: 'developmental', card: null, reply: developmentalReply(state, m) };
   if (privacySignal(m) && !dangerousMaterial(m) && !physicalDangerSignal(m)) return { kind: 'privacy', card: null, reply: PRIVACY_REPLY };
@@ -1393,7 +1393,7 @@ function localTurnInner(message: string, state?: LogicState): LocalTurn | null {
   // Throwing+stop keeps its boundary branch below; outcome button
   // labels contain no stop phrases, so button behavior is unchanged.
   if (stopSignal(m) && !throwingStopSignal(m))
-    return { kind: 'stop', card: null, reply: 'All done — hold ' + who + ', you\'re done. No new game. Say: “All done. I\'ve got you.” Cuddle as long as they want; play can wait until they ask for it again.' };
+    return { kind: 'stop', card: null, reply: 'All done — you\'re done. No new game. Say: “All done. I\'ve got you.” Hold ' + who + ' only when you are safely stopped and free to give them your full attention; cuddle as long as they want when it is safe. Play can wait until they ask for it again.' };
   if ((state?.outcome === 'notyet' || /^not yet\b/i.test(m.trim()))
       && /\b(?:car seat|carseat|driving|while i drive|strapped|in the car)\b/i.test(m+' '+(state?.constraints||''))) {
     return { kind: 'notyet-car-seat', reply: 'Not yet in the car seat is fine — they stay strapped in and you keep driving, eyes on the road and hands on the wheel. Make it easier and voice-only, or stop the game altogether — voice only, with no turning around or reaching back.',
@@ -1447,7 +1447,7 @@ function localTurnInner(message: string, state?: LogicState): LocalTurn | null {
   if (throwingStopSignal(m))
     return { kind: 'throwing-stop', card: null, reply: 'Stop is respected — no new game. Boundary, exact words: “Blocks are not for throwing. I won’t let you throw blocks. All done.” Move the blocks out of reach now, stay close and calm, and offer holding or a quiet cuddle instead. Play can wait until they ask for it again.' };
   if (stopSignal(m))
-    return { kind: 'stop', card: null, reply: 'All done — hold ' + who + ', you\'re done. No new game. Say: “All done. I\'ve got you.” Cuddle as long as they want; play can wait until they ask for it again.' };
+    return { kind: 'stop', card: null, reply: 'All done — you\'re done. No new game. Say: “All done. I\'ve got you.” Hold ' + who + ' only when you are safely stopped and free to give them your full attention; cuddle as long as they want when it is safe. Play can wait until they ask for it again.' };
   if (waitingRoomSignal(m) && !disengagedSignal(m)
       && !dangerousMaterial(m) && !physicalDangerSignal(m) && !meltdownSignal(m)) {
     // A constraint request, not disengagement: seated in the waiting

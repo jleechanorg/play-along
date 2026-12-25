@@ -8,10 +8,10 @@ import { createAssistantChatModel, cleanCardText } from '../src/assistantAdapter
 // producing "if he return", "if he turn away", "until she ask".
 
 function harness(session) {
-  let fetches = 0;
+  let fetches = 0, sessionWrites = 0;
   const model = createAssistantChatModel({
     apiBase: '', guestId: 'guest-1234567890', sleepFn: async () => {},
-    getSession: () => session, onSession: (s) => { session = s; },
+    getSession: () => session, onSession: (s) => { session = s; sessionWrites++; },
     fetchFn: async () => { fetches++; throw new Error('local turn must not fetch'); },
   });
   const history = [];
@@ -27,7 +27,7 @@ function harness(session) {
         : [{ type: 'text', text: reply }] });
     return { reply, card };
   };
-  return { send, fetches: () => fetches };
+  return { send, fetches: () => fetches, sessionWrites: () => sessionWrites };
 }
 const base = (extra = {}) => ({ ageMonths: 36, ageKnown: true, track: 'social_pretend', rung: 3, interest: 'dinosaurs', ...extra });
 
@@ -42,7 +42,7 @@ test('disengaged he grammar; done sleepy wiped is calm, no new peekaboo', async 
   assert.equal(h.fetches(), 0);
   assert.equal(b.card, null);
   assert.match(b.reply, /No new game/);
-  assert.match(b.reply, /hold her/);
+  assert.match(b.reply, /hold her/i);
   assert.match(b.reply, /until she asks/);
   assert.doesNotMatch(b.reply, /peekaboo|she ask\b/i);
 });
@@ -118,4 +118,31 @@ test('explicit stop while driving is reply-only and waits until safely parked', 
   const control = await harness(base()).send('He says all done');
   assert.equal(control.card, null);
   assert.match(control.reply, /hold him/i);
+});
+
+test('urgent breathing warning beats stop under carried or current driving constraints', async () => {
+  for (const [message, constraints] of [
+    ['Stop please, he is not breathing','car seat; driving; voices only'],
+    ['Stop please, he is not breathing while driving in the car',''],
+  ]) {
+    const h = harness(base({constraints}));
+    const result = await h.send(message);
+    assert.equal(h.fetches(),0);
+    assert.equal(h.sessionWrites(),0);
+    assert.equal(result.card,null);
+    assert.match(result.reply,/local emergency number/i);
+    assert.doesNotMatch(result.reply,/Wait until safely parked to unbuckle or cuddle/);
+  }
+});
+
+test('successive stop messages remain safe without remembering the local-only driving detail',async () => {
+  const h=harness(base());
+  const first=await h.send('Stop please while driving in the car');
+  assert.match(first.reply,/strapped in/i);
+  const next=await h.send('He says all done');
+  assert.equal(next.card,null);
+  assert.equal(h.fetches(),0);
+  assert.equal(h.sessionWrites(),0);
+  assert.match(next.reply,/only when you are safely stopped/i);
+  assert.doesNotMatch(next.reply,/All done — hold him/i);
 });
