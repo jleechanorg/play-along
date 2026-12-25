@@ -1699,3 +1699,36 @@ console.log('slice14 toast/child-story/quieter-no-toy OK');
  console.log('slice21 mobile390/voice-text/session-progress OK');
 }
 console.log('HARNESS PASS reset/story-variants/different/interest-update/share-link/quota/conversational/no-duplicate-interest/free-text-advance/remarkable/flexible/no-toy/slice12-different-whatnext-local/agreement/outcome-dedupe-progress/child-scroll-pulse/composer-css/quota0/toast/persist/dangerous-local/transport-refund/slice13-local-only-referral/slice14-toast-child-quieter/slice15-simplify/slice16-clarity/slice17-heldout/slice18-browser-defects/slice19-quota-hidden/slice20-one-row/slice21-mobile390-voice-progress');
+
+// Explicit stop is not permission to handle a child in a moving car.
+{
+ const ui=boot(new Map());
+ for(const [note,context] of [['He says all done','car seat; driving; voices only'],['Stop please while driving in the car',''],['She wants to be held','car seat; driving; voices only']]){
+   const reply=vm.runInContext('localCoachReply({...s,context:'+JSON.stringify(context)+'},'+JSON.stringify(note)+')',ui.sandbox);
+   assert.match(reply,/strapped in/i);
+   assert.match(reply,/safely parked/i);
+   assert.match(reply,/eyes on the road/i);
+   assert.doesNotMatch(reply,/Cuddle as long|hold (?:him|her|them),/i);
+ }
+ const control=vm.runInContext('localCoachReply({...s,context:""},"He says all done")',ui.sandbox);
+ assert.match(control,/hold them/i);
+ const state=new Map(), mounted=boot(state);
+ mounted.submit('24 months, likes blocks');
+ mounted.submit('Stop please while driving in the car');
+ assert.match(mounted.aiHistory.textContent,/strapped in/i);
+ assert.match(mounted.aiHistory.textContent,/safely parked/i);
+ assert.equal(mounted.fetches.filter(f=>f.url==='/api/chat').length,0);
+ let saved=JSON.parse(state.get(KEY));
+ assert.match(saved.context,/car-seat-active/);
+ assert.equal(saved.conversation.at(-1).cardSnapshot,undefined);
+ mounted.submit('He says all done');
+ assert.match(mounted.aiHistory.textContent,/strapped in/i);
+ assert.equal(mounted.fetches.filter(f=>f.url==='/api/chat').length,0);
+ saved=JSON.parse(state.get(KEY));
+ assert.equal(saved.conversation.at(-1).cardSnapshot,undefined);
+ mounted.submit('We are safely parked and he says all done');
+ assert.match(mounted.aiHistory.textContent,/hold them/i);
+ assert.equal(mounted.fetches.filter(f=>f.url==='/api/chat').length,0);
+ assert.doesNotMatch(JSON.parse(state.get(KEY)).context,/car-seat-active/);
+ console.log('driving stop reply-only safety and non-driving control OK');
+}

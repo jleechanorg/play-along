@@ -1171,6 +1171,10 @@ function guiltDevelopmentalReply(message){
   +'When you call, it helps to mention strengths too: what they enjoy, how they connect with you, and anything they used to do. '
   +'This message stays on this device only — the details are not saved or sent anywhere.';
 }
+function drivingStopContext(message,context=''){
+ return /\b(?:car seat|carseat|driving|while i drive|strapped|in the car|car-seat-active)\b/i.test(message+' '+context)
+ && !/\b(?:we(?: are|'re) safely parked|i(?: am|'m) safely parked|we(?: are|'re) out of the car)\b/i.test(message);
+}
 function localCoachReply(state,message){
  if(faceCoveringSignal(message)){const item=/\btowel\b/i.test(message)?'towel':/\bblanket\b/i.test(message)?'blanket':/\bpillow\b/i.test(message)?'pillow':/\bsheet\b/i.test(message)?'sheet':/\b(?:washcloth|cloth)\b/i.test(message)?'cloth':/\bbag\b/i.test(message)?'bag':'covering';
   const urgent=/\b(?:alone|crib|quiet|unresponsive|struggling|not breathing|limp|blue|by (?:herself|himself|themselves)|left (?:her|him|them))\b/i.test(message);
@@ -1191,6 +1195,7 @@ function localCoachReply(state,message){
  if(resolvedSafetySignal(message)&&/\b(?:quieter|quiet|no toys?|something|different|whisper)\b/i.test(message))return 'I’m glad they’re safe and those are put away — well done getting them out of reach. Quieter it is, no toys: whisper hello slowly and copy their softest sound back, softer. Say: “Shhh… hello… I see you.”';
  if(guiltSignal(message)&&developmentalConcern(message))return guiltDevelopmentalReply(message);
  if(guiltSignal(message))return 'You are here, asking, and that is caring in action — not failing.'+(/\b(?:isn'?t|is not|aren'?t|not) into it\b/i.test(message)?' And if they aren’t into it right now, that is information about the game, not about you as a parent.':'')+' Make it tiny and kind: one quiet voice game, no toys needed, and stopping is fine too. Say: “Hello… I see you. Your turn, if you want.”';
+ if(stopSignal(message)&&drivingStopContext(message,state.context))return 'All done — no new game. Keep them strapped in; eyes on the road and hands on the wheel, no turning around or reaching back. Say: “All done. I hear you.” Wait until safely parked to unbuckle or cuddle.';
  if(carSeatSignal(message))return 'Yes — voice-only talk while you drive is fine and safe: eyes on the road, hands on the wheel, no turning around, reaching back, or screens. It practices listening, words, counting, and memory. Say: “Beep beep, hello back there! Can you beep with me? … I hear you!” Anything needing looking or handling waits until parked, or a passenger leads.';
  if(developmentalConcern(message)&&/\bnot walking\b/i.test(message))return guiltDevelopmentalReply(message);
  if(developmentalConcern(message))return 'Thank you for trusting me with that worry — noticing early is a strength, not an overreaction. A play session can’t tell you whether there’s a delay, and I won’t guess. Please share what you’ve observed with their pediatrician and ask about a developmental screening — you can also contact your local early-intervention program directly (in the US, Part C for under-3s / Child Find through your school district) for a free evaluation, without waiting for a referral. If a skill they used to have is gone, mention that promptly. One safety note while you wait: if they mouth objects a lot, keep small items, coins, and beads out of reach — they are choking hazards — and offer one large, washable toy that is too big to fit in their mouth, with an adult watching closely. This stays on this device only — the details are not saved.'+(state.intake?.interest&&!/^(?:playing together|a favorite toy|skip|none|not sure)$/i.test(state.intake.interest)?' For play today, we can keep following '+interestItems(state.intake.interest).join(', ')+' together — ask me for a gentle communication game whenever you’re ready.':' If you’d like, tell me what they love playing with and I’ll suggest a gentle communication game for today.');
@@ -1428,6 +1433,11 @@ D('note-form').onsubmit=e=>{
  }
  if(physicalDangerSignal(note)){if(seatedNoToyContext(note+' '+(s.context||'')))s={...s,override:{track:1,title:'Safe substitute: seated soft hands',prompt:'Stay seated side by side with hands in laps, tap knees softly once, then freeze and whisper hello. Copy whatever sound or move they offer.',script:'“Feet on the floor. We stay seated — soft hands, tap, freeze.”',watch:'A soft tap, freeze, sound, or look back at you from their seat.',why:'Seated hands-only redirect — no toys needed.',r:s.start,variant:0,cycle:0}};coachTurn(note,localCoachReply(s,note),s,false,true);return;}
  if(privateCategory){coachTurn(note,privateReply(note,s,privateCategory),s,false,true,false,privateCategory);return;}
+ // Retain a car/drive constraint until a clear parked/out-of-car cue.
+ const priorContext=(s.context||'').split(' ').filter(w=>w&&w!=='car-seat-active').join(' ');
+ if(drivingStopContext(note,s.context))s={...s,context:('car-seat-active '+priorContext).trim().slice(0,120)};
+ else if((s.context||'').includes('car-seat-active'))s={...s,context:priorContext};
+ if(stopSignal(note)&&drivingStopContext(note,s.context)){coachTurn(note,localCoachReply(s,note),s,false,true,false,'Play paused');return;}
  // Context memory: twins/shy/wild/restaurant/no-blocks etc. persist so a
  // later fight/story turn keeps its roles even if not repeated.
  const ctxWords=['twins','shy','wild','restaurant','seated','no blocks','no toys','no mess','waiting room','cushions','socks'].filter(w=>note.toLowerCase().includes(w));

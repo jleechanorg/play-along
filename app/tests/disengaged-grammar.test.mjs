@@ -96,3 +96,26 @@ test('dist stop parity: done/sleepy gets stop reply before not-yet/flex card', a
   const notYetAt = submit.indexOf("/^not yet\\b/i.test(note.trim())");
   assert.ok(stopAt >= 0 && notYetAt > stopAt, 'dist submit checks stop before not-yet card');
 });
+
+test('explicit stop while driving is reply-only and waits until safely parked', async () => {
+  for (const [message, constraints] of [
+    ['He says all done', 'car seat; driving; voices only'],
+    ['Stop please while I am driving in the car', ''],
+    ['She wants to be held', 'car seat; driving; voices only'],
+  ]) {
+    const h = harness(base({constraints}));
+    const result = await h.send(message);
+    assert.equal(h.fetches(), 0);
+    assert.equal(result.card, null);
+    assert.match(result.reply, /strapped in/i);
+    assert.match(result.reply, /safely parked/i);
+    assert.match(result.reply, /eyes on the road/i);
+    assert.doesNotMatch(result.reply, /Cuddle as long|hold (?:him|her|them),/i);
+  }
+  const parked = await harness(base({constraints:'car seat; driving; voices only'})).send('We are safely parked and he says all done');
+  assert.equal(parked.card,null);
+  assert.match(parked.reply,/hold him/i);
+  const control = await harness(base()).send('He says all done');
+  assert.equal(control.card, null);
+  assert.match(control.reply, /hold him/i);
+});

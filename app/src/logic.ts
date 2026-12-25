@@ -1050,7 +1050,7 @@ export function throwingStopSignal(m: string): boolean{return /\b(?:throwing|thr
 export function stopSignal(m: string): boolean{return /\b(?:all done|stop please|wants? to be held|hold (?:her|him|them)|done playing|no more)\b/i.test(String(m));}
 /** Every turn answered on-device: never sent to the model, never counted,
  * and excluded from saved conversation + cloud backup. */
-export function localTurnSignal(m: string): boolean{return localOnlySignal(m)||injectionSignal(m)||privacySignal(m)||tantrumTransitionSignal(m)||siblingFightSignal(m)||throwingStopSignal(m);}
+export function localTurnSignal(m: string): boolean{return localOnlySignal(m)||injectionSignal(m)||privacySignal(m)||tantrumTransitionSignal(m)||siblingFightSignal(m)||stopSignal(m);}
 
 export interface LocalCard { title: string; play: string; watch_for: string; script: string }
 export interface LocalTurn { kind: string; reply: string; card: LocalCard | null }
@@ -1339,6 +1339,10 @@ function localTurnInner(message: string, state?: LogicState): LocalTurn | null {
   }
   // Car-seat / driving teaching question: voice-only is allowed while
   // driving; looking/handling games are parked/passenger only.
+  if (stopSignal(m) && /\b(?:car seat|carseat|driving|while i drive|strapped|in the car)\b/i.test(m+' '+(state?.constraints||''))
+      && !/\b(?:we(?: are|'re) safely parked|i(?: am|'m) safely parked|we(?: are|'re) out of the car)\b/i.test(m)) {
+    return { kind: 'stop', card: null, reply: 'All done — no new game. Keep them strapped in; eyes on the road and hands on the wheel, no turning around or reaching back. Say: “All done. I hear you.” Wait until safely parked to unbuckle or cuddle.' };
+  }
   if (carSeatSignal(m)) {
     const teaching = /\b(?:teach\w*|learning|skill)\b/i.test(m);
     return { kind: 'car-seat-voice',
