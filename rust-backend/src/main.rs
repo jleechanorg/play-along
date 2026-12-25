@@ -3461,12 +3461,20 @@ fn context_ack(cur: &str) -> String {
             "not sure this works", "does this work", "will this work"]) {
         parts.push("fair to be skeptical, so judge this one small game by what happens");
     }
-    if any_phrase(cur, &["hands full", "hands are full", "one hand",
-            "holding the baby", "no hands", "voice only"]) {
+    if !any_phrase(cur, &["hands are not full", "hands not full",
+            "not hands full", "hands free now", "both hands free",
+            "no longer hands full"])
+        && any_phrase(cur, &["hands full", "hands are full", "one hand",
+            "one-handed", "holding the baby", "holding baby",
+            "no hands", "voice only", "voices only"]) {
         parts.push("no hands needed with your hands full - stay seated and use voices only, nothing to fetch or hold");
     }
-    if any_phrase(cur, &["exhausted", "wiped out", "no energy",
-            "running on empty", "sleep deprived"]) {
+    if !any_phrase(cur, &["not tired", "not exhausted",
+            "no longer tired", "no longer exhausted"])
+        && any_phrase(cur, &["exhausted", "wiped out", "no energy",
+            "running on empty", "running on fumes", "sleep deprived",
+            "so tired", "really tired", "i'm tired", "i am tired",
+            "i'm beat", "dead on my feet", "barely awake"]) {
         parts.push("you sound exhausted, so stay seated, use your voice, and let them do the moving - wiggling, rocking, or reaching, no walking needed");
     }
     if parts.is_empty() { return String::new(); }
@@ -5431,6 +5439,69 @@ fn prev_mechanic(a: &Ask) -> Option<(&'static str, String)> {
     groups.first().map(|g| (*g, prev.clone()))
 }
 
+/// Context is acknowledged only when stated: drop model sentences
+/// claiming hands-full / no-walking / exhaustion the parent never
+/// stated (message + note + constraint labels). A sentence is dropped
+/// if ANY claim in it is unstated; stated parts are re-acknowledged
+/// by the ack below. Safety sentences are never dropped. Mirrors
+/// stripInventedContext in app/src/assistantAdapter.ts.
+fn strip_invented_context(text: &str, stated: &str) -> String {
+    let hands_released = any_phrase(stated, &["hands are not full",
+        "hands not full", "not hands full", "hands free now",
+        "hands are free now", "both hands free", "both hands are free",
+        "no longer hands full"]);
+    let hands_stated = !hands_released && (any_phrase(stated,
+        &["hands full", "hands are full", "holding the baby",
+          "holding baby", "one-handed", "no hands",
+          "voices only", "voice only", "carrier", "nursing",
+          "arms full", "arms are full", "driving", "car seat",
+          "strapped in", "in the car"])
+        || (stated.contains("one hand")
+            && !stated.contains("one hand free")));
+    // Hands-full / car-seat / voices-only context makes "no walking
+    // needed" a correct seated adaptation, not an invented claim.
+    let walking_stated = hands_stated || any_phrase(stated,
+        &["not walking", "not yet walking", "isn't walking",
+          "is not walking", "no walking", "can't walk", "cannot walk",
+          "crawling only", "pre-walking", "leg cast", "wheelchair",
+          "crutches", "non-weight-bearing"]);
+    let tired_negated = any_phrase(stated, &["not tired",
+        "not exhausted", "no longer tired", "no longer exhausted"]);
+    let exhausted_stated = !tired_negated && any_phrase(stated,
+        &["exhausted", "wiped out", "no energy", "running on empty",
+          "running on fumes", "sleep deprived", "so tired",
+          "really tired", "i'm tired", "i am tired", "i'm beat",
+          "dead on my feet", "barely awake"]);
+    let kept: Vec<String> = split_sentences(text).into_iter()
+        .filter(|sentence| {
+            let low = norm_text(sentence);
+            if any_phrase(&low, &["poison control", "emergency", "911",
+                    "choking", "choke", "out of reach", "breathing",
+                    "pediatrician", "urgent care", "supervise"]) {
+                return true;
+            }
+            if !hands_stated && any_phrase(&low, &["hands full",
+                    "hands are full", "no hands needed", "hands-free",
+                    "hands free"]) {
+                return false;
+            }
+            if !walking_stated && any_phrase(&low, &["no walking",
+                    "not walking", "without walking",
+                    "no need to walk", "no need to get up"]) {
+                return false;
+            }
+            if !exhausted_stated && any_phrase(&low,
+                    &["you sound exhausted", "since you're exhausted",
+                      "because you're exhausted", "since you're tired",
+                      "because you're tired", "you must be exhausted",
+                      "you must be tired"]) {
+                return false;
+            }
+            true
+        }).collect();
+    kept.join(" ")
+}
+
 fn repair_answer(a: &Ask, answer: &mut Answer) {
     let ask = ask_text(a);
     // Shape repairs first: soft/hard blocked phrases, double periods,
@@ -5439,6 +5510,16 @@ fn repair_answer(a: &Ask, answer: &mut Answer) {
     answer.card.title = soften_blocked(&answer.card.title);
     answer.card.play = soften_blocked(&answer.card.play);
     answer.card.watch_for = soften_blocked(&answer.card.watch_for);
+    // Invented context: strip unstated hands-full / no-walking /
+    // exhaustion claims before the ack below re-adds stated parts.
+    {
+        let stated = ask_text(a);
+        answer.reply = strip_invented_context(&answer.reply, &stated);
+        let play = strip_invented_context(&answer.card.play, &stated);
+        if !play.is_empty() { answer.card.play = play; }
+        let watch = strip_invented_context(&answer.card.watch_for, &stated);
+        if !watch.is_empty() { answer.card.watch_for = watch; }
+    }
     answer.card.script = clean_text(&answer.card.script);
     if answer.reply.is_empty() {
         answer.reply = "Here is a game to start right now.".into();
@@ -5471,13 +5552,21 @@ fn repair_answer(a: &Ask, answer: &mut Answer) {
             && !norm_text(&answer.reply).contains("skeptic") {
             ack_parts.push("fair to be skeptical, so judge this one small game by what happens");
         }
-        if any_phrase(&cur, &["hands full", "hands are full", "one hand",
-                "holding the baby", "no hands", "voice only"])
+        if !any_phrase(&cur, &["hands are not full", "hands not full",
+                "not hands full", "hands free now", "both hands free",
+                "no longer hands full"])
+            && any_phrase(&cur, &["hands full", "hands are full", "one hand",
+                "one-handed", "holding the baby", "holding baby",
+                "no hands", "voice only", "voices only"])
             && !norm_text(&answer.reply).contains("hands full") {
             ack_parts.push("no hands needed with your hands full - stay seated and use voices only, nothing to fetch or hold");
         }
-        if any_phrase(&cur, &["exhausted", "wiped out", "no energy",
-                "running on empty", "sleep deprived"])
+        if !any_phrase(&cur, &["not tired", "not exhausted",
+                "no longer tired", "no longer exhausted"])
+            && any_phrase(&cur, &["exhausted", "wiped out", "no energy",
+                "running on empty", "running on fumes", "sleep deprived",
+                "so tired", "really tired", "i'm tired", "i am tired",
+                "i'm beat", "dead on my feet", "barely awake"])
             && !norm_text(&answer.reply).contains("exhaust") {
             ack_parts.push("you sound exhausted, so stay seated, use your voice, and let them do the moving - wiggling, rocking, or reaching, no walking needed");
         }
@@ -13579,5 +13668,28 @@ let repair = repair_text(&bodies, 1);
         assert!(ack.contains("stay seated and use voices only"), "{ack}");
         assert!(ack.contains("let them do the moving"), "{ack}");
         assert!(ack.contains("no walking needed"), "{ack}");
+        // Turn-1 invented context: unstated claims stripped, stated
+        // exhaustion acked, safety sentences never dropped.
+        assert_eq!(strip_invented_context(
+            "With your hands full, no walking needed. Try the dinosaur game below.",
+            "she loves dinosaurs, what can we play"),
+            "Try the dinosaur game below.");
+        assert_eq!(strip_invented_context(
+            "You sound exhausted and your hands are full, so no walking needed. Copy her sound back.",
+            "i am wiped out, she loves dinosaurs"),
+            "Copy her sound back.");
+        assert!(strip_invented_context(
+            "With your hands full, keep the beads out of reach and call Poison Control if she mouths one.",
+            "she loves dinosaurs").contains("Poison Control"));
+        assert!(strip_invented_context(
+            "With your hands full, no walking needed. Try it below.",
+            "dinosaur game voices only; car seat")
+            .contains("hands full"));
+        assert!(context_ack("i am wiped out, she loves dinosaurs")
+            .contains("You sound exhausted"));
+        assert!(context_ack("i'm beat, dinosaur game")
+            .contains("You sound exhausted"));
+        assert!(!context_ack("not tired anymore, dinosaur game")
+            .contains("exhausted"));
     }
 }

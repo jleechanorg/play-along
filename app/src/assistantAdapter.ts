@@ -9,7 +9,7 @@
 // SDK, no Uniwind/Tailwind: the primitives are unstyled and we style
 // them with plain RN styles.
 import type { ChatModelAdapter, ChatModelRunResult, ThreadAssistantMessagePart } from '@assistant-ui/react-native';
-import { localTurn, flexibleGame, localTurnSignal, noVariationsSignal, disengagedSignal, cleanInterest, explicitMechanicMaterialSignal, guaranteeSignal, freezeCushionSignal, developmentalConcern, fixPronounGrammar, repairTruncatedPlay, playIsTruncated, contextAck, mirrorPronouns, statedPronoun } from './logic.ts';
+import { localTurn, flexibleGame, localTurnSignal, noVariationsSignal, disengagedSignal, cleanInterest, explicitMechanicMaterialSignal, guaranteeSignal, freezeCushionSignal, developmentalConcern, fixPronounGrammar, repairTruncatedPlay, playIsTruncated, contextAck, contextAckParts, mirrorPronouns, statedPronoun } from './logic.ts';
 import { buildAsk, guestHeaders, msgParts, msgText, outcomeOf, parseAnswer, previousCards, updateSession, type Answer, type GameCardData, OUTCOME_RECEIPT_LIMIT, type Msg, type Outcome, type Session } from './transport.ts';
 import { runStreamingTurn } from './streaming.ts';
 import { validDeliberateAge } from './state.ts';
@@ -227,10 +227,62 @@ export function dedupeAnswer(answer: Answer, prevTitles: readonly string[], inte
   };
 }
 
-/** Final coherence gate for model answers: the reply's next-step
- * sentence must describe the card's mechanic, a quieter ask must get a
- * quiet card, and a menu-of-demands card is cleaned to one demand. */
+/** Context is acknowledged only when stated: drop model sentences
+ * claiming hands-full / no-walking / exhaustion the parent never
+ * stated (this turn's note or carried constraint labels). A sentence
+ * is dropped if ANY claim in it is unstated; stated parts are
+ * re-acknowledged by contextAckParts. Safety sentences are never
+ * dropped, however they are phrased. */
+export function stripInventedContext(reply: string, note: string, constraints?: string): string {
+  const stated = `${note || ''} ${constraints || ''}`.toLowerCase().replace(/[’‘]/g, "'");
+  const handsReleased = /\b(?:hands (?:are )?not full|not hands full|hands (?:are )?free now|both hands (?:are )?free|no longer hands full)\b/.test(stated);
+  const handsStated = !handsReleased && /\b(?:hands (?:are )?full|holding (?:the )?baby|one hand(?! free)|one-handed|no hands|voices? only|carrier|nursing|arms (?:are )?full|driving|car seat|strapped in|in the car)\b/.test(stated);
+  // Hands-full / car-seat / voices-only context makes "no walking
+  // needed" a correct seated adaptation, not an invented claim.
+  const walkingStated = handsStated || /\b(?:not (?:yet )?walking|isn'?t walking|is not walking|no walking|can'?t walk|cannot walk|crawling only|pre-walking|leg cast|wheelchair|crutches|non-weight-bearing)\b/.test(stated);
+  const tiredNegated = /\b(?:not (?:tired|exhausted)(?: anymore)?|no longer (?:tired|exhausted))\b/.test(stated);
+  const exhaustedStated = !tiredNegated && /\b(?:exhausted|wiped out|no energy|running on (?:empty|fumes)|sleep deprived|so tired|really tired|i'?m tired|i am tired|i'?m beat|dead on my feet|barely awake)\b/.test(stated);
+  const safety = /\b(?:poison control|emergency|911|chok\w*|out of reach|breathing|pediatrician|urgent care|supervis\w*|call (?:your|the|a) (?:doctor|pediatrician|nurse))\b/i;
+  const kept = String(reply || '').split(/(?<=[.!?])\s+/).filter((sentence) => {
+    if (safety.test(sentence)) return true;
+    const low = sentence.toLowerCase();
+    if (!handsStated && /\bhands (?:are )?full\b|\bno hands needed\b|\bhands[- ]free\b/.test(low)) return false;
+    if (!walkingStated && /\bno walking(?: needed)?\b|\bnot walking\b|\bwithout walking\b|\bno need to (?:walk|get up)\b/.test(low)) return false;
+    if (!exhaustedStated && /\byou sound exhausted\b|\b(?:since|because) you'?re (?:exhausted|tired)\b|\byou must be (?:exhausted|tired)\b/.test(low)) return false;
+    return true;
+  });
+  return kept.join(' ').trim();
+}
+
+/** Final coherence gate for model answers: invented context is
+ * stripped first, the inner gate fixes mechanic/quiet/truncation on
+ * every exit path, then stated context is acknowledged per part
+ * (never duplicating a part the reply already carries). */
 export function coherentAnswer(answer: Answer, interest?: string, opts?: DedupeOpts): Answer {
+  const note = opts?.note ?? '';
+  const stripped: Answer = {
+    reply: stripInventedContext(answer.reply, note, opts?.constraints),
+    card: answer.card ? { ...answer.card,
+      play: stripInventedContext(answer.card.play, note, opts?.constraints) || answer.card.play,
+      watch_for: stripInventedContext(answer.card.watch_for, note, opts?.constraints) || answer.card.watch_for,
+    } : null,
+  };
+  let out = coherentAnswerInner(stripped, interest, opts);
+  if (out.card && !out.reply.trim())
+    out = { ...out, reply: `Try ${out.card.title} below — ${firstSentence(out.card.play)}.` };
+  const parts = contextAckParts(note).filter((part) => {
+    const low = out.reply.toLowerCase();
+    if (/skeptical/.test(part)) return !/skeptic/.test(low);
+    if (/hands full/.test(part)) return !/hands full/.test(low);
+    if (/exhausted/.test(part)) return !/exhaust/.test(low);
+    return true;
+  });
+  if (parts.length)
+    out = { ...out, reply: cleanReply(parts.join('. ') + '. ' + out.reply) };
+  return out;
+}
+
+function coherentAnswerInner(answer: Answer, interest?: string, opts?: DedupeOpts): Answer {
   if (!answer.card) return { ...answer, reply: cleanCardText(fixPronounGrammar(answer.reply)) };
   const inputCard = answer.card;
   answer = { ...answer, reply: cleanCardText(fixPronounGrammar(answer.reply)) };
@@ -289,9 +341,6 @@ export function coherentAnswer(answer: Answer, interest?: string, opts?: DedupeO
       ? answer.reply
       : `Keeping it quiet: ${card.title} is below — ${firstSentence(card.play)}.`), card };
   }
-  const ack = contextAck(opts?.note ?? '');
-  if (ack && !/skeptic|hands full|exhaust/i.test(answer.reply))
-    answer = { ...answer, reply: ack + answer.reply };
   let pronoun = statedPronoun(opts?.note ?? '');
   if (pronoun === 'they') { const cm = /pronoun: (he|she)/.exec(opts?.constraints ?? ''); if (cm) pronoun = cm[1] as 'he' | 'she'; }
   if (pronoun !== 'they' && !/\btwins\b/i.test(opts?.note ?? '')) {

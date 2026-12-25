@@ -1022,12 +1022,18 @@ export function statedPronoun(m: string): 'he' | 'she' | 'they' {
  const he=/\b(?:he|him|his|he's)\b/.test(t), she=/\b(?:she|her|hers|she's)\b/.test(t);
  if(he&&!she)return 'he'; if(she&&!he)return 'she'; return 'they';
 }
-export function contextAck(note: string): string{
- const t=String(note||'').toLowerCase(); const parts: string[]=[];
+export function contextAckParts(note: string): string[]{
+ const t=String(note||'').toLowerCase().replace(/[’‘]/g,"'"); const parts: string[]=[];
  if(/\b(?:skeptical|skeptic|doubt|not sure (?:this|it) works|does this (?:really )?work|will this work)\b/.test(t))parts.push('Fair to be skeptical — try this one small game and judge by what happens, no promises');
  const obj=statedPronoun(note)==='she'?'her':statedPronoun(note)==='he'?'him':'them';
- if(/\b(?:hands (?:are )?full|one hand|holding the baby|no hands|hands-free|voices? only)\b/.test(t))parts.push('No hands needed with your hands full — stay seated and use voices only, nothing to fetch or hold');
- if(/\b(?:exhausted|wiped out|no energy|running on empty|sleep deprived|so tired|really tired)\b/.test(t))parts.push('You sound exhausted, so this asks as little of you as possible: stay seated, use your voice, and let '+obj+' do the moving — wiggling, rocking, or reaching, no walking needed');
+ const handsNegated=/\b(?:hands (?:are )?not full|not hands full|hands (?:are )?free|both hands free|no longer hands full)\b/.test(t);
+ if(!handsNegated&&/\b(?:hands (?:are )?full|one hand|one-handed|holding (?:the )?baby|no hands|voices? only)\b/.test(t))parts.push('No hands needed with your hands full — stay seated and use voices only, nothing to fetch or hold');
+ const tiredNegated=/\b(?:not (?:tired|exhausted)(?: anymore)?|no longer (?:tired|exhausted))\b/.test(t);
+ if(!tiredNegated&&/\b(?:exhausted|wiped out|no energy|running on (?:empty|fumes)|sleep deprived|so tired|really tired|i'?m tired|i am tired|i'?m beat|dead on my feet|barely awake)\b/.test(t))parts.push('You sound exhausted, so this asks as little of you as possible: stay seated, use your voice, and let '+obj+' do the moving — wiggling, rocking, or reaching, no walking needed');
+ return parts;
+}
+export function contextAck(note: string): string{
+ const parts=contextAckParts(note);
  return parts.length?parts.join('. ')+'. ':'';
 }
 export function guiltSignal(m: string): boolean{
