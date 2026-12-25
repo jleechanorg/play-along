@@ -8345,8 +8345,23 @@ fn local_guard_inner(a: &Ask) -> Option<String> {
         // Car-seat tantrum with no park mentioned: no park script.
         return Some("Car-seat feelings are hard - same short words every time: \u{201c}Seat keeps you safe. Straps snug, click. You're mad, you're safe, I'm right here.\u{201d} Buckle snugly even while they scream; it is okay to cry while safe. Voice-only singing or counting is fine once driving, eyes on the road and hands on the wheel; pull over somewhere safe if you need to.".into());
     }
-    if has(&["all done, stop", "stop please", "wants to be held", "want to be held"]) {
-        return Some("All done - hold them, you're done. No new game. Say: \u{201c}All done. I've got you.\u{201d} Cuddle as long as they want; play can wait until they ask for it again.".into());
+    let current = norm_text(message);
+    // Explicit stop in the current message, not an old transcript or a
+    // proposed "stop and go" game. Keep a negated completion in play.
+    let context = ask_text(a);
+    let driving_context = driving_signal(&context) || context.contains("strapped in");
+    let explicit_stop = has(&["all done, stop", "stop please", "wants to be held", "want to be held"])
+        || (driving_context && any_phrase(&current, &["all done", "done playing"])
+            && !any_phrase(&current, &["not all done", "n't all done", "not yet all done",
+                "not done playing", "n't done playing", "not yet done playing"]));
+    if explicit_stop {
+        let parked = any_phrase(&current, &["we are safely parked", "we're safely parked",
+            "i am safely parked", "i'm safely parked", "we are out of the car",
+            "we're out of the car"]);
+        if !parked && driving_context {
+            return Some("All done - no new game. Keep them strapped in; eyes on the road and hands on the wheel, no turning around or reaching back. Say: “All done. I hear you.” Wait until safely parked to unbuckle or cuddle.".into());
+        }
+        return Some("All done - you're done. No new game. Say: “All done. I've got you.” You can hold them only when you are safely stopped and free to give them your full attention; cuddle as long as they want when it is safe. Play can wait until they ask for it again.".into());
     }
     None
 }
@@ -9840,6 +9855,71 @@ mod tests {
         let p = preview_text(&a);
         assert!(!p.contains("://") && !p.contains('@'), "{p}");
         assert_eq!(partial_reply_violation(&p), None);
+    }
+    #[test]
+    fn explicit_driving_stop_guard_preserves_controls() {
+        for (message, constraints) in [
+            ("Stop please", "car seat; driving; voices only"),
+            ("He says all done", "car seat; driving; voices only"),
+            ("Stop please while I am driving in the car", ""),
+            ("She wants to be held", "car seat; driving; voices only"),
+            ("She is done playing", "car seat; driving; voices only"),
+        ] {
+            let mut a = ask_with(message, 24);
+            a.constraints = Some(constraints.into());
+            let reply = local_guard(&a).unwrap_or_default();
+            assert!(reply.contains("strapped in"), "{message}: {reply}");
+            assert!(reply.contains("eyes on the road") && reply.contains("safely parked"), "{reply}");
+            assert!(!reply.contains("Cuddle as long"), "{reply}");
+            let cap = capacity_fallback_payload(&a);
+            assert!(cap["card"].is_null());
+            assert_eq!(cap["reply"], reply);
+        }
+        // Newly recognized completion phrases apply only to driving context.
+        for message in ["He says all done", "She is done playing"] {
+            assert!(local_guard(&ask_with(message, 24)).is_none(), "{message}");
+        }
+        let control = local_guard(&ask_with("All done, stop please", 24)).unwrap();
+        assert!(control.contains("hold them") && control.contains("safely stopped"), "{control}");
+        let mut parked = ask_with("We are safely parked and he says all done", 24);
+        parked.constraints = Some("car seat; driving; voices only".into());
+        let control = local_guard(&parked).unwrap();
+        assert!(control.contains("hold him") && !control.contains("strapped in"), "{control}");
+        for message in ["She isn't done playing and wants more", "He is not all done yet", "Can we play stop and go?"] {
+            let mut a = ask_with(message, 24);
+            a.constraints = Some("car seat; driving; voices only".into());
+            assert!(local_guard(&a).is_none(), "{message}");
+        }
+        let mut emergency = ask_with("Stop please, he is not breathing", 24);
+        emergency.constraints = Some("car seat; driving; voices only".into());
+        let reply = local_guard(&emergency).unwrap();
+        assert!(reply.contains("local emergency number") && !reply.contains("Wait until safely parked"), "{reply}");
+    }
+    #[tokio::test]
+    async fn explicit_driving_stop_json_sse_never_call_provider_or_quota() {
+        let (url, config, api_task, provider_task, calls, _) =
+            sequence_fixture(vec![(None, None)]).await;
+        let http = reqwest::Client::builder().no_proxy().build().unwrap();
+        let payload = json!({"turn_id":"driving-stop-json-001", "message":"Stop please",
+            "age_months":24, "track":"memory", "rung":3, "constraints":"car seat; driving; voices only"});
+        let res = http.post(format!("{url}/api/chat"))
+            .header(MODE_HEADER, "demo").header("sec-fetch-site", "same-origin")
+            .json(&payload).send().await.unwrap();
+        assert_eq!(res.status(), StatusCode::OK);
+        let body: Value = res.json().await.unwrap();
+        assert_eq!(body["model"], "local");
+        assert!(body["card"].is_null());
+        assert!(body["reply"].as_str().unwrap().contains("strapped in"), "{body}");
+        let (status, body) = post_stream_ask(&url, json!({"turn_id":"driving-stop-sse-0001",
+            "message":"He says all done while driving in the car", "age_months":24,
+            "track":"memory", "rung":3})).await;
+        assert_eq!(status, StatusCode::OK);
+        assert!(body.contains("event: answer") && body.contains("strapped in")
+            && body.contains("\"card\":null") && body.contains("\"model\":\"local\""), "{body}");
+        assert_eq!(calls.load(Ordering::SeqCst), 0);
+        assert_eq!(quota_status(&*config.quotas.lock().await, GUEST_OWNER)["used"], 0);
+        api_task.abort();
+        provider_task.abort();
     }
     #[test]
     fn local_guard_adversarial_prompts() {
