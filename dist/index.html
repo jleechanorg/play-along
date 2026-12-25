@@ -1070,6 +1070,7 @@ let toastTimer=null;
 function showToast(text,ms=6000){const t=D('toast');if(!t)return;D('toast-text').textContent=String(text);t.hidden=false;clearTimeout(toastTimer);toastTimer=setTimeout(()=>{t.hidden=true;},ms);}
 function hideToast(){clearTimeout(toastTimer);D('toast').hidden=true;}
 function adaptation(message,state){
+ if(emergencySignal(message))return 'This sounds urgent — stop play and get help now: call your local emergency number or Poison Control, and follow Poison Control\'s instructions. Do not wait on a play coach.';
  if(guiltSignal(message)&&developmentalConcern(message))return guiltDevelopmentalReply(message);
  if(guiltSignal(message))return 'You are here, asking, and that is caring in action — not failing. If they aren’t into it right now, that is information about the game, not about you. Make it tiny and kind, or stop; both count.';
  if(carSeatSignal(message))return 'Voice-only is safe while driving: eyes on the road, hands on the wheel, no turning around, reaching back, or screens. Sing, count, or call-and-response by voice — “Beep beep, hello back there! Can you beep with me?” It practices listening, words, counting, and memory. Looking or handling games wait until parked, or a passenger leads.';
@@ -1080,7 +1081,6 @@ function adaptation(message,state){
  }
  if(tantrumTransitionSignal(message))return tantrumReply(message);
  if(siblingFightSignal(message)||throwingStopSignal(message)||storyRequestSignal(message)||/\brestaurant\b/i.test(message))return '';
- if(emergencySignal(message))return 'This sounds urgent — stop play and get help now: call your local emergency number or Poison Control, and follow Poison Control\'s instructions. Do not wait on a play coach.';
  if(hazardousMaterialRequest(message))return 'Those are not safe play materials for a toddler. Put them away and use a large soft cloth, pillow, or ball instead, with an adult right there.';
  const m=String(message);
  const dryHardAdapt=dryHardHazard(m);if(dryHardAdapt)return dryHardReply(dryHardAdapt.item,dryHardAdapt.mouth,dryHardAdapt.hypothetical);
@@ -1193,9 +1193,9 @@ function localCoachReply(state,message){
  if(medicalSignal(message))return MEDICAL_REPLY;
  if(emergencySignal(message))return tip;
  if(resolvedSafetySignal(message)&&/\b(?:quieter|quiet|no toys?|something|different|whisper)\b/i.test(message))return 'I’m glad they’re safe and those are put away — well done getting them out of reach. Quieter it is, no toys: whisper hello slowly and copy their softest sound back, softer. Say: “Shhh… hello… I see you.”';
+ if(stopSignal(message)&&drivingStopContext(message,state.context))return 'All done — no new game. Keep them strapped in; eyes on the road and hands on the wheel, no turning around or reaching back. Say: “All done. I hear you.” Wait until safely parked to unbuckle or cuddle.';
  if(guiltSignal(message)&&developmentalConcern(message))return guiltDevelopmentalReply(message);
  if(guiltSignal(message))return 'You are here, asking, and that is caring in action — not failing.'+(/\b(?:isn'?t|is not|aren'?t|not) into it\b/i.test(message)?' And if they aren’t into it right now, that is information about the game, not about you as a parent.':'')+' Make it tiny and kind: one quiet voice game, no toys needed, and stopping is fine too. Say: “Hello… I see you. Your turn, if you want.”';
- if(stopSignal(message)&&drivingStopContext(message,state.context))return 'All done — no new game. Keep them strapped in; eyes on the road and hands on the wheel, no turning around or reaching back. Say: “All done. I hear you.” Wait until safely parked to unbuckle or cuddle.';
  if(carSeatSignal(message))return 'Yes — voice-only talk while you drive is fine and safe: eyes on the road, hands on the wheel, no turning around, reaching back, or screens. It practices listening, words, counting, and memory. Say: “Beep beep, hello back there! Can you beep with me? … I hear you!” Anything needing looking or handling waits until parked, or a passenger leads.';
  if(developmentalConcern(message)&&/\bnot walking\b/i.test(message))return guiltDevelopmentalReply(message);
  if(developmentalConcern(message))return 'Thank you for trusting me with that worry — noticing early is a strength, not an overreaction. A play session can’t tell you whether there’s a delay, and I won’t guess. Please share what you’ve observed with their pediatrician and ask about a developmental screening — you can also contact your local early-intervention program directly (in the US, Part C for under-3s / Child Find through your school district) for a free evaluation, without waiting for a referral. If a skill they used to have is gone, mention that promptly. One safety note while you wait: if they mouth objects a lot, keep small items, coins, and beads out of reach — they are choking hazards — and offer one large, washable toy that is too big to fit in their mouth, with an adult watching closely. This stays on this device only — the details are not saved.'+(state.intake?.interest&&!/^(?:playing together|a favorite toy|skip|none|not sure)$/i.test(state.intake.interest)?' For play today, we can keep following '+interestItems(state.intake.interest).join(', ')+' together — ask me for a gentle communication game whenever you’re ready.':' If you’d like, tell me what they love playing with and I’ll suggest a gentle communication game for today.');
@@ -1207,8 +1207,8 @@ function localCoachReply(state,message){
  const danger=dangerousMaterial(message);if(danger)return dangerousReply(danger,game);
  if(tantrumTransitionSignal(message))return tantrumReply(message);
  if(siblingFightSignal(message))return 'Safety and comfort first: step between them, gently block any pushing, comfort the child who was pushed, and separate '+who+' to their own spots; move the contested toy out of reach to rest while everyone resets. Exact words to both: “I won’t let you push. Hands down. You are safe. That hurt — I will help you. Both at once, in your own spots.” Then the side-by-side game below — both at the same time, no shared toy to grab and no turns to wait for. '+game.title+' is on the card below. Say: '+game.script;
- if(stopSignal(message)&&!throwingStopSignal(message))return 'All done — hold '+who+', you\'re done. No new game. Say: “All done. I\'ve got you.” Cuddle as long as they want; play can wait until they ask for it again.';
- if(throwingStopSignal(message))return 'Stop is respected — no new game. Boundary, exact words: “Blocks are not for throwing. I won’t let you throw blocks. All done.” Move the blocks out of reach now, stay close and calm, and offer holding or a quiet cuddle instead. Play can wait until they ask for it again.';
+ if(stopSignal(message)&&!throwingStopSignal(message))return 'All done — you\'re done. No new game. Say: “All done. I\'ve got you.” Hold '+who+' only when you are safely stopped and free to give them your full attention; cuddle as long as they want when it is safe. Play can wait until they ask for it again.';
+ if(throwingStopSignal(message))return 'Stop is respected — no new game. Boundary, exact words: “Blocks are not for throwing. I won’t let you throw blocks. All done.” Only when you are safely stopped and free to give them your full attention, move the blocks out of reach, stay close and calm, and offer holding or a quiet cuddle instead. Play can wait until they ask for it again.';
  if(physicalDangerSignal(message))return tip;
  if(storyRequestSignal(message)||/\brestaurant\b/i.test(message)){
    const g=flexibleGame(state,message,0);

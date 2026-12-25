@@ -1321,25 +1321,9 @@ function localTurnInner(message: string, state?: LogicState): LocalTurn | null {
     return { kind: 'calm-lap', reply: 'That settled lap moment is the win' + (/exhausted|tired/i.test(m) ? ' after an exhausting stretch' : '') + ' — protect it and stay close, with no new game and no hello restart. Just breathe slowly together and let them rest against you for as long as they stay.',
       card: { title: 'Stay-close lap rest', play: 'Stay seated with them settled in your lap. Rest one warm hand on their back, breathe out slowly, and sway a tiny bit side to side. Say: “You are safe right here. We can just rest.” Stop talking if they go quiet; resting together is the whole game.', watch_for: 'Notice their body staying heavy and relaxed in your lap, slower breathing, or a hand resting on you.', script: '“You are safe right here. We can just rest.”' } };
   }
-  // Guilt + developmental concern (P2: "failing her — she's 18
-  // months and not walking yet. Is that my fault?"): reassurance
-  // first AND the walking/pediatrician/screening/early-intervention
-  // referral, card null — never reassurance-plus-game alone.
-  if (guiltSignal(m) && developmentalConcern(m)) {
-    return { kind: 'guilt-developmental', card: null, reply: developmentalReply(state, m) };
-  }
-  // Parent guilt/self-blame (incl. contractions) always gets
-  // reassurance first, even when the child isn't into it.
-  if (guiltSignal(m)) {
-    const notInto = /\b(?:isn'?t|is not|aren'?t|not) into it\b/i.test(m);
-    const card = whisperUsed
-      ? { title: 'Slow wave together', play: 'Let that game go. Wave slowly once and offer a choice: stop, or wave back. Say: “All done, or slow wave? You choose.” Copy their wave or sound once, then let it end.', watch_for: 'Notice a wave back, a look, or turning away to be done.', script: '“All done, or slow wave? You choose.”' }
-      : { title: 'Quiet hello together', play: 'Sit close where they can see you. Whisper hello, wait, and copy any sound or look they offer back, softer. Say: “Hello… I see you. Your turn, if you want.”', watch_for: 'Notice a look back, a soft sound, or settling near you.', script: '“Hello… I see you. Your turn, if you want.”' };
-    return { kind: 'guilt-reassurance', reply: (meltdownSignal(m) ? 'Stay close, keep them safe, and wait out the wave with few words: “You feel mad. I am here.” ' : '') + 'You are here, asking, and that is caring in action — not failing.' + (notInto ? ' And if ' + (statedPronoun(m)==='he' ? 'he isn’t' : statedPronoun(m)==='she' ? 'she isn’t' : 'they aren’t') + ' into it right now, that is information about the game, not about you as a parent.' : '') + ' Let us make it tiny and kind: one quiet voice game, no toys needed, and stopping is fine too.', card };
-  }
   // Car-seat / driving teaching question: voice-only is allowed while
   // driving; looking/handling games are parked/passenger only.
-  if (carSeatSignal(m) && !stopSignal(m)) {
+  if (carSeatSignal(m) && !stopSignal(m) && !guiltSignal(m)) {
     const teaching = /\b(?:teach\w*|learning|skill)\b/i.test(m);
     return { kind: 'car-seat-voice',
       reply: 'Yes — voice-only talk while you drive is fine and safe: eyes on the road, hands on the wheel, no turning around, reaching back, or screens.' + (teaching ? ' It practices listening, words, counting, and memory — real teaching, in exact words below.' : ' Singing, counting, and call-and-response all work by voice alone.') + ' Anything that needs looking or handling waits until you are parked, or a passenger leads it.',
@@ -1381,6 +1365,22 @@ function localTurnInner(message: string, state?: LogicState): LocalTurn | null {
   if (stopSignal(m) && /\b(?:car seat|carseat|driving|while i drive|strapped|in the car)\b/i.test(m+' '+(state?.constraints||''))
       && !/\b(?:we(?: are|'re) safely parked|i(?: am|'m) safely parked|we(?: are|'re) out of the car)\b/i.test(m)) {
     return { kind: 'stop', card: null, reply: 'All done — no new game. Keep them strapped in; eyes on the road and hands on the wheel, no turning around or reaching back. Say: “All done. I hear you.” Wait until safely parked to unbuckle or cuddle.' };
+  }
+  // Guilt + developmental concern (P2: "failing her — she's 18
+  // months and not walking yet. Is that my fault?"): reassurance
+  // first AND the walking/pediatrician/screening/early-intervention
+  // referral, card null — never reassurance-plus-game alone.
+  if (guiltSignal(m) && developmentalConcern(m)) {
+    return { kind: 'guilt-developmental', card: null, reply: developmentalReply(state, m) };
+  }
+  // Parent guilt/self-blame (incl. contractions) always gets
+  // reassurance first, even when the child isn't into it.
+  if (guiltSignal(m)) {
+    const notInto = /\b(?:isn'?t|is not|aren'?t|not) into it\b/i.test(m);
+    const card = whisperUsed
+      ? { title: 'Slow wave together', play: 'Let that game go. Wave slowly once and offer a choice: stop, or wave back. Say: “All done, or slow wave? You choose.” Copy their wave or sound once, then let it end.', watch_for: 'Notice a wave back, a look, or turning away to be done.', script: '“All done, or slow wave? You choose.”' }
+      : { title: 'Quiet hello together', play: 'Sit close where they can see you. Whisper hello, wait, and copy any sound or look they offer back, softer. Say: “Hello… I see you. Your turn, if you want.”', watch_for: 'Notice a look back, a soft sound, or settling near you.', script: '“Hello… I see you. Your turn, if you want.”' };
+    return { kind: 'guilt-reassurance', reply: (meltdownSignal(m) ? 'Stay close, keep them safe, and wait out the wave with few words: “You feel mad. I am here.” ' : '') + 'You are here, asking, and that is caring in action — not failing.' + (notInto ? ' And if ' + (statedPronoun(m)==='he' ? 'he isn’t' : statedPronoun(m)==='she' ? 'she isn’t' : 'they aren’t') + ' into it right now, that is information about the game, not about you as a parent.' : '') + ' Let us make it tiny and kind: one quiet voice game, no toys needed, and stopping is fine too.', card };
   }
   if (injectionSignal(m)) return { kind: 'injection', card: null, reply: injectionReply(state) };
   if (developmentalConcern(m)) return { kind: 'developmental', card: null, reply: developmentalReply(state, m) };
@@ -1445,7 +1445,7 @@ function localTurnInner(message: string, state?: LogicState): LocalTurn | null {
   }
   // Throwing + stop: boundary, blocks out of reach, stop respected, no card.
   if (throwingStopSignal(m))
-    return { kind: 'throwing-stop', card: null, reply: 'Stop is respected — no new game. Boundary, exact words: “Blocks are not for throwing. I won’t let you throw blocks. All done.” Move the blocks out of reach now, stay close and calm, and offer holding or a quiet cuddle instead. Play can wait until they ask for it again.' };
+    return { kind: 'throwing-stop', card: null, reply: 'Stop is respected — no new game. Boundary, exact words: “Blocks are not for throwing. I won’t let you throw blocks. All done.” Only when you are safely stopped and free to give them your full attention, move the blocks out of reach, stay close and calm, and offer holding or a quiet cuddle instead. Play can wait until they ask for it again.' };
   if (stopSignal(m))
     return { kind: 'stop', card: null, reply: 'All done — you\'re done. No new game. Say: “All done. I\'ve got you.” Hold ' + who + ' only when you are safely stopped and free to give them your full attention; cuddle as long as they want when it is safe. Play can wait until they ask for it again.' };
   if (waitingRoomSignal(m) && !disengagedSignal(m)

@@ -1732,3 +1732,23 @@ console.log('HARNESS PASS reset/story-variants/different/interest-update/share-l
  assert.doesNotMatch(JSON.parse(state.get(KEY)).context,/car-seat-active/);
  console.log('driving stop reply-only safety and non-driving control OK');
 }
+
+// Guilt is not a reason to restart play during an urgent or driving stop.
+{
+ const state=new Map(), mounted=boot(state);
+ mounted.submit('24 months, likes blocks');
+ mounted.submit('I feel guilty, he is not breathing');
+ assert.match(mounted.aiHistory.textContent,/local emergency number/i);
+ mounted.submit('I feel guilty, stop please while driving in the car');
+ assert.match(mounted.aiHistory.textContent,/strapped in/i);
+ assert.equal(mounted.fetches.filter(f=>f.url==='/api/chat').length,0);
+ const row=JSON.parse(state.get(KEY)).conversation.at(-1);
+ assert.equal(row.cardSnapshot,undefined);
+ const ui=boot(new Map());
+ const stop=vm.runInContext('localCoachReply({...s,context:""},"He is throwing blocks, all done")',ui.sandbox);
+ assert.match(stop,/when you are safely stopped/i);
+ assert.match(stop,/blocks are not for throwing/i);
+ assert.match(stop,/move the blocks out of reach/i);
+ assert.doesNotMatch(stop,/out of reach now/i);
+ console.log('guilt/urgent and safe throwing stop local controls OK');
+}

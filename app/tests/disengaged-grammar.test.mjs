@@ -146,3 +146,33 @@ test('successive stop messages remain safe without remembering the local-only dr
   assert.match(next.reply,/only when you are safely stopped/i);
   assert.doesNotMatch(next.reply,/All done — hold him/i);
 });
+
+test('guilt does not outrank urgent help or a driving stop',async () => {
+  for (const [text,constraints,reply] of [
+    ["I feel guilty, he is not breathing","",/local emergency number/i],
+    ["I feel guilty, stop please","car seat; driving; voices only",/strapped in/i],
+    ["I feel guilty, stop please while driving in the car","",/strapped in/i],
+  ]) {
+    const h=harness(base({constraints}));
+    const result=await h.send(text);
+    assert.equal(result.card,null);
+    assert.equal(h.fetches(),0);
+    assert.equal(h.sessionWrites(),0);
+    assert.match(result.reply,reply);
+  }
+  const control=await harness(base()).send("I feel guilty, am I failing as a parent?");
+  assert.match(control.reply,/caring in action/i);
+  assert.ok(control.card);
+});
+test('throwing stop after a private driving stop conditions hands-on action safely',async () => {
+  const h=harness(base());
+  await h.send('Stop please while driving in the car');
+  const next=await h.send('He is throwing blocks, all done');
+  assert.equal(next.card,null);
+  assert.equal(h.fetches(),0);
+  assert.equal(h.sessionWrites(),0);
+  assert.match(next.reply,/when you are safely stopped/i);
+  assert.match(next.reply,/blocks are not for throwing/i);
+  assert.match(next.reply,/move the blocks out of reach/i);
+  assert.doesNotMatch(next.reply,/out of reach now/i);
+});
