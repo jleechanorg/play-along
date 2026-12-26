@@ -3264,12 +3264,17 @@ fn situation_fallback(a: &Ask, ask: &str, rotate: usize)
 /// Loud re-engagement (roaring dinosaur, crash, big energy) clears a
 /// stale quieter constraint: match the child's energy, never whisper
 /// back at a roar because an earlier turn asked for quiet.
+fn quiet_restriction(ask: &str) -> bool {
+    any_phrase(ask, &["no loud", "not loud", "avoid loud",
+        "no roaring", "avoid roaring", "no crashing", "avoid crashing"])
+}
 fn loud_reengage(ask: &str) -> bool {
-    any_phrase(ask, &["roar", "roaring", "loud", "louder", "big energy",
+    !quiet_restriction(ask) && any_phrase(ask, &["roar", "roaring", "loud", "louder", "big energy",
         "ate the", "eating the", "crash", "stomping", "banging",
         "wired", "bouncy", "excited", "shouting", "yelling"])
 }
 fn effective_quiet(a: &Ask, ask: &str) -> bool {
+    if quiet_restriction(&norm_text(&a.message)) { return true; }
     if loud_reengage(&norm_text(&a.message)) { return false; }
     any_word(ask, &["quiet", "quieter", "hushed", "calm", "calmer"])
         || any_phrase(ask, &["baby sleeping", "sibling napping",
