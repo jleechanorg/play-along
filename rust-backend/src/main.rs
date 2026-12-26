@@ -11811,10 +11811,14 @@ let repair = repair_text(&bodies, 1);
             ("Count to thirty", 30), ("Count to thirteen", 13),
             ("twenty-one claps", 21), ("twenty pillow pats", 20),
             ("count to two", 2),
+            ("Count to twenty, five claps", 20),
+            ("Count to twenty. Two more games", 20),
+            ("Count to thirty, one more", 30),
         ] {
             assert_eq!(explicit_count_target(&norm_text(msg)), Some(target), "{msg}");
             let local = local_answer(&ask(msg, 36)).expect(msg);
             assert!(local.card.script.contains(&count_words(target)), "{msg}: {}", local.card.script);
+            if target < 30 { assert!(!local.card.script.contains(&count_words(target + 1)), "{msg}: {}", local.card.script); }
         }
         for msg in ["Count to thirty-one", "Count to thirty two",
             "Count to 31", "She is twenty-five months old",
