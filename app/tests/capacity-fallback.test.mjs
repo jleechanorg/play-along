@@ -307,3 +307,22 @@ test('explicit count script reaches the requested target, not twenty at most', (
   }
   assert.equal(countWords(31).split(', ').length, 30);
 });
+
+test('explicit count request wins over nearby amounts and recognizes compound words', () => {
+  for (const [message, target] of [
+    ['We have 2 pillows; count to 10', 10],
+    ['We have 2 pillows, count to 25', 25],
+    ['My child is 24 months old, count to 10', 10],
+    ['Count to twenty-five', 25], ['Count to twenty five', 25],
+    ['Count to thirty', 30], ['Count to thirteen', 13],
+    ['twenty-one claps', 21], ['Count to two', 2],
+  ]) {
+    assert.equal(explicitCountTarget(message), target, message);
+    const local = localTurn(message);
+    assert.ok(local?.card?.script.includes(countWords(target)), message + ': ' + local?.card?.script);
+  }
+  for (const message of ['Count to thirty-one', 'Count to thirty two',
+    'Count to 31', 'She is twenty-five months old', 'Thirty minutes of play']) {
+    assert.equal(explicitCountTarget(message), null, message);
+  }
+});
