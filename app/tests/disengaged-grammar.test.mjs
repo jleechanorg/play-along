@@ -176,3 +176,18 @@ test('throwing stop after a private driving stop conditions hands-on action safe
   assert.match(next.reply,/move the blocks out of reach/i);
   assert.doesNotMatch(next.reply,/out of reach now/i);
 });
+
+test('dist disengagement recognizes frustrated tail phrases, but not renewed interest', async () => {
+  const { readFileSync } = await import('node:fs');
+  const dist = readFileSync(new URL('../../dist/index.html', import.meta.url), 'utf8');
+  const source = dist.split('\n').find(line => line.startsWith('function disengagedSignal('));
+  assert.ok(source);
+  const signal = new Function(source + '; return disengagedSignal;')();
+  for (const note of ["That didn't work", "It does not work", "Not working",
+    "Too complicated", "Too complex", "Too hard", "Didn't work"]) {
+    assert.equal(signal(note), true, note);
+  }
+  for (const note of ["That didn't work but she wants more", "happily kept playing"]) {
+    assert.equal(signal(note), false, note);
+  }
+});
