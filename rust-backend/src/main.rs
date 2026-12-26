@@ -709,10 +709,19 @@ const MECHANICS: &[&str] = &[
 /// (round-2 adversarial parents: "bored/wandered off" and the quick
 /// reply "Not yet / not into it" dead-ended 3/3 when validation
 /// rejected the model answer with no playable fallback).
+fn frustrated_game_signal(message: &str) -> bool {
+    let text = norm_text(message);
+    !any_phrase(&text, &["happily", "smiling", "laughing", "kept playing",
+        "kept building", "reaching for", "no to stopping", "wants more",
+        "asking for more", "never looked away", "loves it"])
+        && any_phrase(&text, &["didn't work", "didnt work", "did not work",
+            "doesn't work", "doesnt work", "does not work",
+            "not working", "too complicated", "too complex", "too hard"])
+}
+
 fn disengaged_signal(a: &Ask, ask: &str) -> bool {
-    a.outcome.as_deref() == Some("notyet") || any_phrase(ask, &[
-        "didn't work", "didnt work", "did not work", "doesn't work",
-        "not working", "too complicated", "too complex", "too hard",
+    a.outcome.as_deref() == Some("notyet") || frustrated_game_signal(&a.message)
+        || any_phrase(ask, &[
         "wandered off", "wandered away", "walked away", "not interested",
         "bored", "lost interest", "not into it", "isn't into it",
         "isnt into it", "aren't into it", "isn't interested",
@@ -857,7 +866,8 @@ fn round1_disengaged_signal(a: &Ask, ask: &str) -> bool {
         && !any_phrase(ask, &["walked away", "wandered", "refusing"]) {
         return false;
     }
-    any_phrase(ask, &["walked away", "wandered away", "wandered off",
+    frustrated_game_signal(&a.message)
+        || any_phrase(ask, &["walked away", "wandered away", "wandered off",
         "walked off", "not into it", "isn't into it", "isnt into it",
         "aren't into it", "not interested", "lost interest",
         "refusing everything", "refusing every", "refuses everything",
@@ -4493,7 +4503,8 @@ fn local_answer_inner(a: &Ask) -> Option<Answer> {
     // easier voice-only or stop, never sit nearby / move away.
     if (a.outcome.as_deref() == Some("notyet")
             || ask.trim() == "not yet"
-            || any_phrase(&ask, &["not yet / not into it", "not into it"]))
+            || any_phrase(&ask, &["not yet / not into it", "not into it"])
+            || frustrated_game_signal(&a.message))
         && any_phrase(&stated_context(a), &["car seat", "carseat",
             "driving", "while i drive", "strapped", "in the car"]) {
         return Some(Answer {
