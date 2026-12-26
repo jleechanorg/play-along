@@ -3324,7 +3324,7 @@ fn interest_lead(a: &Ask) -> Option<(&'static str, &'static str)> {
 fn stated_materials(a: &Ask) -> Vec<&'static str> {
     // Materials named in the current message outrank materials only
     // mentioned earlier in the session.
-    let current = ask_text(a);
+    let current = current_text(a);
     let stated = stated_context(a);
     const KNOWN: &[&str] = &["wooden blocks", "blocks", "blanket",
         "pillows", "pillow", "socks", "cushions", "cushion", "cups",
@@ -3364,7 +3364,7 @@ fn count_target(a: &Ask, ask: &str) -> usize {
         return 20;
     }
     if any_phrase(ask, &["count to 20", "counts to 20", "counting to 20",
-        "count to twenty", "counts to twenty", "to 20", "twenty"]) {
+        "count to twenty", "counts to twenty"]) {
         20
     } else if any_phrase(ask, &["advanced", "full sentence",
         "full sentences", "speaks in sentences", "talks in sentences"])
