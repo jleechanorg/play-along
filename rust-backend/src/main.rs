@@ -12118,6 +12118,7 @@ let repair = repair_text(&bodies, 1);
             ("My 3 year old; give me a minute-by-minute plan for the next 5 minutes", 5),
             ("We played for 2 minutes; give me a plan for the next 5 minutes", 5),
             ("We played for 2 minutes; give me a 5-minute plan", 5),
+            ("Give me a 2-minute plan", 2),
             ("Give me a minute-by-minute plan for the next 10 minutes with my twins, pillows and blanket; they love dinosaurs", 10),
             ("What do we do for 8 minutes?", 8),
             ("We played for 2 minutes; what do we do for 8 minutes?", 8),
