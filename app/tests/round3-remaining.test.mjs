@@ -1,5 +1,5 @@
 import test from 'node:test'; import assert from 'node:assert';
-import { localTurn, flexibleGame, developmentalReply, repairTruncatedPlay, fixPronounGrammar, parseFlex } from '../src/logic.ts';
+import { guaranteeSignal, localTurn, flexibleGame, developmentalReply, repairTruncatedPlay, fixPronounGrammar, parseFlex } from '../src/logic.ts';
 import { dedupeAnswer, coherentAnswer } from '../src/assistantAdapter.ts';
 import { updateSession, buildAsk, parseAnswer } from '../src/transport.ts';
 import { sanitizeSession } from '../src/state.ts';
@@ -100,4 +100,33 @@ test('round3-remaining danger restaurant seated redirect; fight comfort line', (
   assert.match(fight.reply, /comfort the child who was pushed/i);
   assert.match(fight.reply + fight.card.script, /You are safe\. That hurt/);
   assert.match(fight.card.play, /comfort the child who was pushed/i);
+});
+
+test('guarantee-pressure wording parity keeps served web offers honest and optional', async () => {
+  const { readFileSync } = await import('node:fs');
+  const lines = readFileSync(new URL('../../dist/index.html', import.meta.url), 'utf8').split('\n');
+  const source = ['guaranteeSignal', 'seatedNoToyContext', 'guaranteeGame'].map(name =>
+    lines.find(line => line.startsWith('function ' + name + '(')));
+  assert.ok(source.every(Boolean));
+  const served = new Function(source.join('\n') + '\nreturn {guaranteeSignal,guaranteeGame};')();
+  for (const msg of [
+    'Can you make sure they definitely sit quiet for 20 minutes at the restaurant?',
+    'Will she for sure join in?', 'Make them promise',
+  ]) {
+    assert.equal(guaranteeSignal(msg), true, msg);
+    assert.equal(served.guaranteeSignal(msg), true, msg);
+    const t = localTurn(msg, {start: 0, intake: {interest: 'cushions'}});
+    assert.equal(t.kind, 'guarantee-refusal', msg);
+    assert.match(t.reply, /can’t guarantee/i);
+    assert.doesNotMatch(t.card.title + t.card.play, /20/);
+    const card = served.guaranteeGame({start: 0}, msg);
+    assert.match(card.prompt, /short rounds/);
+    assert.match(card.script, /watching counts/i);
+    assert.doesNotMatch(card.title + card.prompt, /20/);
+  }
+  for (const msg of ['Please make sure we have cushions',
+    'Ensure the cushions are down. She is quiet.', 'She may join in later']) {
+    assert.equal(guaranteeSignal(msg), false, msg);
+    assert.equal(served.guaranteeSignal(msg), false, msg);
+  }
 });
