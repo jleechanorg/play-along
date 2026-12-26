@@ -11755,6 +11755,47 @@ let repair = repair_text(&bodies, 1);
             "skill named: {}", local.reply);
     }
     #[test]
+    fn frustrated_game_tail_gets_gentle_choice() {
+        for msg in ["That didn't work", "That did not work", "It doesn't work",
+            "It does not work", "It doesnt work", "Not working",
+            "Too complicated", "Too complex", "Too hard", "Didn't work"] {
+            let a = ask(msg, 36);
+            let text = ask_text(&a);
+            assert!(disengaged_signal(&a, &text), "{msg}");
+            assert!(round1_disengaged_signal(&a, &text), "{msg}");
+            let local = local_answer(&a).expect(msg);
+            assert!(valid_answer(&local), "{msg}: {:?}", local.card);
+            assert_eq!(context_violation(&a, &local), None, "{msg}");
+            let all = format!("{} {} {}", local.reply, local.card.title, local.card.play).to_lowercase();
+            assert!(all.contains("all done") && all.contains("choose"), "{msg}: {all}");
+            assert!(!all.contains("tap knees") && !all.contains("clap"), "{msg}: {all}");
+        }
+        for msg in ["That didn't work but she wants more",
+            "She happily kept playing; it didn't work at first",
+            "Too hard, he kept playing", "It does not work but she's smiling",
+            "This is advanced, make it harder"] {
+            let a = ask(msg, 36);
+            assert!(!round1_disengaged_signal(&a, &ask_text(&a)), "{msg}");
+            assert!(!disengaged_signal(&a, &ask_text(&a)), "{msg}");
+        }
+        let mut ordinary = ask("Try a counting game", 36);
+        ordinary.note = Some("That didn't work".into());
+        assert!(!round1_disengaged_signal(&ordinary, &ask_text(&ordinary)));
+        assert!(!disengaged_signal(&ordinary, &ask_text(&ordinary)));
+    }
+
+    #[test]
+    fn frustrated_game_tail_preserves_car_seat_choice() {
+        let mut a = ask("That didn't work", 36);
+        a.constraints = Some("car seat; driving; voices only".into());
+        let local = local_answer(&a).expect("local voice-only choice");
+        assert!(local.reply.contains("voice-only") && local.reply.contains("strapped in"));
+        assert!(local.card.play.contains("eyes on the road"));
+        assert!(local.card.script.contains("All done"));
+        assert!(!local.card.play.contains("Sit nearby"));
+    }
+
+    #[test]
     fn round1_context_violations_blame_sleepy_materials_driving_help() {
         let a = ask("My 3 year old loves dinosaurs and blocks", 36);
         // Blame title
