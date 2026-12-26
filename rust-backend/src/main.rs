@@ -1607,6 +1607,15 @@ fn effective_ruled_out(a: &Ask, word: &str) -> bool {
 /// counts to 10, 20 pillow pats, pat to 20, twenty pats.
 fn explicit_count_target(text: &str) -> Option<usize> {
     let tokens = ask_tokens(text);
+    // Preserve the separators between these token slices. The general
+    // tokenizer deliberately discards punctuation, but a compound
+    // number may not cross a comma or sentence boundary.
+    let mut offset = 0;
+    let spans: Vec<_> = tokens.iter().map(|token| {
+        let start = offset + text[offset..].find(*token).expect("token from text");
+        offset = start + token.len();
+        (start, offset)
+    }).collect();
     let word_num = |t: &str| -> Option<usize> {
         match t {
             "one"=>Some(1), "two"=>Some(2), "three"=>Some(3), "four"=>Some(4),
@@ -1624,10 +1633,13 @@ fn explicit_count_target(text: &str) -> Option<usize> {
         let t = *tokens.get(i)?;
         if let Ok(n) = t.parse::<usize>() { return Some((n, 1)); }
         let n = word_num(t)?;
-        if n == 20 || n == 30 {
-            if let Some(unit) = tokens.get(i + 1).and_then(|t| word_num(t))
-                .filter(|unit| (1..=9).contains(unit)) {
-                return Some((n + unit, 2));
+        if (n == 20 || n == 30) && i + 1 < spans.len() {
+            let separator = &text[spans[i].1..spans[i + 1].0];
+            if matches!(separator, " " | "-") {
+                if let Some(unit) = tokens.get(i + 1).and_then(|t| word_num(t))
+                    .filter(|unit| (1..=9).contains(unit)) {
+                    return Some((n + unit, 2));
+                }
             }
         }
         Some((n, 1))
