@@ -11774,6 +11774,28 @@ let repair = repair_text(&bodies, 1);
             "skill named: {}", local.reply);
     }
     #[test]
+    fn explicit_count_parser_prefers_request_over_context_numbers() {
+        for (msg, target) in [
+            ("We have 2 pillows; count to 10", 10),
+            ("We have 2 pillows, count to 25", 25),
+            ("My child is 24 months old, count to 10", 10),
+            ("Count to twenty-five", 25), ("Count to twenty five", 25),
+            ("Count to thirty", 30), ("Count to thirteen", 13),
+            ("twenty-one claps", 21), ("twenty pillow pats", 20),
+            ("count to two", 2),
+        ] {
+            assert_eq!(explicit_count_target(&norm_text(msg)), Some(target), "{msg}");
+            let local = local_answer(&ask(msg, 36)).expect(msg);
+            assert!(local.card.script.contains(&count_words(target)), "{msg}: {}", local.card.script);
+        }
+        for msg in ["Count to thirty-one", "Count to thirty two",
+            "Count to 31", "She is twenty-five months old",
+            "Thirty minutes of play"] {
+            assert_eq!(explicit_count_target(&norm_text(msg)), None, "{msg}");
+        }
+    }
+
+    #[test]
     fn explicit_count_script_reaches_requested_target() {
         for (n, last) in [(20, "twenty"), (21, "twenty-one"), (25, "twenty-five"), (30, "thirty")] {
             let words = count_words(n);
