@@ -12101,6 +12101,8 @@ let repair = repair_text(&bodies, 1);
             ("Give me a minute-by-minute plan for the next 10 minutes", 10),
             ("Give me a minute-by-minute plan for the next six minutes", 6),
             ("My 3 year old; give me a minute-by-minute plan for the next 5 minutes", 5),
+            ("We played for 2 minutes; give me a plan for the next 5 minutes", 5),
+            ("We played for 2 minutes; give me a 5-minute plan", 5),
         ] {
             let a = ask(msg, 36);
             let local = local_answer(&a).expect(msg);
