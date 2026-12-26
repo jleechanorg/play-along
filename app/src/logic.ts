@@ -394,13 +394,19 @@ const singularLead=(lead:string)=>{const x=String(lead||'').toLowerCase().trim()
  return /^(?:favorite toy|playing together|hands and voices|story|stories|quieter|quiet|no blocks?|no toys?|no materials|and|a|an|the|)$/.test(x)?'friend':x.replace(/ies$/,'y').replace(/s$/,'');};
 export function explicitCountTarget(m: string): number | null{
  const t=String(m||'').toLowerCase();
- const word: Record<string,number>={three:3,four:4,five:5,six:6,seven:7,eight:8,nine:9,ten:10,twelve:12,fifteen:15,twenty:20};
- let mm=t.match(/\bcount(?:s|ing)?\s+(?:to\s+)?(\d{1,2})\b/)||t.match(/\b(\d{1,2})\s+(?:pats?|taps?|claps?|stomps?|pushes|counts?)\b/)
-   ||t.match(/\b(?:pats?|taps?|claps?|stomps?)\b[^.]{0,30}\bto\s+(\d{1,2})\b/)||t.match(/\b(\d{1,2})\s+times\b/);
- if(mm){const n=Number(mm[1]); if(n>=2&&n<=30)return n;}
- mm=t.match(/\bcount(?:s|ing)?\s+(?:to\s+)?(three|four|five|six|seven|eight|nine|ten|twelve|fifteen|twenty)\b/)
-   ||t.match(/\b(three|four|five|six|seven|eight|nine|ten|twelve|fifteen|twenty)\s+(?:pats?|taps?|claps?|stomps?)\b/);
- return mm?word[mm[1]]:null;
+ // Recognize the whole compound, even an unsupported thirty-one,
+ // rather than accepting a shorter prefix such as thirty or twenty.
+ const units='one|two|three|four|five|six|seven|eight|nine';
+ const word='(?:twenty|thirty)(?:[- ](?:'+units+'))?|'+units+'|ten|eleven|twelve|thirteen|fourteen|fifteen|sixteen|seventeen|eighteen|nineteen';
+ const amount='(\\d{1,2}|'+word+')';
+ const count=new RegExp('\\bcount(?:s|ing)?\\s+(?:to\\s+)?'+amount+'\\b');
+ const actions=new RegExp('\\b'+amount+'\\s+(?:pats?|taps?|claps?|stomps?|pushes|counts?|times)\\b');
+ const toAction=new RegExp('\\b(?:pats?|taps?|claps?|stomps?)\\b[^.]{0,30}\\bto\\s+'+amount+'\\b');
+ const mm=t.match(count)||t.match(actions)||t.match(toAction);
+ if(!mm)return null;
+ const token=mm[1].replace(' ','-');
+ const n=/^\d+$/.test(token)?Number(token):countWords(30).split(', ').indexOf(token)+1;
+ return n>=2&&n<=30?n:null;
 }
 export function countWords(n: number): string{
  const w=['one','two','three','four','five','six','seven','eight','nine','ten','eleven','twelve','thirteen','fourteen','fifteen','sixteen','seventeen','eighteen','nineteen','twenty','twenty-one','twenty-two','twenty-three','twenty-four','twenty-five','twenty-six','twenty-seven','twenty-eight','twenty-nine','thirty'];
