@@ -709,19 +709,24 @@ const MECHANICS: &[&str] = &[
 /// (round-2 adversarial parents: "bored/wandered off" and the quick
 /// reply "Not yet / not into it" dead-ended 3/3 when validation
 /// rejected the model answer with no playable fallback).
-fn frustrated_game_signal(message: &str) -> bool {
-    let text = norm_text(message);
-    !any_phrase(&text, &["happily", "smiling", "laughing", "kept playing",
+fn renewed_interest_signal(message: &str) -> bool {
+    any_phrase(&norm_text(message), &["happily", "smiling", "laughing", "kept playing",
         "kept building", "reaching for", "no to stopping", "wants more",
         "asking for more", "never looked away", "loves it"])
+}
+
+fn frustrated_game_signal(message: &str) -> bool {
+    let text = norm_text(message);
+    !renewed_interest_signal(message)
         && any_phrase(&text, &["didn't work", "didnt work", "did not work",
             "doesn't work", "doesnt work", "does not work",
             "not working", "too complicated", "too complex", "too hard"])
 }
 
 fn disengaged_signal(a: &Ask, ask: &str) -> bool {
-    a.outcome.as_deref() == Some("notyet") || frustrated_game_signal(&a.message)
-        || any_phrase(ask, &[
+    if a.outcome.as_deref() == Some("notyet") { return true; }
+    if renewed_interest_signal(&a.message) { return false; }
+    frustrated_game_signal(&a.message) || any_phrase(ask, &[
         "wandered off", "wandered away", "walked away", "not interested",
         "bored", "lost interest", "not into it", "isn't into it",
         "isnt into it", "aren't into it", "isn't interested",
@@ -862,6 +867,7 @@ fn stated_pronoun(a: &Ask) -> Option<&'static str> {
 /// advanced/harder is a step-up request, not disengagement.
 fn round1_disengaged_signal(a: &Ask, ask: &str) -> bool {
     if a.outcome.as_deref() == Some("notyet") { return true; }
+    if renewed_interest_signal(&a.message) { return false; }
     if any_phrase(ask, &["advanced", "make it harder", "harder for"])
         && !any_phrase(ask, &["walked away", "wandered", "refusing"]) {
         return false;
