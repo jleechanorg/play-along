@@ -1033,4 +1033,77 @@ mod tests {
             assert_eq!(f.distinct, starting_distinct + usize::from(!principal_exists));
         }
     }
+
+    #[test]
+    fn quota_error_status_and_detail_cover_all_variants() {
+        assert_eq!(QuotaError::DistinctCapacity.status(), 429);
+        assert_eq!(QuotaError::ServiceCapacity.status(), 429);
+        assert_eq!(QuotaError::PrincipalLimit.status(), 429);
+        assert_eq!(QuotaError::Duplicate.status(), 409);
+        assert_eq!(QuotaError::Unavailable.status(), 503);
+        for err in [
+            QuotaError::DistinctCapacity,
+            QuotaError::ServiceCapacity,
+            QuotaError::Duplicate,
+            QuotaError::PrincipalLimit,
+            QuotaError::Unavailable,
+        ] {
+            assert!(!err.detail().is_empty());
+        }
+    }
+
+    #[test]
+    fn status_shape_account_and_saturation() {
+        let s = status_json(12, 10, false, SERVICE_LIMIT + 5);
+        assert_eq!(s["used"], 12);
+        assert_eq!(s["limit"], 10);
+        assert_eq!(s["remaining"], 0);
+        assert_eq!(s["service_remaining"], 0);
+        assert_eq!(s["scope"], "account");
+    }
+
+    #[test]
+    fn classify_retryable_statuses_and_429_without_status() {
+        for status in ["UNAVAILABLE", "DEADLINE_EXCEEDED", "INTERNAL", "RESOURCE_EXHAUSTED"] {
+            let body = json!({"error":{"status":status}});
+            assert_eq!(classify_commit(400, &body), HttpClass::RetryUnknown, "{status}");
+            assert_eq!(classify_pre_commit(400, &body), HttpClass::RetryKnown, "{status}");
+        }
+        assert_eq!(classify_commit(429, &json!({})), HttpClass::RetryUnknown);
+        assert_eq!(classify_pre_commit(429, &json!({})), HttpClass::RetryKnown);
+        assert_eq!(classify_pre_commit(503, &json!({})), HttpClass::RetryKnown);
+        assert_eq!(classify_pre_commit(200, &json!({})), HttpClass::Ok);
+        assert_eq!(classify_pre_commit(400, &json!({})), HttpClass::Fatal);
+    }
+
+    #[test]
+    fn expire_dates_leap_and_year_rollover() {
+        assert_eq!(expire_rfc3339(19780), "2024-02-29T00:00:00Z"); // 2024-02-27 + 2
+        assert_eq!(expire_rfc3339(19721), "2024-01-01T00:00:00Z"); // 2023-12-30 + 2
+    }
+
+    #[test]
+    fn verified_quota_state_rejects_semantic_inconsistencies() {
+        let svc = json!({"found":{"name":"svc","fields":{
+            "service_used":{"integerValue":"1"},"distinct_principals":{"integerValue":"1"}}}});
+        let svc_zero_distinct = json!({"found":{"name":"svc","fields":{
+            "service_used":{"integerValue":"1"},"distinct_principals":{"integerValue":"0"}}}});
+        let prin_two = json!({"found":{"name":"prin","fields":{
+            "turn_ids":{"arrayValue":{"values":[{"stringValue":"t1"},{"stringValue":"t2"}]}}}}});
+        let prin_dup = json!({"found":{"name":"prin","fields":{
+            "turn_ids":{"arrayValue":{"values":[{"stringValue":"t1"},{"stringValue":"t1"}]}}}}});
+        let prin_empty_id = json!({"found":{"name":"prin","fields":{
+            "turn_ids":{"arrayValue":{"values":[{"stringValue":""}]}}}}});
+        let prin_empty = json!({"found":{"name":"prin","fields":{"turn_ids":{"arrayValue":{}}}}});
+        let prin_both = json!({"found":{"name":"prin","fields":{"turn_ids":{"arrayValue":{}}}}, "missing":"prin"});
+        for invalid in [
+            json!([svc, prin_two]),             // service_used (1) < turn_ids.len() (2)
+            json!([svc_zero_distinct, prin_empty]), // principal exists with distinct == 0
+            json!([svc, prin_dup]),             // duplicate turn_ids
+            json!([svc, prin_empty_id]),        // empty string turn_id
+            json!([svc, prin_both]),            // both found and missing for same doc
+        ] {
+            assert_eq!(verified_quota_state(&invalid, "svc", "prin"), None, "{invalid}");
+        }
+    }
 }
