@@ -276,6 +276,7 @@ test('refusal wording parity: Expo and served web stop without offering another 
     'She is not interested, no variation please',
     'He is melting down, no game.',
     'He is melting down, no game, just stay close',
+    'He is melting down, just help me calm',
   ]) {
     const local = localTurn(q);
     assert.ok(local && local.card === null, q);
@@ -285,6 +286,8 @@ test('refusal wording parity: Expo and served web stop without offering another 
   for (const q of [
     'She is not interested', 'She is interested and wants variations',
     'He is melting down, big feelings', 'He is melting down, no game pieces here',
+    'He is melting down, no game tokens', 'He is melting down, no game boards',
+    'He is melting down, no game',
   ]) {
     assert.equal(priorityReply(q), null, q);
     assert.equal(served(q), null, q);
