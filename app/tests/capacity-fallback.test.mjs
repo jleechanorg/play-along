@@ -259,3 +259,34 @@ test('face/window ordinary play and resolved safety do not trigger', () => {
     assert.ok(!windowFallSignal(q), q);
   }
 });
+
+test('refusal wording parity: Expo and served web stop without offering another card', async () => {
+  const { readFileSync } = await import('node:fs');
+  const dist = readFileSync(new URL('../../dist/index.html', import.meta.url), 'utf8');
+  const lines = dist.split('\n');
+  const helpers = ['noNewGameSignal', 'noVariationsSignal', 'pastaDrainSignal'].map(name =>
+    lines.find(line => line.startsWith('function ' + name + '(')));
+  const start = dist.indexOf('function priorityReply(');
+  const end = dist.indexOf('function faceCoveringSignal(', start);
+  assert.ok(helpers.every(Boolean) && start >= 0 && end > start);
+  const served = new Function(helpers.join('\n') + '\n' + dist.slice(start, end) + '\nreturn priorityReply;')();
+  for (const q of [
+    'She is not interested, do not give me variations',
+    'He is not interested, do not want variations',
+    'She is not interested, no variation please',
+    'He is melting down, no game.',
+    'He is melting down, no game, just stay close',
+  ]) {
+    const local = localTurn(q);
+    assert.ok(local && local.card === null, q);
+    assert.ok(priorityReply(q), q);
+    assert.ok(served(q), q);
+  }
+  for (const q of [
+    'She is not interested', 'She is interested and wants variations',
+    'He is melting down, big feelings', 'He is melting down, no game pieces here',
+  ]) {
+    assert.equal(priorityReply(q), null, q);
+    assert.equal(served(q), null, q);
+  }
+});
