@@ -14017,4 +14017,66 @@ let repair = repair_text(&bodies, 1);
         assert!(!context_ack("not tired anymore, dinosaur game")
             .contains("exhausted"));
     }
+
+    #[test]
+    fn text_and_input_validation_helpers_handle_boundaries() {
+        // bounded_optional: None, blank, Unicode char-count boundary, control chars.
+        assert!(bounded_optional(&None, 4));
+        assert!(!bounded_optional(&Some("   ".to_owned()), 4));
+        assert!(bounded_optional(&Some("caf\u{00e9}".to_owned()), 4));
+        assert!(!bounded_optional(&Some("caf\u{00e9}!".to_owned()), 4));
+        assert!(!bounded_optional(&Some("a\nb".to_owned()), 10));
+        assert!(!bounded_optional(&Some("a\0b".to_owned()), 10));
+
+        // valid_text: blanks, char limit, URL schemes, and control chars.
+        assert!(!valid_text("   ", 10));
+        assert!(valid_text("caf\u{00e9}", 4));
+        assert!(!valid_text("caf\u{00e9}", 3));
+        assert!(!valid_text("visit https://example.com", 50));
+        assert!(!valid_text("hello\tworld", 50));
+        assert!(valid_text("Roll the soft ball.", 50));
+
+        // script_ok: empty/blank ok, straight or repeated curly quotes rejected.
+        assert!(script_ok(""));
+        assert!(script_ok("   "));
+        assert!(!script_ok("\"Hi there.\""));
+        assert!(script_ok("\u{201c}Your turn!\u{201d}"));
+        assert!(!script_ok("\u{201c}One\u{201d} \u{201c}Two\u{201d}"));
+        assert!(!script_ok("\u{201c}Hi \u{201d}extra\u{201d}"));
+
+        // truncate_chars: passthrough, sentence boundary (> max/2), word + punct trim.
+        assert_eq!(truncate_chars("Short text.", 20), "Short text.");
+        assert_eq!(
+            truncate_chars("First part. Second part is much longer.", 18),
+            "First part."
+        );
+        assert_eq!(
+            truncate_chars("alpha beta gamma, delta", 18),
+            "alpha beta gamma"
+        );
+
+        // clean_text: punctuation cleanup, @ expansion, and URL token stripping.
+        assert_eq!(
+            clean_text("One.. Two . Three \u{2014}. @home https://example.com"),
+            "One. Two. Three. at home"
+        );
+
+        // say_segment & cap_play: preserve Say segment when shortening.
+        assert_eq!(
+            say_segment("Tap the cup. say: \u{201c}Tap!\u{201d} "),
+            Some("say: \u{201c}Tap!\u{201d}".to_owned())
+        );
+        assert_eq!(say_segment("Tap the cup together."), None);
+        assert_eq!(
+            cap_play(
+                "Tap the big cup slowly and wait for a smile. Say: \u{201c}Tap!\u{201d}",
+                32
+            ),
+            "Tap the big cup. Say: \u{201c}Tap!\u{201d}"
+        );
+        assert_eq!(
+            cap_play("Tap the cup gently, wait for a look", 20),
+            "Tap the cup gently"
+        );
+    }
 }
