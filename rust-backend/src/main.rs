@@ -11811,6 +11811,30 @@ let repair = repair_text(&bodies, 1);
     }
 
     #[test]
+    fn renewed_interest_vetoes_non_tail_disengagement() {
+        for msg in ["She walked away but she wants more",
+            "She was not interested but kept playing",
+            "He wandered off and came back smiling",
+            "They lost interest but are asking for more"] {
+            let a = ask(msg, 36);
+            let text = ask_text(&a);
+            assert!(!disengaged_signal(&a, &text), "{msg}");
+            assert!(!round1_disengaged_signal(&a, &text), "{msg}");
+        }
+        let mut a = ask("She walked away", 36);
+        a.note = Some("She wants more".into());
+        assert!(disengaged_signal(&a, &ask_text(&a)));
+        assert!(round1_disengaged_signal(&a, &ask_text(&a)));
+        let local = local_answer(&a).expect("local optional choice");
+        assert!(local.card.script.contains("All done"));
+        let mut a = ask("She walked away but she wants more", 36);
+        a.outcome = Some("notyet".into());
+        assert!(disengaged_signal(&a, &ask_text(&a)));
+        assert!(round1_disengaged_signal(&a, &ask_text(&a)));
+        assert!(local_guard(&ask("She wants more but says all done", 36)).is_some());
+    }
+
+    #[test]
     fn frustrated_game_tail_preserves_car_seat_choice() {
         let mut a = ask("That didn't work", 36);
         a.constraints = Some("car seat; driving; voices only".into());
