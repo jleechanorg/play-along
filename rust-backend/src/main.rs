@@ -12111,6 +12111,36 @@ let repair = repair_text(&bodies, 1);
         assert!(!grape.contains("soft block"), "no invented block: {grape}");
     }
     #[test]
+    fn planner_refinement_uses_current_materials_not_stale_constraints() {
+        let mut a = ask("We only have pillows now, give us a different game", 36);
+        a.note = Some("We had a blanket".into());
+        a.constraints = Some("materials: blanket".into());
+        a.history.push(HistoryTurn { role: HistoryRole::User, text: "We have a blanket".into() });
+        assert_eq!(stated_materials(&a), vec!["pillows"]);
+        let local = local_answer(&a).expect("local refined game");
+        assert!(local.card.play.contains("pillow"), "{:?}", local.card);
+        assert!(!format!("{} {}", local.reply, local.card.play).contains("blanket"), "{:?}", local.card);
+
+        a.message = "A different game please".into();
+        assert!(stated_materials(&a).contains(&"blanket"));
+    }
+
+    #[test]
+    fn planner_count_defaults_ignore_unrelated_duration_and_preserve_ability() {
+        for (age, target) in [(18, 3), (24, 5), (30, 8), (36, 10)] {
+            for msg in ["We have twenty minutes to play", "We have up to 20 minutes"] {
+                let a = ask(msg, age);
+                assert_eq!(count_target(&a, &ask_text(&a)), target, "{age}: {msg}");
+            }
+        }
+        let mut a = ask("A different game please", 30);
+        a.constraints = Some("counts to 20".into());
+        assert_eq!(count_target(&a, &ask_text(&a)), 20);
+        a.message = "Count to eight".into();
+        assert_eq!(count_target(&a, &ask_text(&a)), 8);
+    }
+
+    #[test]
     fn timed_plan_uses_requested_minutes_and_complete_sequence() {
         for (msg, minutes) in [
             ("We have 2 pillows; give me a minute-by-minute plan for the next 5 minutes", 5),
