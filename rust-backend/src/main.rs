@@ -3600,8 +3600,10 @@ fn context_fallback(a: &Ask, capacity_loop: bool) -> Option<Answer> {
     // tack-on over an explicit seated/quiet/no-materials ask.
     if (any_word(&ask, &["seated", "sitting", "restaurant"]) && has_word(&ask, "song"))
         || any_phrase(&ask, &["bubble game", "bubbles please", "play bubbles"])
-        || any_phrase(&ask, &["2 minutes", "two minutes", "2 minute",
-            "two minute", "2 min", "two min"]) {
+        || (any_phrase(&ask, &["2 minutes", "two minutes", "2 minute",
+            "two minute", "2 min", "two min"])
+            && !(has_word(&current_text(a), "plan")
+                && requested_plan_minutes(&current_text(a)).is_some())) {
         return None;
     }
     // Safety-first categories keep their local scripts.
