@@ -6883,8 +6883,8 @@ fn round3_fallback_answer(a: &Ask) -> Answer {
             "Watch for choosing with words, remembering both steps, or inventing their own."))
     } else {
         ("generic", card("Count together",
-            "Count slowly together to ten, freeze, then let them choose the next number to count to and say it in words. Say: \"One, two, three, four, five\u{2026} freeze! Your turn to choose.\"",
-            "One, two, three, four, five\u{2026} freeze! Your turn to choose.",
+            &format!("Count slowly together to ten, freeze, then let them choose the next number to count to and say it in words. Say: \"Count with me: {}, freeze! Your turn to choose.\"", count_words(10)),
+            &format!("Count with me: {}, freeze! Your turn to choose.", count_words(10)),
             "Watch for counting along, choosing a number, or correcting your count."))
     };
 
@@ -7160,8 +7160,8 @@ fn local_fallback_answer(a: &Ask) -> Answer {
             "Watch for choosing with words, remembering both steps, or inventing their own."))
     } else {
         ("generic", card("Count together",
-            "Count slowly together to ten, freeze, then let them choose the next number to count to and say it in words. Say: \"One, two, three, four, five\u{2026} freeze! Your turn to choose.\"",
-            "One, two, three, four, five\u{2026} freeze! Your turn to choose.",
+            &format!("Count slowly together to ten, freeze, then let them choose the next number to count to and say it in words. Say: \"Count with me: {}, freeze! Your turn to choose.\"", count_words(10)),
+            &format!("Count with me: {}, freeze! Your turn to choose.", count_words(10)),
             "Watch for counting along, choosing a number, or correcting your count."))
     };
 
