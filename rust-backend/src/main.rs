@@ -3322,8 +3322,10 @@ fn count_words(n: usize) -> String {
     const WORDS: &[&str] = &["one", "two", "three", "four", "five",
         "six", "seven", "eight", "nine", "ten", "eleven", "twelve",
         "thirteen", "fourteen", "fifteen", "sixteen", "seventeen",
-        "eighteen", "nineteen", "twenty"];
-    WORDS[..n.min(20)].join(", ")
+        "eighteen", "nineteen", "twenty", "twenty-one", "twenty-two",
+        "twenty-three", "twenty-four", "twenty-five", "twenty-six",
+        "twenty-seven", "twenty-eight", "twenty-nine", "thirty"];
+    WORDS[..n.min(30)].join(", ")
 }
 /// Mirror a clear stated he/his or she/her in fallback templates too
 /// (they/their templates must not ignore an explicit pronoun), with
