@@ -152,7 +152,7 @@ export function mergeConstraints(prev: string | undefined, note: string): string
   const set = new Set((prev || '').split(';').map(s => s.trim()).filter(Boolean));
   if (/\b(?:parked|at home|inside now|out of the car|not driving|stopped driving|arrived home)\b/.test(low)) { set.delete('car seat'); set.delete('driving'); set.delete('strapped in'); set.delete('in the car'); }
   if (/\btwins\b/.test(low)) for (const x of [...set]) if (x.startsWith('pronoun:')) set.delete(x);
-  if (!quietRestriction(low) && /\b(?:louder|loud|roar\w*|crash\w*|big energy|wired|hyper|bouncy|ate the|stomping)\b/.test(low)) set.delete('quieter');
+  if (!quietRestriction(low) && /\b(?:loud\w*|roar\w*|crash\w*|big energy|wired|hyper|bouncy|ate the|stomping)\b/.test(low)) set.delete('quieter');
   const hadVoicesOnly = set.has('voices only');
   for (const c of parseConstraints(note).split(';').map(s => s.trim()).filter(Boolean)) {
     if (c.endsWith('minutes')) for (const x of [...set]) if (x.endsWith('minutes')) set.delete(x);
