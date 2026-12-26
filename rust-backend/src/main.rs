@@ -11883,6 +11883,23 @@ let repair = repair_text(&bodies, 1);
     }
 
     #[test]
+    fn quiet_restriction_is_not_loud_reengagement() {
+        for msg in ["Please keep it quiet, no loud sounds", "No loud sounds please",
+            "Avoid loud noises", "No roaring please", "No crashing please",
+            "He is roaring but no loud sounds please"] {
+            let mut a = ask(msg, 36);
+            assert!(!loud_reengage(&norm_text(msg)), "{msg}");
+            assert!(effective_quiet(&a, &ask_text(&a)), "{msg}");
+            a.constraints = Some("quieter".into());
+            assert!(effective_quiet(&a, &ask_text(&a)), "{msg}");
+        }
+        let mut a = ask("She is roaring with big energy", 36);
+        a.constraints = Some("quieter".into());
+        assert!(loud_reengage(&norm_text(&a.message)));
+        assert!(!effective_quiet(&a, &ask_text(&a)));
+    }
+
+    #[test]
     fn renewed_interest_vetoes_non_tail_disengagement() {
         for msg in ["She walked away but she wants more",
             "She was not interested but kept playing",
