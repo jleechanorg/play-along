@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { parseFlex, localOnlySignal, adaptation, storyText, flexibleGame } from '../src/logic.ts';
+import { parseFlex, localOnlySignal, adaptation, storyText, flexibleGame, storyRequestSignal } from '../src/logic.ts';
 
 const heldout = JSON.parse(readFileSync(new URL('../../evals/heldout-multiturn.json', import.meta.url)));
 // Vendored in-repo (evals/fixtures-100.json) so a clean checkout passes;
@@ -53,4 +53,32 @@ test('parseFlex flexible constraints', () => {
   const f = parseFlex('garbage trucks and puddles, only socks, 5 minutes, wired');
   assert.equal(f.minutes, 5); assert.equal(f.energy, 'big'); assert.match(f.materials, /socks/);
   assert.equal(parseFlex("She isn't playing with the toy").mode, 'no-toy');
+});
+
+test('served fresh story detector and story card match Expo for direct asks', () => {
+  const dist = readFileSync(new URL('../../dist/index.html', import.meta.url), 'utf8');
+  const block = name => {
+    const start = dist.indexOf('function ' + name + '(');
+    const end = dist.indexOf('\nfunction ', start + 1);
+    assert.ok(start >= 0 && end > start, name);
+    return dist.slice(start, end);
+  };
+  const constants = dist.split('\n').filter(line =>
+    line.startsWith('const INTEREST_STOP=') || line.startsWith('const singularLead='));
+  const served = new Function(constants.join('\n') + '\n' +
+    ['cleanInterest', 'interestItems', 'siblingFightSignal', 'storyRequestSignal', 'contextGame']
+      .map(block).join('\n') + '\nreturn {storyRequestSignal,contextGame};')();
+  for (const msg of ['I want a story about dinosaurs', 'A story',
+    'Can you make a story about bunnies?', 'Another story again please']) {
+    assert.equal(storyRequestSignal(msg), true, msg);
+    assert.equal(served.storyRequestSignal(msg), true, msg);
+    const card = served.contextGame({start: 1}, msg, {}, 'dinosaurs', 0);
+    assert.match(card.title, /quiet .*story/i, msg);
+    assert.match(card.prompt, /Once there was.*The end\./, msg);
+  }
+  for (const msg of ['Again, tell it as a story', 'Again, a story please',
+    'We have a story book here', 'Can we play blocks?']) {
+    assert.equal(storyRequestSignal(msg), false, msg);
+    assert.equal(served.storyRequestSignal(msg), false, msg);
+  }
 });
