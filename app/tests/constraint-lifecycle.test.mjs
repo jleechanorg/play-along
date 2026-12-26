@@ -1,5 +1,5 @@
 import test from 'node:test'; import assert from 'node:assert';
-import { mergeConstraints, parseConstraints } from '../src/logic.ts';
+import { mergeConstraints, parseConstraints, parseFlex } from '../src/logic.ts';
 import { createAssistantChatModel } from '../src/assistantAdapter.ts';
 
 // Materials/constraint lifecycle: current materials and free hands clear
@@ -112,4 +112,25 @@ test('lifecycle follow-up: tier exclusivity and 160-char whole-label cap', () =>
   assert.ok(big.length <= 160, big);
   assert.match(big, /voices only/);
   for (const part of big.split('; ')) assert.ok(part.trim().length > 1, big);
+});
+
+test('lifecycle: explicit quiet restrictions do not release quiet play', async () => {
+  const { readFileSync } = await import('node:fs');
+  const dist = readFileSync(new URL('../../dist/index.html', import.meta.url), 'utf8');
+  const lines = dist.split('\n');
+  const helper = lines.find(line => line.startsWith('function quietRestriction(')) || '';
+  const energy = lines.filter(line => line.includes("flex.energy='big'") || line.includes("flex.energy='calm'"))
+    .filter(line => line.startsWith(' if(') || line.startsWith(' else if(')).slice(0, 3);
+  const classifyServedEnergy = new Function('low', helper + '\nconst flex={};\n' + energy.join('\n') + '\nreturn flex.energy;');
+  for (const msg of ['Please keep it quiet, no loud sounds', 'No loud sounds please',
+    'Avoid loud noises', 'No roaring please', 'No crashing please',
+    'He is roaring but no loud sounds please']) {
+    assert.match(parseConstraints(msg), /quieter/, msg);
+    assert.match(mergeConstraints('quieter', msg) || '', /quieter/, msg);
+    assert.equal(parseFlex(msg).energy, 'calm', msg);
+    assert.equal(classifyServedEnergy(msg.toLowerCase()), 'calm', msg);
+  }
+  const louder = 'She is roaring with big energy';
+  assert.doesNotMatch(mergeConstraints('quieter', louder) || '', /quieter/);
+  assert.equal(classifyServedEnergy(louder.toLowerCase()), 'big');
 });
