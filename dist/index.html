@@ -183,7 +183,7 @@ function siblingFightSignal(m){
   ||/\b(?:siblings?|twins?|brother|sister|both of them)\b[^.]{0,80}\b(?:push\w*|fight\w*|hit\w*|grab\w*|shov\w*|arguing)\b/i.test(t)
   ||/\b(?:push\w*|fight\w*|hit\w*)\b[^.]{0,40}\b(?:each other|one another|sibling|twins?|brother|sister|the other)\b/i.test(t);
 }
-function storyRequestSignal(m){return /\b(?:story|stories)\b/i.test(String(m||''))&&/\b(?:quiet|calm|before bath|before bed|bedtime|wind down|no blocks?|no toys?|tell|read|please|short)\b/i.test(String(m||''));}
+function storyRequestSignal(m){const t=String(m||'');if(/\bagain\b/i.test(t)&&!/\b(?:different|another|new)\b/i.test(t))return false;return /\b(?:story|stories)\b/i.test(t)&&(/\b(?:quiet|calm|before bath|before bed|bedtime|wind down|no blocks?|no toys?|tell|read|please|short|about|want|give|make|do|bunnies|dinosaurs?|twins?)\b/i.test(t)||/^\s*(?:a\s+)?(?:quiet\s+)?story\b/i.test(t));}
 function stopSignal(m){return /\b(?:all done|stop please|wants? to be held|hold (?:her|him|them)|done playing|no more)\b/i.test(String(m));}
 function throwingStopSignal(m){return /\b(?:throwing|throws|threw|tossing)\b/i.test(String(m))&&stopSignal(m);}
 function resolvedSafetySignal(m){const t=String(m||'').toLowerCase();return /\b(?:safe now|all safe|she'?s safe|he'?s safe|they'?re safe|put away|put them away|beads? (?:are )?put away|out of reach now)\b/.test(t)&&!/\b(?:in (?:her|his|their) mouth|choking|gagging|swallowed|climbing|standing on)\b/.test(t);}
@@ -340,10 +340,12 @@ function noMaterialsSignal(note){return /\b(?:no materials|no toys?|nothing to p
 function waitingRoomSignal(note){return /\bwaiting room\b/i.test(String(note));}
 function preferenceNoToySignal(note){return /\b(?:no blocks?|no toys?|no materials|no props?|without (?:a |any )?(?:toys?|materials|blocks?))\b/i.test(String(note));}
 function noToySignal(note){return disengagedSignal(note)||noMaterialsSignal(note)||preferenceNoToySignal(note);}
+function quietRestriction(low){return /\b(?:(?:no|not|avoid) loud\w*|(?:no|avoid) (?:roaring|crashing))\b/.test(low);}
 function parseFlex(note){
  const t=String(note||''),low=t.toLowerCase(),flex={};
  const mins=low.match(/\b(\d{1,2})\s*(?:min|minute)/);const wordMins={two:2,three:3,four:4,five:5,ten:10,fifteen:15,twenty:20,thirty:30};const spelled=low.match(/\b(two|three|four|five|ten|fifteen|twenty|thirty)\s*(?:min|minute)/);if(mins&&!/\b(?:leave|leaving|in \d+ minutes we|minutes to leave)\b/.test(low))flex.minutes=Math.min(30,Math.max(1,Number(mins[1])));else if(spelled)flex.minutes=wordMins[spelled[1]];
- if(/\b(?:roar\w*|loud\w*|crash\w*|big energy|ate the|wired|hyper|bouncy|bouncing off the walls|wiggly|full of energy|lots of energy|more energy|needs? to move)\b/.test(low))flex.energy='big';
+ if(quietRestriction(low))flex.energy='calm';
+ else if(/\b(?:roar\w*|loud\w*|crash\w*|big energy|ate the|wired|hyper|bouncy|bouncing off the walls|wiggly|full of energy|lots of energy|more energy|needs? to move)\b/.test(low))flex.energy='big';
  else if(/\b(?:tired|sleepy|nap|napping|calm|calmer|quiet|quieter|hushed|wind down|overstimulated)\b/.test(low))flex.energy='calm';
  const mat=/\b(?:just|only) (?:wants?|turned|a minute)\b/.test(low)?null:low.match(/\b(?:only have|we have|just have|using|with only|only|just)\s+([^.,;]+)/);
  if(mat&&!/^\s*(?:\d+\s*(?:min|minute)|a minute)/.test(mat[1])&&!dangerousThing(mat[1])&&/\b(?:socks?|pillows?|cardboard|scarf|paper plates?|blanket|cushions?|washcloth|napkins?|cups?|blocks?|balls?|books?|cloth|towel|spoon|bowl|stuffed|toys?|boots?|cape|voice|hands?)\b/.test(mat[1]))flex.materials=mat[1].trim().replace(/^(?:is|are)\s+/,'').replace(/\s+and\s+(?:\d+\s*(?:min|minute).*)$/,'').replace(/\s+(?:at|in) [^ ]+ (?:house|room).*$/,'').replace(/\s+and (?:she|he|they) (?:is|are).*$/,'').replace(/\s+to fill.*$/,'').slice(0,60);
