@@ -11766,6 +11766,19 @@ let repair = repair_text(&bodies, 1);
             "skill named: {}", local.reply);
     }
     #[test]
+    fn explicit_count_script_reaches_requested_target() {
+        for (n, last) in [(20, "twenty"), (21, "twenty-one"), (25, "twenty-five"), (30, "thirty")] {
+            let words = count_words(n);
+            assert_eq!(words.split(", ").count(), n);
+            assert!(words.ends_with(last), "{words}");
+            let a = ask(&format!("Let's count to {n}"), 36);
+            let local = local_answer(&a).expect("explicit local count");
+            assert!(local.card.script.contains(&words), "{n}: {}", local.card.script);
+        }
+        assert_eq!(count_words(31).split(", ").count(), 30);
+    }
+
+    #[test]
     fn frustrated_game_tail_gets_gentle_choice() {
         for msg in ["That didn't work", "That did not work", "It doesn't work",
             "It does not work", "It doesnt work", "Not working",
