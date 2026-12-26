@@ -3554,6 +3554,18 @@ fn context_ack(cur: &str) -> String {
     if parts.len() == 1 { format!("{first}. ") }
     else { format!("{first}: {}. ", parts[1..].join("; ")) }
 }
+fn requested_plan_minutes(text: &str) -> Option<u32> {
+    ask_tokens(text).windows(2).find_map(|pair| {
+        if !matches!(pair[1], "minute" | "minutes" | "min" | "mins") { return None; }
+        pair[0].parse::<u32>().ok().or_else(|| match pair[0] {
+            "two" => Some(2), "three" => Some(3), "four" => Some(4),
+            "five" => Some(5), "six" => Some(6), "seven" => Some(7),
+            "eight" => Some(8), "nine" => Some(9), "ten" => Some(10),
+            _ => None,
+        }).filter(|n| (2..=10).contains(n))
+    })
+}
+
 fn context_fallback(a: &Ask, capacity_loop: bool) -> Option<Answer> {
     let ask = ask_text(a);
     let stated = stated_context(a);
@@ -3820,11 +3832,7 @@ fn context_fallback(a: &Ask, capacity_loop: bool) -> Option<Answer> {
     }
     // Timed plan (5 minutes asked): minute-by-minute structure with
     // the stated interest/materials/twins, not a 20-second template.
-    let minutes = ask.split(|c: char| !c.is_alphanumeric())
-        .filter_map(|w| w.parse::<u32>().ok())
-        .find(|n| (2..=10).contains(n))
-        .or_else(|| if any_phrase(&ask, &["five minutes", "5 minutes",
-            "five minute", "5 minute"]) { Some(5) } else { None });
+    let minutes = requested_plan_minutes(&current_text(a));
     if minutes.is_some()
         && any_phrase(&ask, &["minute", "minutes", "plan"]) {
         let mins = minutes.unwrap();
@@ -3835,13 +3843,24 @@ fn context_fallback(a: &Ask, capacity_loop: bool) -> Option<Answer> {
         };
         let both = if twins { " Both twins do every minute at the same time in their own spots." } else { "" };
         let steps = [
-            format!("Minute 1: build{with}, count to {target}"),
-            format!("Minute 2: {noun} pretend, {sound} and copy their move"),
-            "Minute 3: two-step mission, carry or march, then freeze".to_string(),
-            format!("Minute 4: tiny {noun} story, their ending"),
-            "Minute 5: repeat the favorite, calm finish".to_string(),
+            format!("build{with}, count to {target}"),
+            format!("{noun} pretend, {sound} and copy"),
+            "carry or march, then freeze".to_string(),
+            format!("tiny {noun} story, their ending"),
+            "repeat the favorite".to_string(),
+            "take a small movement break".to_string(),
+            "copy their sound".to_string(),
+            "choose a favorite move".to_string(),
+            "repeat their choice softly".to_string(),
+            "slow and settle together".to_string(),
         ];
-        let plan = steps[..(mins as usize).min(5)].join("; ");
+        let plan = steps[..mins as usize].iter().enumerate().map(|(i, step)| {
+            if i + 1 == mins as usize && mins >= 5 {
+                format!("Minute {}: {step}, calm finish", i + 1)
+            } else {
+                format!("Minute {}: {step}", i + 1)
+            }
+        }).collect::<Vec<_>>().join("; ");
         return Some(ans(
             format!("Here is your {mins}-minute plan{with}: {plan}.{both}"),
             format!("{mins}-minute {} plan", noun),
@@ -4464,9 +4483,7 @@ fn local_answer_inner(a: &Ask) -> Option<Answer> {
     // Minute-by-minute plan when explicitly asked.
     if any_phrase(&ask, &["minute by minute", "minute-by-minute",
         "plan for the next", "what do we do for"]) {
-        let minutes = ask.split(|c: char| !c.is_alphanumeric())
-            .filter_map(|w| w.parse::<u32>().ok())
-            .find(|n| (2..=10).contains(n)).unwrap_or(5);
+        let minutes = requested_plan_minutes(&current_text(a)).unwrap_or(5);
         let steps = ["whisper hello and copy their sound",
             "choose fast or slow and do their choice",
             "count together to three and freeze",
