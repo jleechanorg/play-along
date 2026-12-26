@@ -12111,6 +12111,33 @@ let repair = repair_text(&bodies, 1);
         assert!(!grape.contains("soft block"), "no invented block: {grape}");
     }
     #[test]
+    fn generic_fallback_age_bands_keep_spoken_count_target_exact() {
+        for age in [17, 18, 29, 30, 36] {
+            for msg in ["Play please", "Play please!"] {
+                let a = ask(msg, age);
+                let odd = fallback_rotate(&a) % 2 == 1;
+                let expected = if age < 18 {
+                    if odd { "Peek and smile" } else { "Copy my sound" }
+                } else if age < 30 {
+                    if odd { "Animal sound copy" } else { "This way or that way" }
+                } else if odd { "Two-step choice" } else { "Count together" };
+                for answer in [round3_fallback_answer(&a), local_fallback_answer(&a)] {
+                    assert_eq!(answer.card.title, expected, "{age} {msg}");
+                    assert!(valid_answer(&answer), "{age} {msg}: {:?}", answer.card);
+                    if expected == "Count together" {
+                        assert!(answer.card.play.contains("count slowly together to ten")
+                            || answer.card.play.contains("Count slowly together to ten"));
+                        let words = count_words(10);
+                        assert!(answer.card.script.to_lowercase().contains(&words), "{:?}", answer.card);
+                        assert!(answer.card.play.to_lowercase().contains(&words), "{:?}", answer.card);
+                        assert!(!answer.card.script.to_lowercase().contains(&count_words(11)), "{:?}", answer.card);
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
     fn planner_refinement_uses_current_materials_not_stale_constraints() {
         let mut a = ask("We only have pillows now, give us a different game", 36);
         a.note = Some("We had a blanket".into());
