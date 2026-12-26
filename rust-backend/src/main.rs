@@ -3265,8 +3265,17 @@ fn situation_fallback(a: &Ask, ask: &str, rotate: usize)
 /// stale quieter constraint: match the child's energy, never whisper
 /// back at a roar because an earlier turn asked for quiet.
 fn quiet_restriction(ask: &str) -> bool {
-    any_phrase(ask, &["no loud", "not loud", "avoid loud",
-        "no roaring", "avoid roaring", "no crashing", "avoid crashing"])
+    let word = |c: char| c.is_ascii_alphanumeric() || c == '_';
+    ["no loud", "not loud", "avoid loud", "no roaring", "avoid roaring",
+        "no crashing", "avoid crashing"].iter().any(|phrase| {
+        ask.match_indices(*phrase).any(|(i, matched)| {
+            // Match the same word boundaries as the JS detector;
+            // "piano loudly" is not an explicit "no loud" request.
+            ask[..i].chars().next_back().is_none_or(|c| !word(c))
+                && (phrase.ends_with("loud")
+                    || ask[i + matched.len()..].chars().next().is_none_or(|c| !word(c)))
+        })
+    })
 }
 fn loud_reengage(ask: &str) -> bool {
     !quiet_restriction(ask) && any_phrase(ask, &["roar", "roaring", "loud", "louder", "big energy",
