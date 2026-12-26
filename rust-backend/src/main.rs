@@ -9909,7 +9909,8 @@ mod tests {
     #[test]
     fn explicit_non_driving_stop_is_reply_only() {
         for message in ["All done", "He says all done", "She is done playing",
-            "No more.", "Not yet, she is done, sleepy, no more", "Hold her.",
+            "No more.", "She said “no more.”", "She said 'no more'",
+            "She said \"no more.\"", "Not yet, she is done, sleepy, no more", "Hold her.",
             "Hold him.", "Hold them."] {
             let a = ask_with(message, 24);
             let reply = local_guard(&a).expect(message);
