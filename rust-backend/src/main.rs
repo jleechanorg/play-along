@@ -12077,6 +12077,25 @@ let repair = repair_text(&bodies, 1);
         assert!(!grape.contains("soft block"), "no invented block: {grape}");
     }
     #[test]
+    fn timed_plan_uses_requested_minutes_and_complete_sequence() {
+        for (msg, minutes) in [
+            ("We have 2 pillows; give me a minute-by-minute plan for the next 5 minutes", 5),
+            ("Give me a minute-by-minute plan for the next 8 minutes", 8),
+            ("Give me a minute-by-minute plan for the next 10 minutes", 10),
+            ("Give me a minute-by-minute plan for the next six minutes", 6),
+            ("My 3 year old; give me a minute-by-minute plan for the next 5 minutes", 5),
+        ] {
+            let a = ask(msg, 36);
+            let local = local_answer(&a).expect(msg);
+            for i in 1..=minutes {
+                assert!(local.reply.contains(&format!("Minute {i}:")), "{msg}: {}", local.reply);
+            }
+            assert!(!local.reply.contains(&format!("Minute {}:", minutes + 1)), "{msg}: {}", local.reply);
+            assert!(valid_answer(&local), "{msg}: {:?}", local.card);
+        }
+    }
+
+    #[test]
     fn p3_forced_demand_turntaking_theme_repeat_violations() {
         let refused = ask("Twins refusing everything, pillows and blanket", 30);
         let mut r = answer("Lovely. Try this.",
