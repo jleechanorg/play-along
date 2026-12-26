@@ -1608,21 +1608,49 @@ fn effective_ruled_out(a: &Ask, word: &str) -> bool {
 fn explicit_count_target(text: &str) -> Option<usize> {
     let tokens = ask_tokens(text);
     let word_num = |t: &str| -> Option<usize> {
-        match t { "three"=>Some(3),"four"=>Some(4),"five"=>Some(5),
-            "six"=>Some(6),"seven"=>Some(7),"eight"=>Some(8),
-            "nine"=>Some(9),"ten"=>Some(10),"twelve"=>Some(12),
-            "fifteen"=>Some(15),"twenty"=>Some(20), _=>None }
+        match t {
+            "one"=>Some(1), "two"=>Some(2), "three"=>Some(3), "four"=>Some(4),
+            "five"=>Some(5), "six"=>Some(6), "seven"=>Some(7), "eight"=>Some(8),
+            "nine"=>Some(9), "ten"=>Some(10), "eleven"=>Some(11), "twelve"=>Some(12),
+            "thirteen"=>Some(13), "fourteen"=>Some(14), "fifteen"=>Some(15),
+            "sixteen"=>Some(16), "seventeen"=>Some(17), "eighteen"=>Some(18),
+            "nineteen"=>Some(19), "twenty"=>Some(20), "thirty"=>Some(30),
+            _=>None,
+        }
     };
-    for (i, t) in tokens.iter().enumerate() {
-        let n = t.parse::<usize>().ok().filter(|n| (2..=30).contains(n))
-            .or_else(|| word_num(t));
-        let Some(n) = n else { continue };
-        let window: Vec<&str> = tokens[i.saturating_sub(4)..(i+3).min(tokens.len())].to_vec();
-        if window.iter().any(|w| matches!(*w, "count"|"counts"|"counting"|"pat"|"pats"|"tap"|"taps"|"clap"|"claps"|"stomp"|"stomps"|"push"|"pushes"|"times")) {
-            // Age/minutes are not count targets.
-            if window.iter().any(|w| matches!(*w, "months"|"month"|"years"|"year"|"minutes"|"minute"|"min")) {
-                continue;
+    // Keep the whole compound token sequence, including out-of-range
+    // compounds, so "thirty-one" cannot be truncated to thirty or one.
+    let parse_at = |i: usize| -> Option<(usize, usize)> {
+        let t = *tokens.get(i)?;
+        if let Ok(n) = t.parse::<usize>() { return Some((n, 1)); }
+        let n = word_num(t)?;
+        if n == 20 || n == 30 {
+            if let Some(unit) = tokens.get(i + 1).and_then(|t| word_num(t))
+                .filter(|unit| (1..=9).contains(unit)) {
+                return Some((n + unit, 2));
             }
+        }
+        Some((n, 1))
+    };
+    let age_or_time = |w: &str| matches!(w, "months"|"month"|"years"|"year"
+        |"minutes"|"minute"|"min");
+    // Prefer the explicit request to a nearby unrelated quantity.
+    for (i, t) in tokens.iter().enumerate() {
+        if !matches!(*t, "count"|"counts"|"counting") { continue; }
+        let j = i + 1 + usize::from(tokens.get(i + 1) == Some(&"to"));
+        if let Some((n, span)) = parse_at(j) {
+            if tokens.get(j + span).is_some_and(|w| age_or_time(w)) { continue; }
+            return (2..=30).contains(&n).then_some(n);
+        }
+    }
+    let mut i = 0;
+    while i < tokens.len() {
+        let Some((n, span)) = parse_at(i) else { i += 1; continue; };
+        let window = &tokens[i.saturating_sub(4)..(i+span+2).min(tokens.len())];
+        i += span;
+        if !(2..=30).contains(&n) { continue; }
+        if window.iter().any(|w| matches!(*w, "count"|"counts"|"counting"|"pat"|"pats"|"tap"|"taps"|"clap"|"claps"|"stomp"|"stomps"|"push"|"pushes"|"times"))
+            && !window.iter().any(|w| age_or_time(w)) {
             return Some(n);
         }
     }
