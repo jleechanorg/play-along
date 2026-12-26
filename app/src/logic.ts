@@ -852,8 +852,8 @@ export function meltdownSignal(m: string): boolean{return /\b(?:melting down|mel
 
 /** Capacity-fallback quality families (server parity): suppression
  *  and safety situations route locally before any capacity fallback. */
-export function noNewGameSignal(m: string): boolean{return /\b(?:no new game|no more games|no game please|don'?t offer|do not offer|don'?t suggest|do not suggest|stop suggesting|no suggestions|just calm)\b/i.test(String(m));}
-export function noVariationsSignal(m: string): boolean{return /\b(?:no (?:more )?variations|don'?t (?:give me|want) variations|do not (?:give me|want) variations|not interested in variations|stop with the variations)\b/i.test(String(m));}
+export function noNewGameSignal(m: string): boolean{return /\b(?:no new game|no more games|no game please|don'?t offer|do not offer|don'?t suggest|do not suggest|stop suggesting|no suggestions|just calm)\b|\bno game(?=[,.])/i.test(String(m));}
+export function noVariationsSignal(m: string): boolean{return /\b(?:no (?:more )?variations|don'?t (?:give me|want) variations|do not (?:give me|want) variations|not interested in variations|stop with the variations|no variation please)\b/i.test(String(m));}
 export function pastaDrainSignal(m: string): boolean{const t=String(m);return (/\b(?:drain|draining|colander|pour off|pouring off)\b/i.test(t)&&/\b(?:pasta|noodles|spaghetti|pot|water)\b/i.test(t))||(/\b(?:pasta|noodles|spaghetti)\b/i.test(t)&&/\b(?:both hands|two hands|hands (?:are )?full)\b/i.test(t))||(/\b(?:both hands|two hands)\b/i.test(t)&&/\b(?:hot|stove|oven|pan|pot)\b/i.test(t));}
 export function waterCookingSignal(m: string): boolean{const t=String(m);return /\b(?:water bin|bin of water|water table|bucket of water|pail of water|basin of water|tub of water)\b/i.test(t)&&/\b(?:cooking|stove|back turned|turned back|turn my back|while i cook|can'?t watch|cannot watch|not watching)\b/i.test(t);}
 export function unsupervisedWaterSignal(m: string): boolean{
