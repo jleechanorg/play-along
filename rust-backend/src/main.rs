@@ -8351,8 +8351,11 @@ fn local_guard_inner(a: &Ask) -> Option<String> {
     let context = ask_text(a);
     let driving_context = driving_signal(&context) || context.contains("strapped in");
     let terminal = current.trim_end_matches(|c: char| c.is_whitespace()
-        || matches!(c, '.' | '!' | '?' | ',' | ';' | ':')).trim_start();
-    let terminal_no_more = terminal == "no more" || terminal.ends_with(" no more");
+        || matches!(c, '.' | '!' | '?' | ',' | ';' | ':' | '"' | '\'' | '“' | '”' | '‘' | '’')).trim_start();
+    let terminal_no_more = terminal.strip_suffix("no more").is_some_and(|prefix| {
+        prefix.chars().last().map_or(true, |c| c.is_whitespace()
+            || matches!(c, '"' | '\'' | '“' | '”' | '‘' | '’'))
+    });
     let explicit_stop = terminal_no_more
         || (driving_context && terminal == "stop")
         || any_phrase(&current, &["stop please", "wants to be held", "want to be held",
