@@ -316,10 +316,13 @@ test('explicit count request wins over nearby amounts and recognizes compound wo
     ['Count to twenty-five', 25], ['Count to twenty five', 25],
     ['Count to thirty', 30], ['Count to thirteen', 13],
     ['twenty-one claps', 21], ['Count to two', 2],
+    ['Count to twenty, five claps', 20], ['Count to twenty. Two more games', 20],
+    ['Count to thirty, one more', 30],
   ]) {
     assert.equal(explicitCountTarget(message), target, message);
     const local = localTurn(message);
     assert.ok(local?.card?.script.includes(countWords(target)), message + ': ' + local?.card?.script);
+    if (target < 30) assert.ok(!local.card.script.includes(countWords(target + 1)), message);
   }
   for (const message of ['Count to thirty-one', 'Count to thirty two',
     'Count to 31', 'She is twenty-five months old', 'Thirty minutes of play']) {
