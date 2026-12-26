@@ -1,5 +1,5 @@
 import test from 'node:test'; import assert from 'node:assert';
-import { localTurn, localTurnSignal, priorityReply, pastaDrainSignal, waterCookingSignal, smallScoopHazard, dryHardHazard, unsupervisedWaterSignal, hideCueSignal, developmentalConcern, flexibleGame, faceCoveringSignal, windowFallSignal } from '../src/logic.ts';
+import { countWords, explicitCountTarget, localTurn, localTurnSignal, priorityReply, pastaDrainSignal, waterCookingSignal, smallScoopHazard, dryHardHazard, unsupervisedWaterSignal, hideCueSignal, developmentalConcern, flexibleGame, faceCoveringSignal, windowFallSignal } from '../src/logic.ts';
 import { cleanCardText } from '../src/assistantAdapter.ts';
 
 // Capacity-fallback defect families (fictional profiles only):
@@ -289,4 +289,18 @@ test('refusal wording parity: Expo and served web stop without offering another 
     assert.equal(priorityReply(q), null, q);
     assert.equal(served(q), null, q);
   }
+});
+
+test('explicit count script reaches the requested target, not twenty at most', () => {
+  for (const [n, last] of [[20, 'twenty'], [21, 'twenty-one'],
+    [25, 'twenty-five'], [30, 'thirty']]) {
+    const words = countWords(n);
+    assert.equal(words.split(', ').length, n);
+    assert.ok(words.endsWith(last), words);
+    const message = 'Let us count to ' + n;
+    assert.equal(explicitCountTarget(message), n);
+    const local = localTurn(message);
+    assert.ok(local?.card?.script.includes(words), message + ': ' + local?.card?.script);
+  }
+  assert.equal(countWords(31).split(', ').length, 30);
 });
