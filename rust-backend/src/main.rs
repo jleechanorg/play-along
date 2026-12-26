@@ -9882,10 +9882,8 @@ mod tests {
             assert!(cap["card"].is_null());
             assert_eq!(cap["reply"], reply);
         }
-        // Newly recognized completion phrases apply only to driving context.
-        for message in ["He says all done", "She is done playing", "Stop", "No more."] {
-            assert!(local_guard(&ask_with(message, 24)).is_none(), "{message}");
-        }
+        // Bare Stop keeps the original driving-only recognition.
+        assert!(local_guard(&ask_with("Stop", 24)).is_none());
         let control = local_guard(&ask_with("All done, stop please", 24)).unwrap();
         assert!(control.contains("hold them") && control.contains("safely stopped"), "{control}");
         let mut parked = ask_with("We are safely parked and he says all done", 24);
@@ -9902,6 +9900,38 @@ mod tests {
         let reply = local_guard(&emergency).unwrap();
         assert!(reply.contains("local emergency number") && !reply.contains("Wait until safely parked"), "{reply}");
     }
+    #[test]
+    fn explicit_non_driving_stop_is_reply_only() {
+        for message in ["All done", "He says all done", "She is done playing",
+            "No more.", "Not yet, she is done, sleepy, no more", "Hold her.",
+            "Hold him.", "Hold them."] {
+            let a = ask_with(message, 24);
+            let reply = local_guard(&a).expect(message);
+            assert!(reply.contains("No new game"), "{message}: {reply}");
+            let cap = capacity_fallback_payload(&a);
+            assert!(cap["card"].is_null(), "{message}");
+            assert_eq!(cap["reply"], reply);
+        }
+        for message in ["She isn't done playing and wants more", "He is not all done yet",
+            "Can we play stop and go?", "Do not stop", "No more blocks, please"] {
+            assert!(local_guard(&ask_with(message, 24)).is_none(), "{message}");
+        }
+    }
+
+    #[test]
+    fn throwing_and_stop_keeps_boundary_without_game() {
+        for message in ["He is throwing blocks, all done", "She threw blocks, stop please",
+            "They are tossing blocks, done playing"] {
+            let a = ask_with(message, 24);
+            let reply = local_guard(&a).expect(message);
+            assert!(reply.contains("Blocks are not for throwing"), "{message}: {reply}");
+            assert!(reply.contains("out of reach"), "{message}: {reply}");
+            let cap = capacity_fallback_payload(&a);
+            assert!(cap["card"].is_null());
+            assert_eq!(cap["reply"], reply);
+        }
+    }
+
     #[tokio::test]
     async fn explicit_driving_stop_json_sse_never_call_provider_or_quota() {
         let (url, config, api_task, provider_task, calls, _) =
