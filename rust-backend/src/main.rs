@@ -12119,6 +12119,7 @@ let repair = repair_text(&bodies, 1);
             ("We played for 2 minutes; give me a 5-minute plan", 5),
             ("Give me a minute-by-minute plan for the next 10 minutes with my twins, pillows and blanket; they love dinosaurs", 10),
             ("What do we do for 8 minutes?", 8),
+            ("We played for 2 minutes; what do we do for 8 minutes?", 8),
         ] {
             let a = ask(msg, 36);
             let local = local_answer(&a).expect(msg);
