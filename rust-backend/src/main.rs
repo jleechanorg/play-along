@@ -3569,6 +3569,7 @@ fn requested_plan_minutes(text: &str) -> Option<u32> {
         // outranks a prior elapsed time mentioned in the same turn.
         if (i > 0 && matches!(tokens[i - 1], "next" | "plan"))
             || (i > 1 && tokens[i - 2..i] == ["plan", "for"])
+            || (i >= 5 && tokens[i - 5..i] == ["what", "do", "we", "do", "for"])
             || tokens.get(i + 2) == Some(&"plan") {
             return Some(n);
         }
