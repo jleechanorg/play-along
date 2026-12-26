@@ -103,11 +103,14 @@ function voicesOnlySignal(low: string): boolean {
 
 /** Durable play constraints named in a message, as a short parent-readable
  * string that persists across turns ("quieter; no materials; 2 minutes"). */
+function quietRestriction(low: string): boolean {
+  return /\b(?:(?:no|not|avoid) loud\w*|(?:no|avoid) (?:roaring|crashing))\b/.test(low);
+}
 export function parseConstraints(note: string): string {
   const low = String(note || '').toLowerCase();
   const out: string[] = [];
-  if (!/\b(?:roar\w*|loud\w*|crash\w*|big energy|ate the)\b/.test(low)
-    && /\b(?:quieter|quiet|calm|calmer|hushed|wind down|overstimulated|sleepy|tired|baby (?:is )?sleeping|baby (?:is )?napping|sibling (?:is )?(?:sleeping|napping)|whisper)\b/.test(low)) out.push('quieter');
+  if (quietRestriction(low) || (!/\b(?:roar\w*|loud\w*|crash\w*|big energy|ate the)\b/.test(low)
+    && /\b(?:quieter|quiet|calm|calmer|hushed|wind down|overstimulated|sleepy|tired|baby (?:is )?sleeping|baby (?:is )?napping|sibling (?:is )?(?:sleeping|napping)|whisper)\b/.test(low))) out.push('quieter');
   if (/\b(?:no materials|no toys?|nothing to play with|without (?:a |any )?(?:toys?|materials)|no props?|waiting room|just our hands and voices|hands and voices only)\b/.test(low)) out.push('no materials');
   if (/\bno blocks?\b/.test(low)) out.push('no blocks');
   if (voicesOnlySignal(low)) out.push('voices only');
@@ -149,7 +152,7 @@ export function mergeConstraints(prev: string | undefined, note: string): string
   const set = new Set((prev || '').split(';').map(s => s.trim()).filter(Boolean));
   if (/\b(?:parked|at home|inside now|out of the car|not driving|stopped driving|arrived home)\b/.test(low)) { set.delete('car seat'); set.delete('driving'); set.delete('strapped in'); set.delete('in the car'); }
   if (/\btwins\b/.test(low)) for (const x of [...set]) if (x.startsWith('pronoun:')) set.delete(x);
-  if (/\b(?:louder|loud|roar\w*|crash\w*|big energy|wired|hyper|bouncy|ate the|stomping)\b/.test(low)) set.delete('quieter');
+  if (!quietRestriction(low) && /\b(?:louder|loud|roar\w*|crash\w*|big energy|wired|hyper|bouncy|ate the|stomping)\b/.test(low)) set.delete('quieter');
   const hadVoicesOnly = set.has('voices only');
   for (const c of parseConstraints(note).split(';').map(s => s.trim()).filter(Boolean)) {
     if (c.endsWith('minutes')) for (const x of [...set]) if (x.endsWith('minutes')) set.delete(x);
@@ -347,7 +350,7 @@ export function noToySignal(note: string): boolean{return disengagedSignal(note)
 export function parseFlex(note: string): Flex{
  const t=String(note||''),low=t.toLowerCase(),flex: Flex = {};
  const mins=low.match(/\b(\d{1,2})\s*(?:min|minute)/);const wordMins={two:2,three:3,four:4,five:5,ten:10,fifteen:15,twenty:20,thirty:30};const spelled=low.match(/\b(two|three|four|five|ten|fifteen|twenty|thirty)\s*(?:min|minute)/);if(mins&&!/\b(?:leave|leaving|in \d+ minutes we|minutes to leave)\b/.test(low))flex.minutes=Math.min(30,Math.max(1,Number(mins[1])));else if(spelled)flex.minutes=wordMins[spelled[1] as keyof typeof wordMins];
- if(/\b(?:tired|sleepy|nap|napping|calm|calmer|quiet|quieter|hushed|wind down|overstimulated|baby (?:is )?sleeping|baby (?:is )?napping|sibling (?:is )?(?:sleeping|napping)|whisper\w*)\b/.test(low))flex.energy='calm';
+ if(quietRestriction(low)||/\b(?:tired|sleepy|nap|napping|calm|calmer|quiet|quieter|hushed|wind down|overstimulated|baby (?:is )?sleeping|baby (?:is )?napping|sibling (?:is )?(?:sleeping|napping)|whisper\w*)\b/.test(low))flex.energy='calm';
  else if(/\b(?:wired|hyper|bouncy|bouncing off the walls|wiggly|full of energy|lots of energy|more energy|needs? to move)\b/.test(low))flex.energy='big';
  const mat=/\b(?:just|only) (?:wants?|turned|a minute)\b/.test(low)?null:low.match(/\b(?:only have|we have|just have|using|with only|only|just)\s+([^.,;]+)/);
  if(mat&&!/^\s*(?:\d+\s*(?:min|minute)|a minute|no\b)/.test(mat[1])&&!dangerousThing(mat[1])&&/\b(?:socks?|pillows?|cardboard|scarf|paper plates?|blanket|cushions?|washcloth|napkins?|cups?|blocks?|balls?|books?|cloth|towel|spoon|bowl|stuffed|toys?|boots?|cape|voice|hands?)\b/.test(mat[1]))flex.materials=mat[1].trim().replace(/^(?:is|are)\s+/,'').replace(/\s+and\s+(?:\d+\s*(?:min|minute).*)$/,'').replace(/\s+(?:at|in) [^ ]+ (?:house|room).*$/,'').replace(/\s+and (?:she|he|they) (?:is|are).*$/,'').replace(/\s+to fill.*$/,'').slice(0,60);
