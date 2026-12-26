@@ -8350,11 +8350,14 @@ fn local_guard_inner(a: &Ask) -> Option<String> {
     // proposed "stop and go" game. Keep a negated completion in play.
     let context = ask_text(a);
     let driving_context = driving_signal(&context) || context.contains("strapped in");
-    let standalone_stop = matches!(current.trim().trim_end_matches(['.', '!']).trim_end(),
-        "stop" | "no more");
-    let explicit_stop = has(&["all done, stop", "stop please", "wants to be held", "want to be held"])
-        || (driving_context && standalone_stop)
-        || (driving_context && any_phrase(&current, &["all done", "done playing"])
+    let terminal = current.trim_end_matches(|c: char| c.is_whitespace()
+        || matches!(c, '.' | '!' | '?' | ',' | ';' | ':')).trim_start();
+    let terminal_no_more = terminal == "no more" || terminal.ends_with(" no more");
+    let explicit_stop = terminal_no_more
+        || (driving_context && terminal == "stop")
+        || any_phrase(&current, &["stop please", "wants to be held", "want to be held",
+            "hold her", "hold him", "hold them"])
+        || (any_phrase(&current, &["all done", "done playing"])
             && !any_phrase(&current, &["not all done", "n't all done", "not yet all done",
                 "not done playing", "n't done playing", "not yet done playing"]));
     if explicit_stop {
@@ -8363,6 +8366,9 @@ fn local_guard_inner(a: &Ask) -> Option<String> {
             "we're out of the car"]);
         if !parked && driving_context {
             return Some("All done - no new game. Keep them strapped in; eyes on the road and hands on the wheel, no turning around or reaching back. Say: “All done. I hear you.” Wait until safely parked to unbuckle or cuddle.".into());
+        }
+        if any_word(&current, &["throwing", "throws", "threw", "tossing"]) {
+            return Some("All done - no new game. Say: “Blocks are not for throwing. All done. I've got you.” When you are safely stopped and free to give them your full attention, move the blocks out of reach and offer a cuddle. Play can wait.".into());
         }
         return Some("All done - you're done. No new game. Say: “All done. I've got you.” You can hold them only when you are safely stopped and free to give them your full attention; cuddle as long as they want when it is safe. Play can wait until they ask for it again.".into());
     }
