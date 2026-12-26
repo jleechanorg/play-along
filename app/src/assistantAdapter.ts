@@ -154,6 +154,10 @@ export function keepsMechanic(opts?: DedupeOpts): boolean {
   if (/\b(?:roar\w*|loud\w*|crash\w*|big energy|ate the)\b/.test(note)) return false;
   return (/\bagain\b/.test(note) && /\bstory\b/.test(note))
     || /^again\b/.test(note.trim())
+    // Explicit replay requests are just as intentional as a leading "again".
+    // Anchor the request so negated reports ("don't play that again") stay out.
+    || /^(?:please\s+)?(?:(?:can we|could we|shall we|let['’]s|let us)\s+)?(?:play|try|do)\s+(?:that|it|this|the same game)\s+again\b/.test(note.trim())
+    || /^(?:please\s+)?(?:the\s+)?same game\s+again\b/.test(note.trim())
     // Quieter: same game, whispered — not a subject change.
     || /\b(?:quieter|quiet|calmer|hushed|whisper|baby (?:is )?sleeping)\b/.test(note);
 }
