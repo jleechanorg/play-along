@@ -4231,6 +4231,7 @@ fn local_answer_inner(a: &Ask) -> Option<Answer> {
             || explicit_story_signal(&cur0)
                 && any_phrase(&cur0, &["no blocks", "no toys"]))
         || explicit_count_target(&cur0).is_some()
+        || (has_word(&cur0, "plan") && requested_plan_minutes(&cur0).is_some())
         || object_refusal_signal(&cur0)
         || (has_word(&stated0, "lap")
             && any_phrase(&stated0, &["calm", "settled", "exhausted",
