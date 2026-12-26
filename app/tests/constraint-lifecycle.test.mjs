@@ -124,13 +124,14 @@ test('lifecycle: explicit quiet restrictions do not release quiet play', async (
   const classifyServedEnergy = new Function('low', helper + '\nconst flex={};\n' + energy.join('\n') + '\nreturn flex.energy;');
   for (const msg of ['Please keep it quiet, no loud sounds', 'No loud sounds please',
     'Avoid loud noises', 'No roaring please', 'No crashing please',
-    'He is roaring but no loud sounds please']) {
+    'Not loud please', 'He is roaring but no loud sounds please']) {
     assert.match(parseConstraints(msg), /quieter/, msg);
     assert.match(mergeConstraints('quieter', msg) || '', /quieter/, msg);
     assert.equal(parseFlex(msg).energy, 'calm', msg);
     assert.equal(classifyServedEnergy(msg.toLowerCase()), 'calm', msg);
   }
-  const louder = 'She is roaring with big energy';
-  assert.doesNotMatch(mergeConstraints('quieter', louder) || '', /quieter/);
-  assert.equal(classifyServedEnergy(louder.toLowerCase()), 'big');
+  for (const louder of ['She is roaring with big energy', 'She is playing piano loudly']) {
+    assert.doesNotMatch(mergeConstraints('quieter', louder) || '', /quieter/, louder);
+    assert.equal(classifyServedEnergy(louder.toLowerCase()), 'big', louder);
+  }
 });
