@@ -3555,15 +3555,26 @@ fn context_ack(cur: &str) -> String {
     else { format!("{first}: {}. ", parts[1..].join("; ")) }
 }
 fn requested_plan_minutes(text: &str) -> Option<u32> {
-    ask_tokens(text).windows(2).find_map(|pair| {
-        if !matches!(pair[1], "minute" | "minutes" | "min" | "mins") { return None; }
-        pair[0].parse::<u32>().ok().or_else(|| match pair[0] {
+    let tokens = ask_tokens(text);
+    let mut fallback = None;
+    for (i, pair) in tokens.windows(2).enumerate() {
+        if !matches!(pair[1], "minute" | "minutes" | "min" | "mins") { continue; }
+        let Some(n) = pair[0].parse::<u32>().ok().or_else(|| match pair[0] {
             "two" => Some(2), "three" => Some(3), "four" => Some(4),
             "five" => Some(5), "six" => Some(6), "seven" => Some(7),
             "eight" => Some(8), "nine" => Some(9), "ten" => Some(10),
             _ => None,
-        }).filter(|n| (2..=10).contains(n))
-    })
+        }).filter(|n| (2..=10).contains(n)) else { continue; };
+        // An explicit next-duration or amount attached to "plan"
+        // outranks a prior elapsed time mentioned in the same turn.
+        if (i > 0 && matches!(tokens[i - 1], "next" | "plan"))
+            || (i > 1 && tokens[i - 2..i] == ["plan", "for"])
+            || tokens.get(i + 2) == Some(&"plan") {
+            return Some(n);
+        }
+        fallback.get_or_insert(n);
+    }
+    fallback
 }
 
 fn context_fallback(a: &Ask, capacity_loop: bool) -> Option<Answer> {
@@ -3841,18 +3852,18 @@ fn context_fallback(a: &Ask, capacity_loop: bool) -> Option<Answer> {
             Some(m) => format!(" with the {m}"),
             None => String::new(),
         };
-        let both = if twins { " Both twins do every minute at the same time in their own spots." } else { "" };
+        let both = if twins { " Both twins play at once in their own spots." } else { "" };
         let steps = [
-            format!("build{with}, count to {target}"),
-            format!("{noun} pretend, {sound} and copy"),
-            "carry or march, then freeze".to_string(),
-            format!("tiny {noun} story, their ending"),
-            "repeat the favorite".to_string(),
-            "take a small movement break".to_string(),
-            "copy their sound".to_string(),
-            "choose a favorite move".to_string(),
-            "repeat their choice softly".to_string(),
-            "slow and settle together".to_string(),
+            format!("build, count to {target}"),
+            format!("{noun} sounds, copy"),
+            "carry, freeze".to_string(),
+            format!("{noun} story, their ending"),
+            "repeat favorite".to_string(),
+            "movement break".to_string(),
+            "copy a sound".to_string(),
+            "choose a move".to_string(),
+            "repeat softly".to_string(),
+            "settle together".to_string(),
         ];
         let plan = steps[..mins as usize].iter().enumerate().map(|(i, step)| {
             if i + 1 == mins as usize && mins >= 5 {
@@ -3862,9 +3873,9 @@ fn context_fallback(a: &Ask, capacity_loop: bool) -> Option<Answer> {
             }
         }).collect::<Vec<_>>().join("; ");
         return Some(ans(
-            format!("Here is your {mins}-minute plan{with}: {plan}.{both}"),
+            format!("Here is your {mins}-minute plan{with}: {plan}."),
             format!("{mins}-minute {} plan", noun),
-            format!("Follow the minutes in order{with}, copying whatever they offer each minute. Say: \"Minute one: build with me, one, two, three.\" End minute {mins} slow and calm, and stop early if they are done."),
+            format!("Follow the minutes in order{with}, copying whatever they offer.{both} Say: \"Minute one: build with me, one, two, three.\" End minute {mins} slow and calm, and stop early if they are done."),
             "Minute one: build with me, one, two, three.".into(),
             "Notice which minute they light up in, counting or sounding along, and choosing a favorite to repeat."));
     }
@@ -4484,15 +4495,17 @@ fn local_answer_inner(a: &Ask) -> Option<Answer> {
     if any_phrase(&ask, &["minute by minute", "minute-by-minute",
         "plan for the next", "what do we do for"]) {
         let minutes = requested_plan_minutes(&current_text(a)).unwrap_or(5);
-        let steps = ["whisper hello and copy their sound",
-            "choose fast or slow and do their choice",
-            "count together to three and freeze",
-            "tell a two-line story and let them end it",
-            "wave goodbye to the game and cuddle"];
-        let plan: Vec<String> = (0..minutes).map(|i|
-            format!("Minute {}: {}.", i + 1, steps[(i as usize) % steps.len()])).collect();
+        let steps = ["whisper hello, copy their sound", "choose fast or slow",
+            "count to three, freeze", "tell a tiny story",
+            "repeat their favorite", "take a movement break",
+            "copy their sound", "choose a move", "repeat softly", "settle together"];
+        let plan: Vec<String> = (0..minutes).map(|i| {
+            let step = if i + 1 == minutes && minutes >= 5 { "settle together" }
+                else { steps[i as usize] };
+            format!("Minute {}: {step}", i + 1)
+        }).collect();
         return Some(Answer {
-            reply: format!("Here is your minute-by-minute plan. {}", plan.join(" ")),
+            reply: format!("Here is your minute-by-minute plan: {}.", plan.join("; ")),
             card: card("Minute-by-minute together",
                 "Follow the plan one minute at a time, copying whatever they offer in each minute. Say: \"Minute one\u{2026} hello! Your turn.\"",
                 "Minute one\u{2026} hello! Your turn.",
