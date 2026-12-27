@@ -413,7 +413,8 @@ function ChatScreen(props: {
         {turns > 0 && props.hasCard ? QUICK_REPLIES.map(({ id, label }) => (
           <ThreadPrimitive.Suggestion
             key={id} prompt={label} custom={{ playAlongOutcome: id }} send disabled={isRunning || props.nativeReset !== 'idle' || pendingReview}
-            accessibilityLabel={label}
+            accessibilityRole="button" accessibilityLabel={label}
+            accessibilityState={{ selected: picked === label, disabled: isRunning || props.nativeReset !== 'idle' || pendingReview }}
             onPressIn={() => setPicked(label)}
             style={[styles.decision, picked === label && styles.decisionPicked, isRunning && styles.decisionDisabled]}
           >
