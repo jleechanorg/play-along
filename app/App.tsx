@@ -310,13 +310,14 @@ function ChatScreen(props: {
   const turns = useAuiState(s => s.thread.messages.filter(m => m.role === 'user').length);
   const isRunning = useAuiState(s => s.thread.isRunning);
   const messages = useAuiState(s => s.thread.messages);
-  const rowsKey = messages.map(m => m.id + ':' + m.content.map(p => p.type === 'text' ? p.text.length : p.type).join(',')).join('|');
+  const rowsKey = messages.map(m => m.id + ':' + m.content.map(p => p.type === 'text' ? (typeof p.text === 'string' ? p.text.length : 0) : p.type).join(',')).join('|');
   useEffect(() => {
     if (isRunning) return; // capture settled turns only, not streaming partials
     props.onRows(messages.flatMap(m => {
-      const text = m.content.filter(p => p.type === 'text').map(p => (p as { text: string }).text).join('').trim();
-      const card = m.content.find(p => p.type === 'tool-call') as { args?: { title?: string } } | undefined;
-      return text ? [{ role: m.role as Row['role'], text, ...(card?.args?.title ? { gameTitle: card.args.title } : {}) }] : [];
+      const text = m.content.filter(p => p.type === 'text' && typeof (p as { text?: unknown }).text === 'string').map(p => (p as { text: string }).text).join('').trim();
+      const card = m.content.find(p => p.type === 'tool-call') as { args?: { title?: unknown } } | undefined;
+      const gameTitle = typeof card?.args?.title === 'string' ? card.args.title.trim() : '';
+      return text ? [{ role: m.role as Row['role'], text, ...(gameTitle ? { gameTitle } : {}) }] : [];
     }));
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [rowsKey, isRunning]);
