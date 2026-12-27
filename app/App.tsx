@@ -253,8 +253,16 @@ function PlaySession({ web, native, onNativeResetComplete }: { web?: WebSession;
         <ChatScreen
           shareNote={shareNote} resetArmedAt={resetArmedAt} nativeReset={nativeReset}
           onShare={onShare} onStartOver={onStartOver}
-          onChild={() => { if (active()) setChild(enterChildMode(session.current.interest,
-            lastCard.current ? `${lastCard.current.title}\n${lastCard.current.play}\nSay this: ${lastCard.current.script}` : undefined)); }}
+          onChild={() => {
+            if (!active()) return;
+            const c = lastCard.current;
+            const currentGame = c ? [
+              typeof c.title === 'string' ? c.title.trim() : '',
+              typeof c.play === 'string' ? c.play.trim() : '',
+              typeof c.script === 'string' && c.script.trim() ? `Say this: ${c.script.trim()}` : '',
+            ].filter(Boolean).join('\n') || undefined : undefined;
+            setChild(enterChildMode(session.current.interest, currentGame));
+          }}
           onDictate={text => { if (active()) runtime.thread.composer.setText(text); }}
           cloudStatus={cloudStatus}
           onCloudSignIn={() => web?.action(sync => void sync.signIn())}
