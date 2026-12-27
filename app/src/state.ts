@@ -301,7 +301,8 @@ export function shareBaseUrl(platform: string, origin?: string): string {
   // Web shares its own origin (works on preview/custom domains too);
   // native has no origin, so share the live web round anyone can open
   // with no install or account.
-  if (platform === 'web' && origin) return origin.replace(/\/?$/, '/');
+  const trimmed = typeof origin === 'string' ? origin.trim() : '';
+  if (platform === 'web' && trimmed) return trimmed.replace(/\/?$/, '/');
   return LIVE_BASE_URL;
 }
 export function shareMessage(session: Session, baseUrl: string): { title: string; text: string; url: string } {
