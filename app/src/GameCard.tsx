@@ -7,13 +7,14 @@ import type { GameCardData } from './transport';
 // invoked tool renderers as plain function calls and crashed on hooks).
 export function GameCard({ card }: { card: Partial<GameCardData> }) {
   const dark = useColorScheme() === 'dark';
+  const play = (card.play ?? '').trim();
   const script = (card.script ?? '').trim();
   const notice = (card.watch_for ?? '').trim().replace(/^Notice(?:\s*:\s*|\s+|$)/i, '').trim();
   return (
     <View style={[styles.card, dark && styles.dark]}>
       <Text style={[styles.eyebrow, dark && styles.textDark]}>▶ Play this next</Text>
       {card.title?.trim() ? <Text accessibilityRole="header" style={[styles.title, dark && styles.textDark]}>{card.title}</Text> : null}
-      <Text style={[styles.body, dark && styles.textDark]}>{card.play}</Text>
+      {play ? <Text style={[styles.body, dark && styles.textDark]}>{play}</Text> : null}
       {script ? <Text style={[styles.script, dark && styles.textDark]}>Say this: {script}</Text> : null}
       {notice ? <Text style={[styles.watch, dark && styles.textDark]}>Notice: {notice}</Text> : null}
     </View>
