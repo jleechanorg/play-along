@@ -3875,11 +3875,19 @@ fn context_fallback(a: &Ask, capacity_loop: bool) -> Option<Answer> {
                 format!("Minute {}: {step}", i + 1)
             }
         }).collect::<Vec<_>>().join("; ");
+        // Match the age-sized opening count to the first plan step.
+        // A higher known count ability stays intact without growing the
+        // timed-plan card beyond its existing text budget.
+        let opening = if target <= 10 {
+            format!("Minute one: build with me, {}.", count_words(target))
+        } else {
+            format!("Minute one: build with me, let's count to {target}.")
+        };
         return Some(ans(
             format!("Here is your {mins}-minute plan{with}: {plan}."),
             format!("{mins}-minute {} plan", noun),
-            format!("Follow the minutes in order{with}, copying whatever they offer.{both} Say: \"Minute one: build with me, one, two, three.\" End minute {mins} slow and calm, and stop early if they are done."),
-            "Minute one: build with me, one, two, three.".into(),
+            format!("Follow the minutes in order{with}, copying whatever they offer.{both} Say: \"{opening}\" End minute {mins} slow and calm, and stop early if they are done."),
+            opening,
             "Notice which minute they light up in, counting or sounding along, and choosing a favorite to repeat."));
     }
     // Explicit count ask: the exact number, never a blanket template
