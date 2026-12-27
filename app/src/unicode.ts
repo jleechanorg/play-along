@@ -2,6 +2,7 @@
 // half. Normalize an already-unpaired surrogate (e.g. legacy restored
 // profile text) for JSON/URI encoding. No TextEncoder/new String API needed.
 export function clipUnicodeUnits(text: string, maxUnits: number): string {
+  if (typeof text !== 'string' || typeof maxUnits !== 'number' || Number.isNaN(maxUnits) || maxUnits <= 0) return '';
   let clipped = '';
   for (const scalar of text) {
     if (clipped.length + scalar.length > maxUnits) break;
