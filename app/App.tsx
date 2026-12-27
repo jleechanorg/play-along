@@ -431,6 +431,7 @@ function ChatScreen(props: {
       {props.nativeReset === 'idle' && !pendingReview ? <ComposerPrimitive.Root style={[styles.composer, dark && styles.composerDark]}>
         <ComposerPrimitive.Input
           placeholder="Type anything…"
+          placeholderTextColor={dark ? '#b9b2d8' : undefined}
           accessibilityLabel="Message"
           accessibilityHint="Type a message and press Enter to send"
           multiline submitMode="enter"
