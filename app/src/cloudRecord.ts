@@ -77,7 +77,8 @@ export function encodePayload(session: Session, conversation: readonly Row[]): s
 // can never inject an out-of-range session or unbounded conversation.
 // Returns null for a tombstone/empty payload (fresh start, keep revision).
 export function decodePayload(record: CloudRecord): { session: Session; conversation: Row[] } | null {
-  if (record.deleted || !record.payload) return null;
+  if (!record || typeof record !== 'object' || record.deleted || !record.payload) return null;
+  if (typeof record.payload !== 'string') throw new Error('Invalid cloud record');
   let raw: unknown;
   try { raw = JSON.parse(record.payload); } catch { throw new Error('Invalid cloud record'); }
   const obj = (raw && typeof raw === 'object' ? raw : {}) as { session?: unknown; conversation?: unknown };
