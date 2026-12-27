@@ -1,5 +1,5 @@
 import test from 'node:test'; import assert from 'node:assert';
-import { readRecord, applyRecord, encodePayload, decodePayload, MAX_PAYLOAD_CHARS } from '../src/cloudRecord.ts';
+import { readRecord, applyRecord, encodePayload, decodePayload, MAX_PAYLOAD_CHARS, ProgressConflictError } from '../src/cloudRecord.ts';
 
 const session = { ageMonths: 24, track: 'communication', rung: 3, interest: 'trains' };
 const rows = [
@@ -81,4 +81,83 @@ test('payload: sanitized, bounded under rules cap, hostile restore clamped', () 
   assert.equal(cleaned.session.rung, 6);
   assert.equal(cleaned.conversation.length, 1, 'non user/assistant rows dropped');
   assert.equal(cleaned.conversation[0].text, 'hi');
+});
+
+test('readRecord: undefined absent and unsafe/non-integer revisions rejected', () => {
+  assert.deepEqual(readRecord(undefined), { revision: 0, payload: '', deleted: false });
+  for (const rev of [-1, Number.MAX_SAFE_INTEGER + 1, Infinity, NaN, '1']) {
+    assert.throws(() => readRecord({ revision: rev, payload: 'x', deleted: false }), /Invalid cloud record/);
+  }
+});
+
+test('applyRecord: tombstone creation, idempotent delete, stale conflicts, and exact cap', () => {
+  const err = new ProgressConflictError();
+  assert.ok(err instanceof Error);
+  assert.equal(err.code, 'progress-conflict');
+  assert.equal(err.message, 'Cloud progress has changed');
+
+  // Tombstone directly from absent doc starts at revision 1.
+  const tombstone = applyRecord(undefined, { revision: 0, payload: '', deleteProgress: true });
+  assert.equal(tombstone.changed, true);
+  assert.deepEqual(tombstone.record, { revision: 1, payload: '', deleted: true });
+
+  // Same-revision identical delete is a no-op.
+  const sameDel = applyRecord(tombstone.record, { revision: 1, payload: '', deleteProgress: true });
+  assert.equal(sameDel.changed, false);
+  assert.deepEqual(sameDel.record, tombstone.record);
+
+  // Stale delete against an existing tombstone still conflicts (only non-delete identical retry is exempt).
+  assert.throws(
+    () => applyRecord(tombstone.record, { revision: 0, payload: '', deleteProgress: true }),
+    e => e instanceof ProgressConflictError && e.code === 'progress-conflict');
+
+  // Stale non-delete save against a tombstone conflicts.
+  assert.throws(
+    () => applyRecord(tombstone.record, { revision: 0, payload: 'x', deleteProgress: false }),
+    e => e instanceof ProgressConflictError && e.code === 'progress-conflict');
+
+  // Exact MAX_PAYLOAD_CHARS boundary is accepted.
+  const exact = 'a'.repeat(MAX_PAYLOAD_CHARS);
+  const atCap = applyRecord(null, { revision: 0, payload: exact, deleteProgress: false });
+  assert.equal(atCap.changed, true);
+  assert.equal(atCap.record.payload.length, MAX_PAYLOAD_CHARS);
+
+  // Malformed save field types are rejected.
+  assert.throws(() => applyRecord(null, { revision: 0, payload: 'x', deleteProgress: 'yes' }), /Invalid save/);
+  assert.throws(() => applyRecord(null, { revision: 0, payload: 123, deleteProgress: false }), /Invalid save/);
+});
+
+test('encodePayload: drops oldest conversation pair when session pushes JSON over 80k cap', () => {
+  // boundConversation caps conversation JSON at 79,000 bytes; heavy JSON escaping
+  // in session fields pushes the outer wrapper past MAX_PAYLOAD_CHARS (80,000).
+  const denseSession = {
+    ageMonths: 24,
+    track: 'communication',
+    rung: 3,
+    interest: '"'.repeat(120),
+    materials: '\\'.repeat(80),
+    note: '"'.repeat(240),
+    constraints: '\\'.repeat(160),
+  };
+  const many = Array.from({ length: 40 }, (_, i) => ({
+    role: i % 2 ? 'assistant' : 'user',
+    text: (i === 39 ? 'TAIL' : '"').repeat(i === 39 ? 1 : 1190),
+  }));
+  const payload = encodePayload(denseSession, many);
+  assert.ok(payload.length <= MAX_PAYLOAD_CHARS, `payload ${payload.length} exceeds cap`);
+  const parsed = decodePayload({ revision: 1, payload, deleted: false });
+  assert.ok(parsed.conversation.length < 34, `expected oldest pairs dropped, got ${parsed.conversation.length}`);
+  assert.equal(parsed.conversation.at(-1).text, 'TAIL');
+});
+
+test('decodePayload: empty non-deleted payload and non-object JSON primitives handled safely', () => {
+  assert.equal(decodePayload({ revision: 1, payload: '', deleted: false }), null);
+  for (const primitive of ['"hello"', '42', 'null', '[]']) {
+    const out = decodePayload({ revision: 1, payload: primitive, deleted: false });
+    assert.ok(out && typeof out.session.ageMonths === 'number');
+    assert.deepEqual(out.conversation, []);
+  }
+  const badConv = decodePayload({ revision: 1, payload: JSON.stringify({ session, conversation: 'nope' }), deleted: false });
+  assert.equal(badConv.session.interest, 'trains');
+  assert.deepEqual(badConv.conversation, []);
 });
