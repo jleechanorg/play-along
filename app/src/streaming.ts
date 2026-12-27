@@ -123,7 +123,8 @@ export async function runStreamingTurn(deps: StreamTurnDeps): Promise<Answer> {
   // Only the final answer event settles an attempted stream.
   const handle = (ev: SseEvent): Answer | null => {
     if (ev.event === 'preview' || ev.event === 'partial') {
-      const { text } = JSON.parse(ev.data) as { text: string };
+      const p = JSON.parse(ev.data) as { text?: unknown } | null;
+      const text = p && typeof p === 'object' && !Array.isArray(p) ? p.text : undefined;
       if (typeof text !== 'string' || !text.trim()) throw new Error(`bad ${ev.event} shape`);
       if (sentencesShown === 0) {
         if (ev.event === 'preview') deps.onPreview?.(text);
@@ -132,7 +133,8 @@ export async function runStreamingTurn(deps: StreamTurnDeps): Promise<Answer> {
       return null;
     }
     if (ev.event === 'sentence') {
-      const { text } = JSON.parse(ev.data) as { text: string };
+      const p = JSON.parse(ev.data) as { text?: unknown } | null;
+      const text = p && typeof p === 'object' && !Array.isArray(p) ? p.text : undefined;
       if (typeof text !== 'string' || !text.trim()) throw new Error('bad sentence shape');
       shown = shown ? `${shown} ${text}` : text;
       sentencesShown++;
