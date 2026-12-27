@@ -474,7 +474,7 @@ function VoiceButton({ onDictate }: { onDictate: (text: string) => void }) {
     } catch { setListening(false); }
   };
   return (
-    <Pressable accessibilityRole="button" accessibilityLabel="Dictate with voice" onPress={start} style={styles.micBtn}>
+    <Pressable accessibilityRole="button" accessibilityLabel={listening ? 'Listening for voice input' : 'Dictate with voice'} accessibilityState={{ busy: listening }} onPress={start} style={styles.micBtn}>
       <Text style={{ fontSize: 18 }}>{listening ? '●' : '🎤'}</Text>
     </Pressable>
   );
