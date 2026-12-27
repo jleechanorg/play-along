@@ -363,8 +363,8 @@ function ChatScreen(props: {
         </>) : null}
       </View>
       <View style={styles.startOverRow}>
-        {Platform.OS === 'web' && props.cloudStatus === 'signed-out' ? <Pressable accessibilityRole="button" onPress={props.onEraseGuest}><Text style={[styles.startOver,dark&&styles.textDark]}>Erase guest saved play</Text></Pressable> : null}
-        {Platform.OS === 'web' && props.cloudStatus !== 'signed-out' && props.cloudStatus !== 'checking' ? <Pressable accessibilityRole="button" onPress={props.onEraseAccount}><Text style={[styles.startOver,dark&&styles.textDark]}>Erase saved play and local recovery</Text></Pressable> : null}
+        {Platform.OS === 'web' && props.cloudStatus === 'signed-out' ? <Pressable accessibilityRole="button" accessibilityLabel="Erase guest saved play" onPress={props.onEraseGuest}><Text style={[styles.startOver,dark&&styles.textDark]}>Erase guest saved play</Text></Pressable> : null}
+        {Platform.OS === 'web' && props.cloudStatus !== 'signed-out' && props.cloudStatus !== 'checking' ? <Pressable accessibilityRole="button" accessibilityLabel="Erase saved play and local recovery" onPress={props.onEraseAccount}><Text style={[styles.startOver,dark&&styles.textDark]}>Erase saved play and local recovery</Text></Pressable> : null}
         {turns > 0 || props.nativeReset !== 'idle' ? (
           <Pressable accessibilityRole="button" accessibilityLabel={startOverLabel} accessibilityState={{ disabled: isRunning || props.nativeReset === 'working' || pendingReview }} disabled={isRunning || props.nativeReset === 'working' || pendingReview} onPress={props.onStartOver}>
             <Text style={[styles.startOver, dark && styles.textDark]}>{startOverLabel}</Text>
