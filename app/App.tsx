@@ -348,18 +348,18 @@ function ChatScreen(props: {
           {Platform.OS === 'web' ? CLOUD_STATUS_TEXT[props.cloudStatus] : ''}
         </Text>
         {Platform.OS === 'web' && props.cloudStatus === 'signed-out' ? (
-          <Pressable accessibilityRole="button" onPress={props.onCloudSignIn} style={styles.headerBtn}><Text style={dark && styles.textDark}>Sign in</Text></Pressable>
+          <Pressable accessibilityRole="button" accessibilityLabel="Sign in to cloud backup" onPress={props.onCloudSignIn} style={styles.headerBtn}><Text style={dark && styles.textDark}>Sign in</Text></Pressable>
         ) : null}
         {Platform.OS === 'web' && (props.cloudStatus === 'conflict'||props.cloudStatus==='pending-review') ? (<>
-          <Pressable accessibilityRole="button" onPress={props.onCloudLoad} style={styles.headerBtn}><Text style={dark && styles.textDark}>Load cloud</Text></Pressable>
-          <Pressable accessibilityRole="button" onPress={props.onCloudKeepMine} style={styles.headerBtn}><Text style={dark && styles.textDark}>Keep mine</Text></Pressable>
+          <Pressable accessibilityRole="button" accessibilityLabel="Load saved play from cloud" onPress={props.onCloudLoad} style={styles.headerBtn}><Text style={dark && styles.textDark}>Load cloud</Text></Pressable>
+          <Pressable accessibilityRole="button" accessibilityLabel="Keep local saved play" onPress={props.onCloudKeepMine} style={styles.headerBtn}><Text style={dark && styles.textDark}>Keep mine</Text></Pressable>
         </>) : null}
         {Platform.OS === 'web' && props.cloudStatus === 'failed' ? (
-          <Pressable accessibilityRole="button" onPress={props.onCloudRetry} style={styles.headerBtn}><Text style={dark && styles.textDark}>Retry</Text></Pressable>
+          <Pressable accessibilityRole="button" accessibilityLabel="Retry cloud sync" onPress={props.onCloudRetry} style={styles.headerBtn}><Text style={dark && styles.textDark}>Retry</Text></Pressable>
         ) : null}
         {Platform.OS === 'web' && props.cloudStatus !== 'signed-out' && props.cloudStatus !== 'checking' ? (<>
-          {!pendingReview?<Pressable accessibilityRole="button" onPress={props.onCloudDelete} style={styles.headerBtn}><Text style={dark && styles.textDark}>Delete saved</Text></Pressable>:null}
-          <Pressable accessibilityRole="button" onPress={props.onCloudSignOut} style={styles.headerBtn}><Text style={dark && styles.textDark}>Sign out</Text></Pressable>
+          {!pendingReview?<Pressable accessibilityRole="button" accessibilityLabel="Delete saved progress from cloud" onPress={props.onCloudDelete} style={styles.headerBtn}><Text style={dark && styles.textDark}>Delete saved</Text></Pressable>:null}
+          <Pressable accessibilityRole="button" accessibilityLabel="Sign out of cloud backup" onPress={props.onCloudSignOut} style={styles.headerBtn}><Text style={dark && styles.textDark}>Sign out</Text></Pressable>
         </>) : null}
       </View>
       <View style={styles.startOverRow}>
