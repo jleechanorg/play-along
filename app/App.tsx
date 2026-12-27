@@ -380,7 +380,12 @@ function ChatScreen(props: {
           </Text>
           <View style={styles.suggestions}>
             {SUGGESTIONS.map(s => (
-              <ThreadPrimitive.Suggestion key={s} prompt={s} send disabled={props.nativeReset !== 'idle' || pendingReview} style={[styles.chip, dark && styles.chipDark]}>
+              <ThreadPrimitive.Suggestion
+                key={s} prompt={s} send disabled={props.nativeReset !== 'idle' || pendingReview}
+                accessibilityRole="button" accessibilityLabel={s}
+                accessibilityState={{ disabled: props.nativeReset !== 'idle' || pendingReview }}
+                style={[styles.chip, dark && styles.chipDark]}
+              >
                 <Text style={dark && styles.textDark}>{s}</Text>
               </ThreadPrimitive.Suggestion>
             ))}
