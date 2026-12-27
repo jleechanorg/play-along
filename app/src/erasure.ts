@@ -15,8 +15,10 @@ const fingerprint = async (raw: string | null): Promise<string | null> => {
   return Array.from(new Uint8Array(bytes), b => b.toString(16).padStart(2,'0')).join('');
 };
 export function readEraseEpoch(store: KV, marker: string): number {
+  if(!store||typeof store.getItem!=='function'||typeof marker!=='string'||!marker)throw new Error('Invalid erase epoch');
   const raw=store.getItem(marker+':epoch');
   if(raw===null)return 0;
+  if(typeof raw!=='string')throw new Error('Invalid erase epoch');
   const n=Number(raw);
   if(!Number.isSafeInteger(n)||n<1||String(n)!==raw)throw new Error('Invalid erase epoch');
   return n;
