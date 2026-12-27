@@ -25,13 +25,15 @@ export function validOutcomeReceiptId(id: unknown): id is string {
   return typeof id === 'string' && /^[A-Za-z0-9_-]{1,64}$/.test(id);
 }
 
-export function msgParts(m: Msg): readonly MsgPart[] {
+export function msgParts(m?: Msg): readonly MsgPart[] {
+  if (!m) return [];
   if (Array.isArray(m.content)) return m.content;
-  return m.parts ?? [];
+  return Array.isArray(m.parts) ? m.parts : [];
 }
-export function msgText(m: Msg): string {
+export function msgText(m?: Msg): string {
+  if (!m) return '';
   if (typeof m.content === 'string') return m.content;
-  return msgParts(m).filter(p => p.type === 'text').map(p => p.text ?? '').join('');
+  return msgParts(m).filter(p => p && p.type === 'text').map(p => typeof p.text === 'string' ? p.text : '').join('');
 }
 
 export function previousCards(messages: readonly Msg[]): string[] {
