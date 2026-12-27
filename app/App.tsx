@@ -333,10 +333,10 @@ function ChatScreen(props: {
         <Text accessibilityLiveRegion="polite" numberOfLines={1} style={[styles.progress, dark && styles.textDark]}>
           {turns > 0 ? `PlayAlong · ${turns} turn${turns === 1 ? '' : 's'} played` : 'PlayAlong'}
         </Text>
-        <Pressable accessibilityRole="button" accessibilityLabel="Share this round" disabled={pendingReview || props.nativeReset!=='idle'} onPress={props.onShare} style={styles.headerBtn}>
+        <Pressable accessibilityRole="button" accessibilityLabel="Share this round" accessibilityState={{ disabled: pendingReview || props.nativeReset !== 'idle' }} disabled={pendingReview || props.nativeReset !== 'idle'} onPress={props.onShare} style={styles.headerBtn}>
           <Text style={dark && styles.textDark}>Share</Text>
         </Pressable>
-        <Pressable accessibilityRole="button" disabled={pendingReview || props.nativeReset!=='idle'} onPress={props.onChild} style={styles.headerBtn}>
+        <Pressable accessibilityRole="button" accessibilityLabel="Child mode" accessibilityState={{ disabled: pendingReview || props.nativeReset !== 'idle' }} disabled={pendingReview || props.nativeReset !== 'idle'} onPress={props.onChild} style={styles.headerBtn}>
           <Text style={dark && styles.textDark}>Child mode</Text>
         </Pressable>
       </View>
