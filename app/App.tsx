@@ -232,7 +232,7 @@ function PlaySession({ web, native, onNativeResetComplete }: { web?: WebSession;
     <AssistantRuntimeProvider runtime={runtime}>
       <SafeAreaView style={{ flex: 1 }}>
         <ScrollView contentContainerStyle={{ padding: 24, gap: 16, maxWidth: 560, width: '100%', alignSelf: 'center' }}>
-          <Text style={{ fontSize: 28, lineHeight: 40 }}>{child.story}</Text>
+          <Text accessibilityLiveRegion="polite" style={{ fontSize: 28, lineHeight: 40 }}>{child.story}</Text>
           {CHILD_TAPS.map(t => (
             <Pressable key={t.prompt} accessibilityRole="button" accessibilityLabel={t.label} onPress={() => { if (active()) setChild(c => childTap(c, t.prompt, session.current.interest)); }}
               style={{ minHeight: 84, borderRadius: 22, backgroundColor: '#f3efff', alignItems: 'center', justifyContent: 'center' }}>
