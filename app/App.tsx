@@ -54,7 +54,7 @@ function NativePlayAlong() {
         ? 'Could not read your saved play on this device. Retry before playing.'
         : 'PlayAlong…'}</Text>
       {result === null ? (
-        <Pressable accessibilityRole="button" onPress={() => { setResult(undefined); setAttempt(n => n + 1); }}>
+        <Pressable accessibilityRole="button" accessibilityLabel="Retry" onPress={() => { setResult(undefined); setAttempt(n => n + 1); }}>
           <Text>Retry</Text>
         </Pressable>
       ) : null}
@@ -110,23 +110,23 @@ function WebPlayAlong() {
         ? 'Could not check your saved progress. Wait to play until it is restored.'
         : CLOUD_STATUS_TEXT[cloudStatus]}</Text>
       {['failed','erase-refresh','erase-pending','erase-local-pending','guest-erase-pending'].includes(cloudStatus) && cloudRef.current ? (
-        <Pressable accessibilityRole="button" onPress={() => { if (current()) void cloudRef.current?.retry(); }}>
+        <Pressable accessibilityRole="button" accessibilityLabel="Retry" onPress={() => { if (current()) void cloudRef.current?.retry(); }}>
           <Text>Retry</Text>
         </Pressable>
       ) : null}
       {['erase-pending','erase-local-pending','guest-erase-pending','erase-keep-pending'].includes(cloudStatus)&&cloudRef.current?(
-        <Pressable accessibilityRole="button" onPress={()=>{const token=cloudRef.current?.eraseIntentToken();if(token&&typeof confirm==='function'&&confirm('Keep remaining local recovery copies and abandon this erase request? Then reload the current saved play.'))void cloudRef.current?.abandonEraseIntent(view.generation,token);}}>
+        <Pressable accessibilityRole="button" accessibilityLabel="Keep recovery and reload" onPress={()=>{const token=cloudRef.current?.eraseIntentToken();if(token&&typeof confirm==='function'&&confirm('Keep remaining local recovery copies and abandon this erase request? Then reload the current saved play.'))void cloudRef.current?.abandonEraseIntent(view.generation,token);}}>
           <Text>Keep recovery and reload</Text>
         </Pressable>
       ):null}
       {cloudStatus==='failed'&&cloudRef.current?.canEraseProgress()?(
-        <Pressable accessibilityRole="button" onPress={()=>{if(typeof confirm==='function'&&confirm('Erase this account’s saved play and all local recovery copies? Other accounts stay unchanged.'))void cloudRef.current?.eraseProgress(view.generation);}}><Text>Erase saved play and local recovery</Text></Pressable>
+        <Pressable accessibilityRole="button" accessibilityLabel="Erase saved play and local recovery" onPress={()=>{if(typeof confirm==='function'&&confirm('Erase this account’s saved play and all local recovery copies? Other accounts stay unchanged.'))void cloudRef.current?.eraseProgress(view.generation);}}><Text>Erase saved play and local recovery</Text></Pressable>
       ):null}
       {cloudStatus==='failed'&&cloudRef.current&&!cloudRef.current.signedIn()?(
-        <Pressable accessibilityRole="button" onPress={()=>{if(typeof confirm==='function'&&confirm('Erase guest saved play and recovery in this browser? Your guest identity stays the same.'))void cloudRef.current?.eraseGuestProgress(view.generation);}}><Text>Erase guest saved play</Text></Pressable>
+        <Pressable accessibilityRole="button" accessibilityLabel="Erase guest saved play" onPress={()=>{if(typeof confirm==='function'&&confirm('Erase guest saved play and recovery in this browser? Your guest identity stays the same.'))void cloudRef.current?.eraseGuestProgress(view.generation);}}><Text>Erase guest saved play</Text></Pressable>
       ):null}
       {cloudRef.current?.signedIn() ? (
-        <Pressable accessibilityRole="button" onPress={() => { if (current()) void cloudRef.current?.signOut(); }}>
+        <Pressable accessibilityRole="button" accessibilityLabel="Sign out" onPress={() => { if (current()) void cloudRef.current?.signOut(); }}>
           <Text>Sign out</Text>
         </Pressable>
       ) : null}
