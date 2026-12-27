@@ -8,6 +8,7 @@ export interface FlexibleGame extends Game { r: number; variant: number; cycle: 
 
 
 export function parseMonths(raw: string): number | null{
+  if(typeof raw!=='string')return null;
   const t=raw.trim().toLowerCase().replace(/^(my(?: child| baby) is|they are|they’re|they're|he is|she is)\s+/,'')
     .replace(/^(just turned|nearly|almost)\s+/,'').replace(/\s+(old|nearly)$/,'').replace(/^a year and a half$/,'1 and a half years').replace(/^a year$/,'1 year').replace(/[.!?]+$/,'').trim()
     .replace(/\b(one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|thirteen|fourteen|fifteen|sixteen|seventeen|eighteen|nineteen|twenty)\b/g,
@@ -16,12 +17,14 @@ export function parseMonths(raw: string): number | null{
   const compound=t.match(/^(\d+(?:\.\d+)?)\s*(?:years?|yrs?|y)(?:\s*(?:and\s+)?(\d+)\s*(?:months?|mos?|m))?$/);
   if(compound){
     const months=Number(compound[1])*12+Number(compound[2]??0);
-    return Number.isInteger(months)?months:null;
+    return Number.isSafeInteger(months)?months:null;
   }
   const half=t.match(/^(\d) and a half(?: years?)?$/);
   if(half)return Number(half[1])*12+6;
   const month=t.match(/^(\d+)(?:\s*(?:months?|mos?|m))?$/);
-  return month?Number(month[1]):null;
+  if(!month)return null;
+  const value=Number(month[1]);
+  return Number.isSafeInteger(value)?value:null;
 }
 
 /** Age mentioned anywhere in a natural sentence, e.g. "shes 14 months,
