@@ -68,6 +68,9 @@ export async function prepareErase(store: KV, marker: string, keys: string[], ui
   return readEraseReceipt(raw,uid,keys.length);
 }
 export function eraseAcknowledged(receipt: EraseReceipt, cloud: {revision:number;deleted:boolean}): boolean {
+  if (!receipt || typeof receipt !== 'object' || !receipt.intent || typeof receipt.intent !== 'object') return false;
+  if (!cloud || typeof cloud !== 'object' || typeof cloud.deleted !== 'boolean' || !Number.isSafeInteger(cloud.revision)) return false;
+  if (!Number.isSafeInteger(receipt.intent.revision) || typeof receipt.intent.deleted !== 'boolean') return false;
   return cloud.deleted && cloud.revision === receipt.intent.revision + (receipt.intent.deleted ? 0 : 1);
 }
 export async function finishErase(store: KV, marker: string, keys: string[], receipt: EraseReceipt,
