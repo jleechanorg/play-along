@@ -274,9 +274,12 @@ export async function hydrateNativeSession(store: ResilientStore, makeId: () => 
 // Restored assistant text has no live tool-call part. Preserve the exact title
 // on its matching row and avoid writing a passive restore as a fresh turn.
 export function retainConversationTitles(previous: readonly Row[], rows: readonly Row[]): Row[] {
+  if (!Array.isArray(rows)) return [];
+  const prev = Array.isArray(previous) ? previous : [];
   return rows.map((row, i) => {
-    const old = previous[i];
-    return !row.gameTitle && old?.gameTitle && old.role === row.role && old.text === row.text
+    if (!row || typeof row !== 'object') return row;
+    const old = prev[i];
+    return !row.gameTitle && old && typeof old === 'object' && old.gameTitle && old.role === row.role && old.text === row.text
       ? { ...row, gameTitle: old.gameTitle } : row;
   });
 }
