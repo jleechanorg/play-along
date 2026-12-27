@@ -234,12 +234,12 @@ function PlaySession({ web, native, onNativeResetComplete }: { web?: WebSession;
         <ScrollView contentContainerStyle={{ padding: 24, gap: 16, maxWidth: 560, width: '100%', alignSelf: 'center' }}>
           <Text style={{ fontSize: 28, lineHeight: 40 }}>{child.story}</Text>
           {CHILD_TAPS.map(t => (
-            <Pressable key={t.prompt} accessibilityRole="button" onPress={() => { if (active()) setChild(c => childTap(c, t.prompt, session.current.interest)); }}
+            <Pressable key={t.prompt} accessibilityRole="button" accessibilityLabel={t.label} onPress={() => { if (active()) setChild(c => childTap(c, t.prompt, session.current.interest)); }}
               style={{ minHeight: 84, borderRadius: 22, backgroundColor: '#f3efff', alignItems: 'center', justifyContent: 'center' }}>
               <Text style={{ fontSize: 24 }}>{t.label}</Text>
             </Pressable>
           ))}
-          <Pressable accessibilityRole="button" onPress={() => { if (active()) setChild(exitChildMode); }} style={{ minHeight: 56, alignItems: 'center', justifyContent: 'center' }}>
+          <Pressable accessibilityRole="button" accessibilityLabel="Grown-up view" onPress={() => { if (active()) setChild(exitChildMode); }} style={{ minHeight: 56, alignItems: 'center', justifyContent: 'center' }}>
             <Text style={{ fontSize: 18 }}>Grown-up view</Text>
           </Pressable>
         </ScrollView>
