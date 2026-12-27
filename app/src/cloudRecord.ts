@@ -39,6 +39,7 @@ export function readRecord(value: unknown): CloudRecord {
 // conflicting — including a retry whose base revision is now stale.
 export function applyRecord(value: unknown, save: SaveRequest): ApplyResult {
   const old = readRecord(value);
+  if (!save || typeof save !== 'object') throw new Error('Invalid save');
   const { revision, payload, deleteProgress } = save;
   if (typeof deleteProgress !== 'boolean' || typeof payload !== 'string'
     || (deleteProgress ? payload !== '' : !payload.length)
