@@ -436,11 +436,21 @@ function ChatScreen(props: {
         />
         <VoiceButton onDictate={props.onDictate} />
         {isRunning ? (
-          <ComposerPrimitive.Cancel style={styles.sendBtn}>
+          <ComposerPrimitive.Cancel
+            accessibilityRole="button"
+            accessibilityLabel="Stop response"
+            accessibilityState={{ busy: isRunning, disabled: !isRunning }}
+            style={styles.sendBtn}
+          >
             <Text style={styles.sendText}>Stop</Text>
           </ComposerPrimitive.Cancel>
         ) : (
-          <ComposerPrimitive.Send style={styles.sendBtn}>
+          <ComposerPrimitive.Send
+            accessibilityRole="button"
+            accessibilityLabel="Send message"
+            accessibilityState={{ disabled: isRunning }}
+            style={styles.sendBtn}
+          >
             <Text style={styles.sendText}>Send</Text>
           </ComposerPrimitive.Send>
         )}
