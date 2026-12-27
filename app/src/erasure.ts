@@ -34,8 +34,15 @@ function advanceEraseEpoch(store: KV, marker: string, prior: number): number {
 const validBase = (rev: number, deleted: boolean) => Number.isSafeInteger(rev) && rev >= 0
   && (deleted ? rev > 0 : rev < Number.MAX_SAFE_INTEGER);
 export function readEraseReceipt(raw: string, uid: string, count: number): EraseReceipt {
-  const i = JSON.parse(raw) as Intent;
-  if (!i || i.uid !== uid || typeof i.deleted !== 'boolean' || !validBase(i.revision, i.deleted)
+  if (typeof raw !== 'string' || typeof uid !== 'string' || !Number.isSafeInteger(count) || count < 0)
+    throw new Error('Invalid local erase intent');
+  let i: Intent;
+  try {
+    i = JSON.parse(raw) as Intent;
+  } catch {
+    throw new Error('Invalid local erase intent');
+  }
+  if (!i || typeof i !== 'object' || i.uid !== uid || typeof i.deleted !== 'boolean' || !validBase(i.revision, i.deleted)
       || !Number.isSafeInteger(i.epoch)||i.epoch<0||i.epoch>=Number.MAX_SAFE_INTEGER
       || !Array.isArray(i.fingerprints) || i.fingerprints.length !== count
       || !i.fingerprints.every(v => v === null || (typeof v === 'string' && /^[a-f0-9]{64}$/.test(v)))
