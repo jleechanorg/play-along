@@ -373,7 +373,7 @@ function ChatScreen(props: {
       </View>
       {turns === 0 ? (
         <View style={styles.empty}>
-          <Text style={[styles.emptyTitle, dark && styles.textDark]}>PlayAlong</Text>
+          <Text accessibilityRole="header" style={[styles.emptyTitle, dark && styles.textDark]}>PlayAlong</Text>
           <Text style={[styles.emptyBody, dark && styles.textDark]}>
             Hi! I'm PlayAlong. Tell me your child's age and what they love, in your own words. I'll give you one game at a time.
           </Text>
