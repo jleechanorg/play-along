@@ -12168,6 +12168,26 @@ let repair = repair_text(&bodies, 1);
     }
 
     #[test]
+    fn timed_plan_opening_script_matches_age_count_target() {
+        for (age, target) in [(18, 3), (24, 5), (30, 8), (36, 10)] {
+            let a = ask("Give me a 5-minute plan", age);
+            let local = local_answer(&a).expect("local timed plan");
+            assert!(local.reply.contains(&format!("Minute 1: build, count to {target}")), "{age}: {}", local.reply);
+            let words = count_words(target);
+            assert!(local.card.script.to_lowercase().contains(&words), "{age}: {:?}", local.card);
+            assert!(local.card.play.to_lowercase().contains(&words), "{age}: {:?}", local.card);
+            assert!(!local.card.script.to_lowercase().contains(&count_words(target + 1)), "{age}: {:?}", local.card);
+            assert!(valid_answer(&local), "{age}: {:?}", local.card);
+        }
+        let mut a = ask("Give me a 5-minute plan", 36);
+        a.constraints = Some("counts to 20".into());
+        let local = local_answer(&a).expect("local advanced timed plan");
+        assert!(local.reply.contains("Minute 1: build, count to 20"), "{}", local.reply);
+        assert!(local.card.script.contains("count to 20"), "{:?}", local.card);
+        assert!(valid_answer(&local), "{:?}", local.card);
+    }
+
+    #[test]
     fn timed_plan_uses_requested_minutes_and_complete_sequence() {
         for (msg, minutes) in [
             ("We have 2 pillows; give me a minute-by-minute plan for the next 5 minutes", 5),
