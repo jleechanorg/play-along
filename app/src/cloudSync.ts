@@ -51,12 +51,16 @@ export interface LocalCopy { session: Session; conversation: Row[] }
 // that triggered local routing plus the assistant reply that follows it.
 // Those turns were never sent to the model and must not be backed up.
 export function filterSyncRows(rows: readonly Row[]): Row[] {
+  if (!Array.isArray(rows)) return [];
   const out: Row[] = [];
   for (let i = 0; i < rows.length; i++) {
     const r = rows[i];
-    if (r.role === 'user' && (localTurnSignal(r.text)
-        || (rows[i + 1]?.role === 'assistant' && sensitiveReplySignal(rows[i + 1].text)))) {
-      if (rows[i + 1]?.role === 'assistant') i++; // skip its local reply too
+    if (!r || typeof r !== 'object') continue;
+    const next = rows[i + 1];
+    const nextIsAssistant = Boolean(next && typeof next === 'object' && next.role === 'assistant');
+    if (r.role === 'user' && ((typeof r.text === 'string' && localTurnSignal(r.text))
+        || (nextIsAssistant && typeof next.text === 'string' && sensitiveReplySignal(next.text)))) {
+      if (nextIsAssistant) i++; // skip its local reply too
       continue;
     }
     out.push(r);
