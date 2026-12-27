@@ -463,6 +463,7 @@ function ChatScreen(props: {
 
 function VoiceButton({ onDictate }: { onDictate: (text: string) => void }) {
   const [listening, setListening] = useState(false);
+  const dark = useColorScheme() === 'dark';
   if (Platform.OS !== 'web' || typeof window === 'undefined') return null;
   const SR = (window as unknown as { SpeechRecognition?: unknown; webkitSpeechRecognition?: unknown }).SpeechRecognition
     ?? (window as unknown as { webkitSpeechRecognition?: unknown }).webkitSpeechRecognition;
@@ -487,7 +488,7 @@ function VoiceButton({ onDictate }: { onDictate: (text: string) => void }) {
   };
   return (
     <Pressable accessibilityRole="button" accessibilityLabel={listening ? 'Listening for voice input' : 'Dictate with voice'} accessibilityState={{ busy: listening, disabled: listening }} disabled={listening} onPress={start} style={styles.micBtn}>
-      <Text style={{ fontSize: 18 }}>{listening ? '●' : '🎤'}</Text>
+      <Text style={[{ fontSize: 18 }, dark && styles.textDark]}>{listening ? '●' : '🎤'}</Text>
     </Pressable>
   );
 }
