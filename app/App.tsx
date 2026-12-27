@@ -224,7 +224,7 @@ function PlaySession({ web, native, onNativeResetComplete }: { web?: WebSession;
       await Share.share({ title: msg.title, message: msg.text + ' ' + msg.url, url: msg.url });
     } catch { setShareNote(msg.url); }
   };
-  if (!ready) return (<SafeAreaView style={{ flex: 1, padding: 24 }}><Text>PlayAlong…</Text></SafeAreaView>);
+  if (!ready) return (<SafeAreaView style={{ flex: 1, padding: 24 }}><Text accessibilityLiveRegion="polite">PlayAlong…</Text></SafeAreaView>);
   if (child.on) {
     // Provider stays mounted: unmounting it resets the assistant-ui thread,
     // so returning from child mode would lose the parent conversation.
