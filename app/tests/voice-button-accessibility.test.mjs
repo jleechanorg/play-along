@@ -14,7 +14,7 @@ function extractVoiceButton() {
   return source.slice(start, end);
 }
 
-test('VoiceButton exposes button role, listening-aware accessibilityLabel, and accessibilityState.busy', () => {
+test('VoiceButton exposes button role, listening-aware accessibilityLabel, disabled prop, and accessibilityState', () => {
   const control = extractVoiceButton();
   assert.match(control, /accessibilityRole="button"/, 'VoiceButton must have button role');
 
@@ -24,9 +24,15 @@ test('VoiceButton exposes button role, listening-aware accessibilityLabel, and a
   assert.equal(getLabel(false), 'Dictate with voice');
   assert.equal(getLabel(true), 'Listening for voice input');
 
+  const disabled = control.match(/\bdisabled=\{([^{}]+)\}/);
+  assert.ok(disabled, 'VoiceButton must expose a disabled prop while listening');
+  const isDisabled = new Function('listening', `return (${disabled[1]});`);
+  assert.equal(isDisabled(false), false);
+  assert.equal(isDisabled(true), true);
+
   const state = control.match(/accessibilityState=\{\s*(\{[^{}]+\})\s*\}/);
   assert.ok(state, 'VoiceButton must expose explicit accessibilityState');
   const getState = new Function('listening', `return (${state[1]});`);
-  assert.deepEqual(getState(false), { busy: false });
-  assert.deepEqual(getState(true), { busy: true });
+  assert.deepEqual(getState(false), { busy: false, disabled: false });
+  assert.deepEqual(getState(true), { busy: true, disabled: true });
 });
