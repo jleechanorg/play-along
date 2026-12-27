@@ -407,7 +407,7 @@ function ChatScreen(props: {
                 )}
                 renderToolCall={({ part }) => part.toolName === 'game_card'
                   ? <GameCard card={(part.args ?? {}) as Partial<GameCardData>} />
-                  : <Text>{part.toolName}</Text>}
+                  : <Text style={dark && styles.textDark}>{part.toolName}</Text>}
               />
             </View>
           </MessagePrimitive.Root>
