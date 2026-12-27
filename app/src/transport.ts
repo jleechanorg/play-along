@@ -73,15 +73,17 @@ function clipMessageForWire(text: string): string {
 
 export function buildAsk(messages: readonly Msg[], s: Session, turnId: string) {
   if (!Number.isInteger(s.ageMonths)) throw new Error('Age must be a whole number of months.');
-  const users = messages.filter(m => m.role === 'user');
+  const safeMessages = Array.isArray(messages) ? messages : [];
+  const users = safeMessages.filter(m => m?.role === 'user');
   const last = users[users.length - 1];
   let budget = 1100; const history: { role: string; text: string }[] = [];
   // Local-only turns (safety / concern / privacy / injection / tantrum)
   // and the reply that followed them never leave the device, including
   // as history on a later model turn.
-  const prior = messages.slice(0, -1);
+  const prior = safeMessages.slice(0, -1);
   const kept: Msg[] = [];
   for (let i = 0; i < prior.length; i++) {
+    if (!prior[i]) continue;
     if (prior[i].role === 'user' && (localTurnSignal(msgText(prior[i]))
         || (prior[i + 1]?.role === 'assistant' && sensitiveReplySignal(msgText(prior[i + 1]))))) {
       if (prior[i + 1]?.role === 'assistant') i++;
