@@ -36,10 +36,11 @@ export function msgText(m?: Msg): string {
   return msgParts(m).filter(p => p && p.type === 'text').map(p => typeof p.text === 'string' ? p.text : '').join('');
 }
 
-export function previousCards(messages: readonly Msg[]): string[] {
+export function previousCards(messages?: readonly Msg[]): string[] {
+  if (!Array.isArray(messages)) return [];
   const out: string[] = [];
   for (const m of messages) for (const part of msgParts(m)) {
-    if (part.type === 'tool-call' && part.toolName === 'game_card') {
+    if (part && part.type === 'tool-call' && part.toolName === 'game_card') {
       const t = (part.args as Partial<GameCardData> | undefined)?.title;
       if (typeof t === 'string' && t.trim()) out.push(clipUnicodeUnits(t.trim(), 85));
     }
