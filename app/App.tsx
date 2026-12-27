@@ -330,7 +330,7 @@ function ChatScreen(props: {
   return (
     <ThreadPrimitive.Root style={[styles.root, dark && styles.rootDark]}>
       <View style={styles.header}>
-        <Text accessibilityLiveRegion="polite" numberOfLines={1} style={[styles.progress, dark && styles.textDark]}>
+        <Text accessibilityRole="header" accessibilityLiveRegion="polite" numberOfLines={1} style={[styles.progress, dark && styles.textDark]}>
           {turns > 0 ? `PlayAlong · ${turns} turn${turns === 1 ? '' : 's'} played` : 'PlayAlong'}
         </Text>
         <Pressable accessibilityRole="button" accessibilityLabel="Share this round" accessibilityState={{ disabled: pendingReview || props.nativeReset !== 'idle' }} disabled={pendingReview || props.nativeReset !== 'idle'} onPress={props.onShare} style={styles.headerBtn}>
