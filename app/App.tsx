@@ -479,7 +479,10 @@ function VoiceButton({ onDictate }: { onDictate: (text: string) => void }) {
       rec.lang = 'en-US'; rec.interimResults = true;
       rec.onresult = e => {
         let t = '';
-        for (let i = 0; i < e.results.length; i++) t += e.results[i][0].transcript;
+        for (let i = 0; i < (e.results?.length ?? 0); i++) {
+          const transcript = e.results[i]?.[0]?.transcript;
+          if (typeof transcript === 'string') t += transcript;
+        }
         if (t) onDictate(t);
       };
       rec.onend = () => setListening(false);
