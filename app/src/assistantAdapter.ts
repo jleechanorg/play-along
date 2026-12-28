@@ -55,7 +55,7 @@ export function gameCardPart(card: GameCardData, toolCallId: string): ThreadAssi
   } as ThreadAssistantMessagePart;
 }
 
-const normTitle = (t: string) => t.toLowerCase().replace(/[^a-z0-9 ]/g, ' ').replace(/\b(game|the|a)\b/g, ' ').split(/\s+/).filter(Boolean);
+const normTitle = (t: string) => typeof t === 'string' ? t.toLowerCase().replace(/[^a-z0-9 ]/g, ' ').replace(/\b(game|the|a)\b/g, ' ').split(/\s+/).filter(Boolean) : [];
 /** Near-identical next game (same/overlapping title tokens) -> swap it. */
 export function similarTitle(a: string, b: string): boolean {
   const A = new Set(normTitle(a)); const B = normTitle(b);
