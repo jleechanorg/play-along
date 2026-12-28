@@ -271,14 +271,16 @@ export function stripInventedContext(reply: string, note: string, constraints?: 
  * (with-help consolidation, disengaged model replies). Local
  * authoritative answers never pass through here. */
 export function applyContextGate(answer: Answer, opts?: DedupeOpts): Answer {
-  const note = opts?.note ?? '';
+  if (!answer || typeof answer !== 'object') return answer;
+  const note = typeof opts?.note === 'string' ? opts.note : '';
+  const constraints = typeof opts?.constraints === 'string' ? opts.constraints : undefined;
   let out: Answer = {
-    reply: stripInventedContext(answer.reply, note, opts?.constraints),
-    card: answer.card ? { ...answer.card,
-      title: stripInventedTitle(answer.card.title, note, opts?.constraints),
-      play: stripInventedContext(answer.card.play, note, opts?.constraints, 'card') ||
+    reply: stripInventedContext(answer.reply, note, constraints),
+    card: answer.card && typeof answer.card === 'object' ? { ...answer.card,
+      title: stripInventedTitle(answer.card.title, note, constraints),
+      play: stripInventedContext(answer.card.play, note, constraints, 'card') ||
         'Show the first small move yourself, then wait and copy what they offer.',
-      watch_for: stripInventedContext(answer.card.watch_for, note, opts?.constraints, 'card') ||
+      watch_for: stripInventedContext(answer.card.watch_for, note, constraints, 'card') ||
         'Notice a look, gesture, sound, or choice to stop.',
     } : null,
   };
