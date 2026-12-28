@@ -297,6 +297,7 @@ export function applyContextGate(answer: Answer, opts?: DedupeOpts): Answer {
 
 /** Title claim phrases removed in place; empty title falls back. */
 export function stripInventedTitle(title: string, note: string, constraints?: string): string {
+  if (typeof title !== 'string') return 'Play together';
   const stripped = stripInventedContext(title, note, constraints, 'card');
   if (stripped && stripped === title) return title;
   const cleaned = title
