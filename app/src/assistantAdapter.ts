@@ -424,22 +424,28 @@ function coherentAnswerInner(answer: Answer, interest?: string, opts?: DedupeOpt
 }
 export function localFallbackAnswer(session: Session, text: string, busy = false,
   prevCountOrOpts: number | { prevTitles?: readonly string[]; outcome?: Outcome } = 0): Answer {
-  const outcome = typeof prevCountOrOpts === 'object' ? prevCountOrOpts.outcome : undefined;
+  const safeSession = session && typeof session === 'object' ? session : ({} as Session);
+  const safeText = typeof text === 'string' ? text : '';
+  const opts = prevCountOrOpts && typeof prevCountOrOpts === 'object' ? prevCountOrOpts : undefined;
+  const outcome = opts?.outcome;
+  const prevTitles = Array.isArray(opts?.prevTitles) ? opts.prevTitles : undefined;
   // A context turn (fight/story/restaurant/safety) keeps its local answer
   // even on the busy/502 path.
-  const local = text ? localTurn(text, { start: 0, intake: { interest: session.interest },
-    flex: { interest: session.interest, materials: session.materials },
-    ageMonths: session.ageMonths, constraints: session.constraints, outcome,
-    prevTitles: typeof prevCountOrOpts === 'object' ? prevCountOrOpts.prevTitles : undefined }) : null;
+  const local = safeText ? localTurn(safeText, { start: 0, intake: { interest: safeSession.interest },
+    flex: { interest: safeSession.interest, materials: safeSession.materials },
+    ageMonths: safeSession.ageMonths, constraints: safeSession.constraints, outcome,
+    prevTitles }) : null;
   if (local) return { reply: local.reply, card: local.card };
-  const prevCount = typeof prevCountOrOpts === 'number' ? prevCountOrOpts : (prevCountOrOpts.prevTitles?.length ?? 0);
+  const prevCount = typeof prevCountOrOpts === 'number' && Number.isFinite(prevCountOrOpts) && prevCountOrOpts >= 0
+    ? Math.floor(prevCountOrOpts)
+    : (prevTitles?.length ?? 0);
   const g = flexibleGame(
-    { start: 0, intake: { interest: session.interest }, ageMonths: session.ageMonths, constraints: session.constraints, outcome },
-    text, prevCount);
+    { start: 0, intake: { interest: safeSession.interest }, ageMonths: safeSession.ageMonths, constraints: safeSession.constraints, outcome },
+    safeText, prevCount);
   return {
     // Never "the current game still works" — on an opening turn there is
     // no current game. Name the usable game being handed over instead.
-    reply: contextAck(text) + (busy
+    reply: contextAck(safeText) + (busy
       ? `Lots of families are playing right now, so here's a game you can start this minute: ${g.title} is below. Send again in a bit for a fresh idea.`
       : `That idea didn't come through, so here's a simple game you can start right now: ${g.title} is below.`),
     card: { title: g.title, play: g.prompt, watch_for: g.watch, script: g.script },
