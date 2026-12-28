@@ -61,10 +61,11 @@ export function similarTitle(a: string, b: string): boolean {
   const hit = B.filter(w => A.has(w)).length;
   return hit / Math.max(A.size, B.length) >= 0.6;
 }
-export function previousCardTitles(messages: readonly Msg[]): string[] {
+export function previousCardTitles(messages?: readonly Msg[]): string[] {
+  if (!Array.isArray(messages)) return [];
   const out: string[] = [];
   for (const m of messages) for (const p of msgParts(m)) {
-    if (p.type === 'tool-call' && p.toolName === 'game_card') {
+    if (p && p.type === 'tool-call' && p.toolName === 'game_card') {
       const t = (p.args as Partial<GameCardData> | undefined)?.title;
       if (typeof t === 'string') out.push(t);
     }
