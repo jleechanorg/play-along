@@ -32,10 +32,12 @@ export const BUSY_RETRY_MS = [700, 1600];
 
 /** Cumulative word-group prefixes of `text`, at most `maxChunks` of them. */
 export function revealChunks(text: string, maxChunks = 12): string[] {
+  if (typeof text !== 'string') return [];
   const words = text.split(/(\s+)/).filter(Boolean);
   const tokens = words.filter(w => w.trim()).length;
   if (tokens <= 1) return [text];
-  const per = Math.max(1, Math.ceil(tokens / maxChunks));
+  const limit = Number.isFinite(maxChunks) && maxChunks >= 1 ? Math.floor(maxChunks) : 12;
+  const per = Math.max(1, Math.ceil(tokens / limit));
   const out: string[] = [];
   let seen = 0; let cur = '';
   for (const w of words) {
