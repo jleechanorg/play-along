@@ -100,20 +100,24 @@ export interface Row { role: 'user' | 'assistant'; text: string; gameTitle?: str
 export function boundConversation(rows: readonly Row[], maxRows = 40, maxBytes = 79000): Row[] {
   // Local-only turns (safety / concern / privacy / PII / injection) and
   // their replies are never saved locally or backed up to the cloud.
+  const limit = Number.isFinite(maxRows) ? Math.floor(maxRows) : 0;
+  if (limit <= 0) return [];
   const kept: Row[] = [];
   const list = Array.isArray(rows) ? rows : [];
   for (let i = 0; i < list.length; i++) {
     const r = list[i];
+    const next = list[i + 1];
+    const nextIsAssistant = Boolean(next && typeof next === 'object' && next.role === 'assistant');
     if (r?.role === 'user' && typeof r.text === 'string' && (localTurnSignal(r.text)
-        || (list[i + 1]?.role === 'assistant' && sensitiveReplySignal(list[i + 1].text)))) {
-      if (list[i + 1]?.role === 'assistant') i++;
+        || (nextIsAssistant && typeof next.text === 'string' && sensitiveReplySignal(next.text)))) {
+      if (nextIsAssistant) i++;
       continue;
     }
     kept.push(r);
   }
   let out = kept.filter(r => r && (r.role === 'user' || r.role === 'assistant') && typeof r.text === 'string' && r.text.trim())
     .map(r => ({ role: r.role, text: clipUnicodeUnits(r.text, 1200), ...(clean(r.gameTitle, 120) ? { gameTitle: clean(r.gameTitle, 120) } : {}) }))
-    .slice(-maxRows);
+    .slice(-limit);
   while (out.length && JSON.stringify(out).length > maxBytes) out = out.slice(2);
   return out;
 }
