@@ -195,7 +195,8 @@ function replacementCard(prevTitles: readonly string[], clashTitle: string,
  * replaces any partial sentence already shown). */
 export function dedupeAnswer(answer: Answer, prevTitles: readonly string[], interest?: string,
   opts?: DedupeOpts): Answer {
-  if (!answer.card) return answer;
+  if (!answer?.card) return answer;
+  const safePrevTitles = Array.isArray(prevTitles) ? prevTitles : [];
   // With-help consolidation intentionally repeats the same mechanic a
   // little easier (Sock Peekaboo -> Sock Peekaboo Drop): never swap it
   // for a mismatched card. Safety/disengaged/local turns are never
@@ -204,7 +205,7 @@ export function dedupeAnswer(answer: Answer, prevTitles: readonly string[], inte
   if (opts?.outcome === 'help') return applyContextGate(answer, opts);
   if (opts?.note && (localTurnSignal(opts.note) || disengagedSignal(opts.note))) return applyContextGate(answer, opts);
   if (keepsMechanic(opts)) {
-    const coherent = coherentAnswer(answer, interest, { ...opts, prevTitles });
+    const coherent = coherentAnswer(answer, interest, { ...opts, prevTitles: safePrevTitles });
     return { reply: cleanReply(coherent.reply), card: coherent.card };
   }
   const card = answer.card;
@@ -212,14 +213,14 @@ export function dedupeAnswer(answer: Answer, prevTitles: readonly string[], inte
   // mechanic family) -- but keepsMechanic above already exempted
   // explicit mechanic+material and guarantee turns, so an explicit
   // freeze+cushions ask is never swapped to generic whisper hello.
-  const clash = (title: string) => prevTitles.some(t => similarTitle(t, title) || sameMechanic(t, title));
+  const clash = (title: string) => safePrevTitles.some(t => similarTitle(t, title) || sameMechanic(t, title));
   if (!clash(card.title)) {
-    const coherent = coherentAnswer(answer, interest, { ...opts, prevTitles });
+    const coherent = coherentAnswer(answer, interest, { ...opts, prevTitles: safePrevTitles });
     return { reply: cleanReply(coherent.reply), card: coherent.card };
   }
-  const replacement = replacementCard(prevTitles, card.title, interest, opts);
+  const replacement = replacementCard(safePrevTitles, card.title, interest, opts);
   if (!replacement) {
-    const coherent = coherentAnswer(answer, interest, { ...opts, prevTitles });
+    const coherent = coherentAnswer(answer, interest, { ...opts, prevTitles: safePrevTitles });
     return { reply: cleanReply(coherent.reply), card: coherent.card };
   }
   const quiet = !/\b(?:roar\w*|loud\w*|crash\w*|big energy|ate the)\b/i.test(opts?.note ?? '')
