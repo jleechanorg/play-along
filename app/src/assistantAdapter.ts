@@ -315,14 +315,16 @@ export function stripInventedTitle(title: string, note: string, constraints?: st
  * every exit path, then stated context is acknowledged per part
  * (never duplicating a part the reply already carries). */
 export function coherentAnswer(answer: Answer, interest?: string, opts?: DedupeOpts): Answer {
-  const note = opts?.note ?? '';
+  if (!answer || typeof answer !== 'object') return answer;
+  const note = typeof opts?.note === 'string' ? opts.note : '';
+  const constraints = typeof opts?.constraints === 'string' ? opts.constraints : undefined;
   const stripped: Answer = {
-    reply: stripInventedContext(answer.reply, note, opts?.constraints),
-    card: answer.card ? { ...answer.card,
-      title: stripInventedTitle(answer.card.title, note, opts?.constraints),
+    reply: stripInventedContext(answer.reply, note, constraints),
+    card: answer.card && typeof answer.card === 'object' ? { ...answer.card,
+      title: stripInventedTitle(answer.card.title, note, constraints),
       // An empty filtered play goes through the existing replacement-card repair.
-      play: stripInventedContext(answer.card.play, note, opts?.constraints, 'card'),
-      watch_for: stripInventedContext(answer.card.watch_for, note, opts?.constraints, 'card') ||
+      play: stripInventedContext(answer.card.play, note, constraints, 'card'),
+      watch_for: stripInventedContext(answer.card.watch_for, note, constraints, 'card') ||
         'Notice a look, gesture, sound, or choice to stop.',
     } : null,
   };
