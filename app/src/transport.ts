@@ -111,12 +111,14 @@ export function buildAsk(messages: readonly Msg[], s: Session, turnId: string) {
 export interface Answer { reply: string; card: GameCardData | null }
 /** "…and say, Say: \"…\"" -> "…Say: \"…\"" (model duplication). */
 export function cleanSayDuplication(play: string): string {
-  return String(play).replace(/\b(?:and\s+)?say[,;:]?\s+(?=Say:)/gi, '')
+  if (typeof play !== 'string' || !play.trim()) return '';
+  return play.replace(/\b(?:and\s+)?say[,;:]?\s+(?=Say:)/gi, '')
     .replace(/\bSay:\s*Say:/g, 'Say:').replace(/\s{2,}/g, ' ').trim();
 }
 /** Capitalize the first letter of a card title, after any emoji. */
 export function capitalizeTitle(title: string): string {
-  return String(title).trim().replace(/([A-Za-z])/, c => c.toUpperCase());
+  if (typeof title !== 'string' || !title.trim()) return '';
+  return title.trim().replace(/([A-Za-z])/, c => c.toUpperCase());
 }
 export function parseAnswer(raw: string): Answer {
   const a: { reply?: unknown; card?: Partial<GameCardData> | null } = JSON.parse(raw);
