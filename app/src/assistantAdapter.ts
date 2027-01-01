@@ -49,9 +49,11 @@ export function revealChunks(text: string, maxChunks = 12): string[] {
 }
 
 export function gameCardPart(card: GameCardData, toolCallId: string): ThreadAssistantMessagePart {
+  const safeCard = card && typeof card === 'object' && !Array.isArray(card) ? { ...card } : ({} as GameCardData);
+  const safeId = typeof toolCallId === 'string' ? toolCallId : '';
   return {
-    type: 'tool-call', toolCallId, toolName: 'game_card',
-    args: { ...card }, argsText: JSON.stringify(card), result: { ...card },
+    type: 'tool-call', toolCallId: safeId, toolName: 'game_card',
+    args: safeCard, argsText: JSON.stringify(safeCard), result: { ...safeCard },
   } as ThreadAssistantMessagePart;
 }
 
