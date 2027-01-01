@@ -137,10 +137,15 @@ export function enterChildMode(interest?: string, currentGame?: string): ChildSt
   return { on: true, storyVariant: 0, againVariant: 0, story: game || storyText({ start: 0, intake: { interest } }) };
 }
 export function childTap(c: ChildState, prompt: string, interest?: string): ChildState {
-  if (!c.on) return c;
-  if (/story/i.test(prompt)) { const v = c.storyVariant + 1; return { ...c, storyVariant: v, story: storyText({ start: 0, intake: { interest } }, v) }; }
-  if (/all done/i.test(prompt)) return { ...c, story: 'All done. Bye-bye! 👋' };
-  const n = c.againVariant + 1;
+  if (!c || typeof c !== 'object' || !c.on) return c;
+  const safePrompt = typeof prompt === 'string' ? prompt : '';
+  const safeStoryVariant = typeof c.storyVariant === 'number' && Number.isFinite(c.storyVariant) && c.storyVariant >= 0
+    ? Math.floor(c.storyVariant) : 0;
+  const safeAgainVariant = typeof c.againVariant === 'number' && Number.isFinite(c.againVariant) && c.againVariant >= 0
+    ? Math.floor(c.againVariant) : 0;
+  if (/story/i.test(safePrompt)) { const v = safeStoryVariant + 1; return { ...c, storyVariant: v, story: storyText({ start: 0, intake: { interest } }, v) }; }
+  if (/all done/i.test(safePrompt)) return { ...c, story: 'All done. Bye-bye! 👋' };
+  const n = safeAgainVariant + 1;
   const lines = ['Again! “Look! Your turn. … What happens next?”', 'One more time, slower… “Look! Your turn.”', 'Your turn to lead! “Show me!”', 'Again, together this time! “Ready… go!”'];
   return { ...c, againVariant: n, story: lines[(n - 1) % lines.length] };
 }
