@@ -114,7 +114,8 @@ function cleanMenuDemand(play: string): string {
  * "two-part instruction:."), no they+singular-verb grammar errors, no
  * broken fragments ("Whisper one soft sound —."). */
 export function cleanCardText(text: string): string {
-  let out = String(text || '');
+  if (typeof text !== 'string' || !text.trim()) return '';
+  let out = text;
   out = out.replace(/\bfollow (?:her|his|their) instructions\b/gi,
     /poison control/i.test(out) ? "follow Poison Control's instructions" : "follow the dispatcher's instructions");
   out = out.replace(/\bSame (?:mission |\w+ )?game as last time(?: \([^)]*\))?[,]?/gi, 'Play it again together,')
