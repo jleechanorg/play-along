@@ -151,22 +151,25 @@ export function guestHeaders(guestId: string): Record<string, string> {
 }
 
 export function updateSession(s: Session, text: string, outcome?: Outcome): Session {
-  if (s.interest && !cleanInterestCandidate(s.interest)) s.interest = undefined;
-  if (outcome === 'alone') s.rung = Math.min(6, s.rung + 1);
-  else if (outcome === 'notyet') s.rung = Math.max(1, s.rung - 1);
-  const months = parseAgeMonths(text);
+  if (!s || typeof s !== 'object') return s;
+  const safeText = typeof text === 'string' ? text : '';
+  if (s.interest !== undefined && (typeof s.interest !== 'string' || !cleanInterestCandidate(s.interest))) s.interest = undefined;
+  const baseRung = typeof s.rung === 'number' && Number.isFinite(s.rung) ? Math.min(6, Math.max(1, Math.floor(s.rung))) : 2;
+  if (outcome === 'alone') s.rung = Math.min(6, baseRung + 1);
+  else if (outcome === 'notyet') s.rung = Math.max(1, baseRung - 1);
+  const months = parseAgeMonths(safeText);
   if (months !== null && Number.isInteger(months) && months >= 6 && months <= 48) { s.ageMonths = Math.min(36, months); s.ageKnown = true; }
-  s.constraints = mergeConstraints(s.constraints, text);
+  s.constraints = mergeConstraints(typeof s.constraints === 'string' ? s.constraints : undefined, safeText);
   // Only explicit interest statements update the interest; story/again/
   // quieter/outcome phrases never do, and sensitive local turns never
   // write anything into the saved session interest.
-  if (!developmentalConcern(text) && !medicalSignal(text) && !injectionSignal(text) && !privacySignal(text)) {
-    const interest = interestUpdate(text);
+  if (!developmentalConcern(safeText) && !medicalSignal(safeText) && !injectionSignal(safeText) && !privacySignal(safeText)) {
+    const interest = interestUpdate(safeText);
     if (interest) s.interest = interest;
-    const flex = parseFlex(text);
+    const flex = parseFlex(safeText);
     if (flex.materials) s.materials = flex.materials;
     else if (flex.interest && /\b(?:cushions?|socks?|pillows?)\b/i.test(flex.interest)) s.materials = flex.interest;
-    if (/\b(?:no materials|no toys?|hands and voices only|voices only)\b/i.test(text) || /\b(?:voices only|hands full)\b/.test(s.constraints || '')) s.materials = undefined;
+    if (/\b(?:no materials|no toys?|hands and voices only|voices only)\b/i.test(safeText) || /\b(?:voices only|hands full)\b/.test(typeof s.constraints === 'string' ? s.constraints : '')) s.materials = undefined;
   }
   return s;
 }
