@@ -147,7 +147,10 @@ export function parseAnswer(raw: string): Answer {
 }
 
 export function guestHeaders(guestId: string): Record<string, string> {
-  return { 'Content-Type': 'application/json', 'X-PlayAlong-Mode': 'demo', 'X-PlayAlong-Guest-Id': guestId };
+  const safeGuestId = typeof guestId === 'string'
+    ? guestId.replace(/[\r\n\u0000-\u001f\u007f]/g, '').trim()
+    : '';
+  return { 'Content-Type': 'application/json', 'X-PlayAlong-Mode': 'demo', 'X-PlayAlong-Guest-Id': safeGuestId };
 }
 
 export function updateSession(s: Session, text: string, outcome?: Outcome): Session {
