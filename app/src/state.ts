@@ -16,7 +16,10 @@ const clean = (v: unknown, max: number) => typeof v === 'string' ? clipUnicodeUn
 
 // Server accepts guest ids matching /^[A-Za-z0-9_-]{16,64}$/ (dist parity).
 export function validGuestId(id: unknown): id is string { return typeof id === 'string' && /^[A-Za-z0-9_-]{16,64}$/.test(id); }
-const newGuestId = (makeId: () => string) => makeId().replace(/[^A-Za-z0-9_-]/g, '').slice(0, 64).padEnd(16, '0');
+const newGuestId = (makeId: () => string) => {
+  const raw = typeof makeId === 'function' ? makeId() : '';
+  return (typeof raw === 'string' ? raw : '').replace(/[^A-Za-z0-9_-]/g, '').slice(0, 64).padEnd(16, '0');
+};
 export function loadGuestId(store: KV, makeId: () => string): string {
   try { const id = store.getItem(GUEST_KEY); if (validGuestId(id)) return id; } catch { /* fall through */ }
   const id = newGuestId(makeId);
