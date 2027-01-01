@@ -71,7 +71,10 @@ export function resetAll(store: KV): Session {
 // Two-tap guard: first tap arms for 5s, second tap inside the window
 // confirms; a stale arm re-arms instead of clearing by surprise.
 export function resetTap(armedAt: number | null, now: number): { armedAt: number | null; confirmed: boolean } {
-  if (armedAt != null && now - armedAt <= 5000) return { armedAt: null, confirmed: true };
+  if (typeof now !== 'number' || !Number.isFinite(now)) return { armedAt: null, confirmed: false };
+  if (typeof armedAt === 'number' && Number.isFinite(armedAt) && now >= armedAt && now - armedAt <= 5000) {
+    return { armedAt: null, confirmed: true };
+  }
   return { armedAt: now, confirmed: false };
 }
 
@@ -146,8 +149,9 @@ export function childTap(c: ChildState, prompt: string, interest?: string): Chil
 }
 export function exitChildMode(c: ChildState): ChildState { return { ...c, on: false, story: '' }; }
 export function sessionProgress(turns: number): string {
-  return turns <= 0 ? 'Session: first game ready. Play, then tap what happened — or type anything.'
-    : `Session: ${turns} turn${turns === 1 ? '' : 's'} played · next game is ready below.`;
+  const safeTurns = typeof turns === 'number' && Number.isFinite(turns) ? Math.floor(turns) : 0;
+  return safeTurns <= 0 ? 'Session: first game ready. Play, then tap what happened — or type anything.'
+    : `Session: ${safeTurns} turn${safeTurns === 1 ? '' : 's'} played · next game is ready below.`;
 }
 
 // Native persistence with fallback: an async backend (AsyncStorage on
@@ -322,8 +326,9 @@ export function shareMessage(session: Session, baseUrl: string): { title: string
 }
 
 export function thinkingLabel(elapsedMs: number): string {
-  if (elapsedMs < 900) return 'Thinking…';
-  if (elapsedMs < 2500) return 'Thinking… picking one game for you.';
-  if (elapsedMs < 6000) return 'Still thinking… almost there.';
+  const ms = typeof elapsedMs === 'number' && Number.isFinite(elapsedMs) && elapsedMs >= 0 ? elapsedMs : 0;
+  if (ms < 900) return 'Thinking…';
+  if (ms < 2500) return 'Thinking… picking one game for you.';
+  if (ms < 6000) return 'Still thinking… almost there.';
   return 'Still working — you can keep playing, or tap Stop.';
 }
