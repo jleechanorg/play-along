@@ -242,7 +242,12 @@ export function dedupeAnswer(answer: Answer, prevTitles: readonly string[], inte
  * re-acknowledged by contextAckParts. Safety sentences are never
  * dropped, however they are phrased. */
 export function stripInventedContext(reply: string, note: string, constraints?: string, scope: 'reply' | 'card' = 'reply'): string {
-  const stated = `${note || ''} ${constraints || ''}`.toLowerCase().replace(/[’‘]/g, "'")
+  const safeReply = typeof reply === 'string' ? reply : '';
+  const safeNote = typeof note === 'string' ? note : '';
+  const safeConstraints = typeof constraints === 'string' ? constraints : '';
+  const safeScope = scope === 'card' ? 'card' : 'reply';
+  if (!safeReply.trim()) return '';
+  const stated = `${safeNote} ${safeConstraints}`.toLowerCase().replace(/[’‘]/g, "'")
     .replace(/\bhands full of \w+/g, 'carrying things')
     .replace(/\b(?:she|he|they)(?:'s| is| are) (?:exhausted|tired|wiped out)\b/g, 'child is sleepy');
   const handsReleased = /\b(?:hands (?:are )?not full|not hands full|hands (?:are )?free now|both hands (?:are )?free|no longer hands full)\b/.test(stated);
@@ -253,11 +258,11 @@ export function stripInventedContext(reply: string, note: string, constraints?: 
   const tiredNegated = /\b(?:not (?:tired|exhausted)(?: anymore)?|no longer (?:tired|exhausted))\b/.test(stated);
   const exhaustedStated = !tiredNegated && /\b(?:exhausted|wiped out|no energy|running on (?:empty|fumes)|sleep deprived|so tired|really tired|i'?m tired|i am tired|i'?m beat|dead on my feet|barely awake)\b/.test(stated);
   const safety = /\b(?:poison control|emergency|911|chok\w*|out of reach|breathing|pediatrician|urgent care|supervis\w*|call (?:your|the|a) (?:doctor|pediatrician|nurse))\b/i;
-  const kept = String(reply || '').split(/(?<=[.!?])\s+/).filter((sentence) => {
+  const kept = safeReply.split(/(?<=[.!?])\s+/).filter((sentence) => {
     if (safety.test(sentence)) return true;
     const low = sentence.toLowerCase();
     if (!handsStated && /\bhands (?:are )?full\b|\bno hands needed\b|\bhands[- ]free\b/.test(low)) return false;
-    if (scope === 'reply' && !handsStated && /\bholding (?:the )?baby\b|\bone-handed\b|\bvoices? only\b/.test(low)) return false;
+    if (safeScope === 'reply' && !handsStated && /\bholding (?:the )?baby\b|\bone-handed\b|\bvoices? only\b/.test(low)) return false;
     if (!walkingStated && /\bno walking(?: needed)?\b|\bnot (?:yet )?walking\b|\bwithout walking\b|\bno need to (?:walk|get up)\b/.test(low)) return false;
     if (!exhaustedStated && /\byou sound (?:exhausted|wiped out|tired)\b|\bsounds exhausting\b|\b(?:since|because) you'?re (?:exhausted|tired|wiped out)\b|\byou must be (?:exhausted|tired|wiped out)\b/.test(low)) return false;
     return true;
