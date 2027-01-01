@@ -91,8 +91,9 @@ export function parseShareLink(search: string, base: Session): Session | null {
 }
 export function sharePlayLink(session: Session, baseUrl: string): string {
   const s = sanitizeSession(session);
-  if (s.ageKnown === false) return baseUrl;
-  return baseUrl + '?play=1&age=' + s.ageMonths + '&interest=' + encodeURIComponent(s.interest || 'a favorite toy');
+  const safeBase = typeof baseUrl === 'string' && baseUrl.trim() ? baseUrl.trim() : LIVE_BASE_URL;
+  if (s.ageKnown === false) return safeBase;
+  return safeBase + '?play=1&age=' + s.ageMonths + '&interest=' + encodeURIComponent(s.interest || 'a favorite toy');
 }
 
 // Bounded conversation copy (dist persistConversation parity: last rows, size cap).
