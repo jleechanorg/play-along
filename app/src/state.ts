@@ -80,13 +80,17 @@ export function resetTap(armedAt: number | null, now: number): { armedAt: number
 // default session. Anything else leaves the saved session untouched, and
 // hostile params are clamped/stripped the same way dist does it.
 export function parseShareLink(search: string, base: Session): Session | null {
+  if (typeof search !== 'string' || !search.trim()) return null;
+  const safeBase = base && typeof base === 'object' && !Array.isArray(base) ? base : ({} as Session);
   try {
-    const q = new URLSearchParams(search || '');
+    const q = new URLSearchParams(search);
     if (q.get('play') !== '1') return null;
-    const age = Number(q.get('age'));
+    const rawAge = q.get('age');
+    if (!rawAge || !rawAge.trim()) return null;
+    const age = Number(rawAge);
     if (!validDeliberateAge(age)) return null;
     const interest = clipUnicodeUnits(String(q.get('interest') || 'a favorite toy').replace(/[<>"']/g, '').trim(), 120) || 'a favorite toy';
-    return sanitizeSession({ ...base, ageMonths: Math.min(36, Math.round(age)), interest, ageKnown: true });
+    return sanitizeSession({ ...safeBase, ageMonths: Math.min(36, Math.round(age)), interest, ageKnown: true });
   } catch { return null; }
 }
 export function sharePlayLink(session: Session, baseUrl: string): string {
