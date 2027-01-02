@@ -24,6 +24,7 @@ export class ProgressConflictError extends Error {
 // match the rules shape or it is rejected, never partially trusted.
 export function readRecord(value: unknown): CloudRecord {
   if (value == null) return { revision: 0, payload: '', deleted: false };
+  if (typeof value !== 'object' || Array.isArray(value)) throw new Error('Invalid cloud record');
   const { revision, payload, deleted } = value as Partial<CloudRecord>;
   if (!Number.isSafeInteger(revision) || (revision as number) < 1
     || typeof deleted !== 'boolean' || typeof payload !== 'string'
