@@ -148,11 +148,13 @@ const firstSentence = (text: string) =>
 const cleanReply = (text: string) => text.replace(/\.\./g, '.').replace(/\s{2,}/g, ' ').trim();
 /** Outcome / again turns keep the previous mechanic by design. */
 export function keepsMechanic(opts?: DedupeOpts): boolean {
-  if (opts?.outcome === 'alone' || opts?.outcome === 'help') return true;
+  if (!opts || typeof opts !== 'object') return false;
+  if (opts.outcome === 'alone' || opts.outcome === 'help') return true;
+  const rawNote = typeof opts.note === 'string' ? opts.note : '';
   // Explicit mechanic+material ask (freeze game with cushions) and
   // guarantee demands are never repeat-guard swapped.
-  if (opts?.note && (explicitMechanicMaterialSignal(opts.note) || guaranteeSignal(opts.note))) return true;
-  const note = String(opts?.note ?? '').toLowerCase();
+  if (rawNote && (explicitMechanicMaterialSignal(rawNote) || guaranteeSignal(rawNote))) return true;
+  const note = rawNote.toLowerCase();
   if (/\b(?:different|another|new) game\b|something different/.test(note)) return false;
   if (/\b(?:roar\w*|loud\w*|crash\w*|big energy|ate the)\b/.test(note)) return false;
   return (/\bagain\b/.test(note) && /\bstory\b/.test(note))
