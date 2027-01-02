@@ -24,6 +24,7 @@ export class SseParser {
   private buf = '';
 
   push(chunk: string): SseEvent[] {
+    if (typeof chunk !== 'string' || !chunk) return [];
     this.buf += chunk;
     // Normalize CRLF/CR to LF, but hold a trailing CR: it may be half of
     // a CRLF split across chunks.
