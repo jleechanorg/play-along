@@ -125,8 +125,9 @@ export function abandonErase(store: KV, marker: string, activeKeys: string[], qu
     store.setItem(phaseKey,phase);
     if(store.getItem(phaseKey)!==phase)throw Error('Keep recovery intent unconfirmed');
   }else{
-    const value=JSON.parse(phase);
-    if(!value||value.uid!==uid||!Number.isSafeInteger(value.epoch)||value.epoch<0||value.epoch>=Number.MAX_SAFE_INTEGER
+    let value: { uid?: unknown; epoch?: unknown };
+    try { value = JSON.parse(phase); } catch { throw Error('Invalid keep recovery intent'); }
+    if(!value||typeof value!=='object'||Array.isArray(value)||value.uid!==uid||!Number.isSafeInteger(value.epoch)||value.epoch<0||value.epoch>=Number.MAX_SAFE_INTEGER
       ||JSON.stringify({uid:value.uid,epoch:value.epoch})!==phase||(era!==value.epoch&&era!==value.epoch+1))
       throw Error('Invalid keep recovery intent');
     prior=value.epoch;
