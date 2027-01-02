@@ -119,9 +119,12 @@ export function capitalizeTitle(title: string): string {
   return String(title).trim().replace(/([A-Za-z])/, c => c.toUpperCase());
 }
 export function parseAnswer(raw: string): Answer {
+  if (typeof raw !== 'string' || !raw.trim()) throw new Error('bad answer shape');
   const a: { reply?: unknown; card?: Partial<GameCardData> | null } = JSON.parse(raw);
-  if (typeof a?.reply !== 'string' || !a.reply.trim()) throw new Error('bad answer shape');
+  if (!a || typeof a !== 'object' || Array.isArray(a)) throw new Error('bad answer shape');
+  if (typeof a.reply !== 'string' || !a.reply.trim()) throw new Error('bad answer shape');
   if (a.card == null) return { reply: a.reply, card: null };
+  if (typeof a.card !== 'object' || Array.isArray(a.card)) throw new Error('bad answer shape');
   if (typeof a.card.title !== 'string' || !a.card.title.trim() || typeof a.card.play !== 'string' || !a.card.play.trim() || typeof a.card.watch_for !== 'string' || !a.card.watch_for.trim()) {
     throw new Error('bad answer shape');
   }
