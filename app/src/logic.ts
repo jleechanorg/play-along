@@ -110,7 +110,8 @@ function quietRestriction(low: string): boolean {
   return /\b(?:(?:no|not|avoid) loud\w*|(?:no|avoid) (?:roaring|crashing))\b/.test(low);
 }
 export function parseConstraints(note: string): string {
-  const low = String(note || '').toLowerCase();
+  if (typeof note !== 'string') return '';
+  const low = note.toLowerCase();
   const out: string[] = [];
   if (quietRestriction(low) || (!/\b(?:roar\w*|loud\w*|crash\w*|big energy|ate the)\b/.test(low)
     && /\b(?:quieter|quiet|calm|calmer|hushed|wind down|overstimulated|sleepy|tired|baby (?:is )?sleeping|baby (?:is )?napping|sibling (?:is )?(?:sleeping|napping)|whisper)\b/.test(low))) out.push('quieter');
