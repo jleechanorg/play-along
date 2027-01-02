@@ -28,7 +28,7 @@ export const validDeliberateAge = (age: unknown): age is number =>
   typeof age === 'number' && Number.isInteger(age) && age >= 6 && age <= 48;
 
 export function sanitizeSession(raw: unknown): Session {
-  const s = (raw && typeof raw === 'object' ? raw : {}) as Partial<Session>;
+  const s = (raw && typeof raw === 'object' && !Array.isArray(raw) ? raw : {}) as Partial<Session>;
   const outcomeReceiptIds = Array.isArray(s.outcomeReceiptIds)
     ? [...new Set(s.outcomeReceiptIds.slice(-OUTCOME_RECEIPT_LIMIT).filter(validOutcomeReceiptId))]
     : [];
