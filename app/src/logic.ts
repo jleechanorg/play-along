@@ -294,7 +294,8 @@ export function seatedNoToyContext(hay: string): boolean{
 
 const INTEREST_STOP=/^(?:skip|none|not sure|it|that|this|together|playing together|no materials|no toys?|no blocks?|quiet|quieter|please|the game|playing|story|a story)$/;
 export function cleanInterest(raw?: string | null): string | null{
- const cleaned=String(raw||'').toLowerCase()
+ if(typeof raw!=='string')return null;
+ const cleaned=raw.toLowerCase()
   .split(/,?\s+(?:no blocks?|no toys?|no materials|quiet(?:er)?|before bath|before bed|at (?:a|the) restaurant|please)\b/)[0]
   .replace(/^(?:she|he|they|my child|my kid|twins?)\s+(?:loves?|likes?|is into|are into)\s+/,'').replace(/^(?:loves?|likes?)\s+/,'')
   .replace(/[.!?]+$/,'').trim();
