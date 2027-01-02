@@ -416,7 +416,8 @@ export function explicitCountTarget(m: string): number | null{
 }
 export function countWords(n: number): string{
  const w=['one','two','three','four','five','six','seven','eight','nine','ten','eleven','twelve','thirteen','fourteen','fifteen','sixteen','seventeen','eighteen','nineteen','twenty','twenty-one','twenty-two','twenty-three','twenty-four','twenty-five','twenty-six','twenty-seven','twenty-eight','twenty-nine','thirty'];
- return w.slice(0,Math.max(1,Math.min(30,n))).join(', ');
+ const count=typeof n==='number'&&!Number.isNaN(n)?n:1;
+ return w.slice(0,Math.max(1,Math.min(30,count))).join(', ');
 }
 export function objectRefusalSignal(m: string): boolean{
  const t=String(m||'').toLowerCase();
