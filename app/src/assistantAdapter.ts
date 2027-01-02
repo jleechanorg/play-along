@@ -25,7 +25,7 @@ export class ChatHttpError extends Error {
   }
 }
 export const isBusyError = (e: unknown): boolean =>
-  e instanceof ChatHttpError && e.status === 429 && /busy/i.test(e.message);
+  e instanceof ChatHttpError && e.status === 429 && typeof e.message === 'string' && /busy/i.test(e.message);
 /** Backoff before each busy retry (same turn_id: a busy 429 returns
  *  before any quota reservation, so retrying cannot double-charge). */
 export const BUSY_RETRY_MS = [700, 1600];
