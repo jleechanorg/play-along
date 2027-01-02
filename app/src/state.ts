@@ -311,7 +311,8 @@ export function shareBaseUrl(platform: string, origin?: string): string {
 }
 export function shareMessage(session: Session, baseUrl: string): { title: string; text: string; url: string } {
   const s = sanitizeSession(session);
-  const url = sharePlayLink(s, baseUrl);
+  const safeBase = typeof baseUrl === 'string' && baseUrl.trim() ? baseUrl.trim() : LIVE_BASE_URL;
+  const url = sharePlayLink(s, safeBase);
   return {
     title: 'PlayAlong',
     text: s.ageKnown === false
