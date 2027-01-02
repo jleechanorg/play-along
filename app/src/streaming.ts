@@ -53,11 +53,12 @@ export class SseParser {
 }
 
 function parseSseBlock(block: string): SseEvent | null {
+  if (typeof block !== 'string' || !block) return null;
   let event = 'message';
   const data: string[] = [];
   for (const line of block.split('\n')) {
     if (line.startsWith(':')) continue; // keepalive comment
-    if (line.startsWith('event:')) event = line.slice(6).trim();
+    if (line.startsWith('event:')) event = line.slice(6).trim() || 'message';
     else if (line.startsWith('data:')) data.push(line.slice(5).trimStart());
   }
   return data.length ? { event, data: data.join('\n') } : null;
