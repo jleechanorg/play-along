@@ -315,7 +315,8 @@ export function interestItems(t?: string | null): string[]{
  * never a new interest: "turn it into a little story this time" and
  * "not into it, no materials" must not overwrite dinosaurs. */
 export function cleanInterestCandidate(raw: string): string | null {
- let x=String(raw||'').trim().toLowerCase()
+ if(typeof raw!=='string')return null;
+ let x=raw.trim().toLowerCase()
    .replace(/\bwhat can we play\b.*$/,'').replace(/\bwhat (?:game|should we play)\b.*$/,'')
    .split(/[.?!]\s+/)[0].replace(/[.!?]+$/,'').trim();
   x=x.split(/\b(?:quieter|quiet please|no materials|no toys?|no blocks?|before bath|before bed|at (?:a|the) restaurant|only have|we have|just have|this time|again please|for \d+\s*(?:min|minute)|\d+\s*(?:min|minute)|in a waiting room|with no toys?|baby (?:is )?sleeping)\b/)[0]
