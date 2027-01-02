@@ -23,7 +23,10 @@ export function readEraseEpoch(store: KV, marker: string): number {
   if(!Number.isSafeInteger(n)||n<1||String(n)!==raw)throw new Error('Invalid erase epoch');
   return n;
 }
-export const abandonMarkerKey = (marker:string)=>marker+':abandon';
+export const abandonMarkerKey = (marker:string)=>{
+  if(typeof marker!=='string'||!marker.trim())throw new Error('Invalid erase marker');
+  return marker+':abandon';
+};
 function assertNotAbandoning(store:KV,marker:string){if(store.getItem(abandonMarkerKey(marker))!==null)throw Error('Keep recovery is pending');}
 function advanceEraseEpoch(store: KV, marker: string, prior: number): number {
   const actual=readEraseEpoch(store,marker);
