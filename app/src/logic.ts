@@ -329,7 +329,8 @@ export function cleanInterestCandidate(raw: string): string | null {
 }
 
 export function interestUpdate(note: string): string | null{
- const t=String(note||'').trim();
+ if(typeof note!=='string')return null;
+ const t=note.trim();
  if(/\b(?:not|never|isn't|aren't|doesn't|does not|don't|no longer)\s+(?:really\s+)?(?:into|loves?|likes?|interested in)\b/i.test(t))return null;
  const m=t.match(/^(?:update|change|set)(?:\s+(?:her|his|their))?\s+interest(?:\s+to|\s+is)?\s+(.+)$/i)
   ||t.match(/\b(?:she|he|they|my (?:child|kid|son|daughter|toddler|baby)(?:\s+is)?|twins|my \d+[-\s]*(?:year|month)s?[-\s]old(?:\s+(?:child|kid|son|daughter|toddler))?|\d+[-\s]*(?:year|month)s?[-\s]old|toddler|baby)\s+(?:now\s+|really\s+)?(?:loves?|likes?|is into|are into|obsessed with)\s+(.+)$/i)
