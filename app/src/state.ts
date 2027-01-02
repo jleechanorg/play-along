@@ -144,7 +144,10 @@ export function childTap(c: ChildState, prompt: string, interest?: string): Chil
   const lines = ['Again! “Look! Your turn. … What happens next?”', 'One more time, slower… “Look! Your turn.”', 'Your turn to lead! “Show me!”', 'Again, together this time! “Ready… go!”'];
   return { ...c, againVariant: n, story: lines[(n - 1) % lines.length] };
 }
-export function exitChildMode(c: ChildState): ChildState { return { ...c, on: false, story: '' }; }
+export function exitChildMode(c: ChildState): ChildState {
+  const safe = c && typeof c === 'object' && !Array.isArray(c) ? c : { on: false, story: '', storyVariant: 0, againVariant: 0 };
+  return { ...safe, on: false, story: '' };
+}
 export function sessionProgress(turns: number): string {
   return turns <= 0 ? 'Session: first game ready. Play, then tap what happened — or type anything.'
     : `Session: ${turns} turn${turns === 1 ? '' : 's'} played · next game is ready below.`;
